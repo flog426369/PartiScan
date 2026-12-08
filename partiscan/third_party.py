@@ -43,7 +43,7 @@ COMPONENTS: list[dict] = [
     {"name": "lxml", "dist": ["lxml"], "license": "BSD-3-Clause", "url": "https://lxml.de",
      "role": "Validation des fichiers MusicXML exportés (schéma officiel)",
      "embedded": ["libxml2, libxslt (MIT)"]},
-    {"name": "ONNX Runtime", "dist": ["onnxruntime"], "license": "MIT", "url": "https://onnxruntime.ai",
+    {"name": "ONNX Runtime", "dist": ["onnxruntime", "onnxruntime_directml"], "license": "MIT", "url": "https://onnxruntime.ai",
      "role": "Exécution des réseaux de neurones"},
     {"name": "NumPy", "dist": ["numpy"], "license": "BSD-3-Clause", "url": "https://numpy.org",
      "role": "Calcul numérique", "embedded": ["OpenBLAS (BSD-3-Clause)"]},
@@ -109,6 +109,15 @@ BUILD_ONLY = {"pip", "setuptools", "wheel", "pyinstaller", "pyinstaller_hooks_co
 
 def norm(name: str) -> str:
     return name.lower().replace("-", "_").replace(".", "_")
+
+
+def known_dists() -> set[str]:
+    """Python packages declared in COMPONENTS (+ build-only ones): checked by the build (PartiScan.spec)."""
+    out = set(BUILD_ONLY)
+    for c in COMPONENTS:
+        for d in c.get("dist") or []:
+            out.add(norm(d))
+    return out
 
 
 def _versions_live(names) -> dict:

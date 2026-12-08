@@ -151,6 +151,17 @@ for dp, _dns, fns in os.walk(lic_root):
         a.datas.append((os.path.join("licences", os.path.relpath(src, lic_root)).replace("\\", "/"), src, "DATA"))
 
 pyz = PYZ(a.pure)
+DPI_MANIFEST = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
+"""
+
 exe = EXE(
     pyz,
     a.scripts,
@@ -165,5 +176,8 @@ exe = EXE(
     disable_windowed_traceback=False,
     icon=os.path.join(ROOT, "icon.ico"),
     version=VERSION_FILE if os.path.exists(VERSION_FILE) else None,
+    # DPI awareness declared in the manifest (Qt 6 sets it at run time too; the Store's certification kit
+    # only looks at the manifest)
+    manifest=DPI_MANIFEST,
 )
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="PartiScan")

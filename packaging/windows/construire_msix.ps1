@@ -39,10 +39,13 @@ $Version = $Version.Trim()
 Write-Host "PartiScan $Version"
 if (-not $SansExe) {
     Etape "Exécutable (PyInstaller) et contrôle des composants embarqués"
+    # (PowerShell 5.1: the messages that pip and PyInstaller write to stderr would stop the script)
+    $ErrorActionPreference = "Continue"
     & $Py -m pip show pyinstaller *> $null
     if ($LASTEXITCODE -ne 0) { & $Py -m pip install pyinstaller; if ($LASTEXITCODE -ne 0) { throw "Installation de PyInstaller impossible" } }
     & $Py -m PyInstaller (Join-Path $Here "PartiScan.spec") --noconfirm --distpath (Join-Path $Build "dist") --workpath (Join-Path $Build "work")
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller a échoué (voir les messages ci-dessus)" }
+    $ErrorActionPreference = "Stop"
 }
 $Exe = Join-Path $Build "dist\PartiScan\PartiScan.exe"
 if (-not (Test-Path $Exe)) { throw "Exécutable absent : $Exe" }
