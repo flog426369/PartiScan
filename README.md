@@ -1,444 +1,443 @@
 # PartiScan
 
-**Reconnaissance optique de partitions pensée pour les conducteurs : lire, relire, corriger, exporter en MusicXML.**
+**English** · [Français](README.fr.md)
 
-[![Télécharger PartiScan](https://img.shields.io/github/v/release/flog426369/partiscan?label=T%C3%A9l%C3%A9charger%20%2F%20Download&style=for-the-badge)](https://github.com/flog426369/partiscan/releases/latest)
+**Optical music recognition built for full scores: read, review, correct, export to MusicXML.**
 
-**⬇️ [Télécharger la dernière version](https://github.com/flog426369/partiscan/releases/latest)** pour Windows ou Linux : gratuit, sans installation (décompresser, puis lancer `PartiScan`).
-*[Download the latest release](https://github.com/flog426369/partiscan/releases/latest) for Windows or Linux: free, no installation needed.*
+[![Download PartiScan](https://img.shields.io/github/v/release/flog426369/partiscan?label=Download&style=for-the-badge)](https://github.com/flog426369/partiscan/releases/latest)
 
-![Accueil de PartiScan](docs/images/accueil.png)
+**⬇️ [Download the latest release](https://github.com/flog426369/partiscan/releases/latest)** for Windows or Linux: free, no installation needed (unzip, then run `PartiScan`).
 
-## Pourquoi PartiScan ?
+![PartiScan home screen](docs/images/accueil.png)
 
-Je suis arrangeur et chef d'orchestre, et je produis beaucoup de partitions et d'arrangements. Pendant des années, j'ai transcrit mes conducteurs avec PhotoScore. Mais il n'évolue plus guère, et ses limites finissaient par freiner mon travail. Les autres solutions du marché répondaient mal à mon besoin : transcrire des conducteurs complets, et surtout disposer d'un éditeur qui facilite la relecture et la correction, page originale sous les yeux, comme le faisait PhotoScore.
+## Why PartiScan?
 
-Au départ, je voulais simplement en créer un équivalent en « vibe coding », sur le modèle d'[ArtCraft](https://getartcraft.com/). Très vite, j'ai pu ajouter tout ce que je n'avais jamais eu :
+I am an arranger and conductor, and I produce a lot of scores and arrangements. For years I transcribed my full scores with PhotoScore. But it has hardly evolved, and its limits ended up slowing my work down. The other solutions on the market did not meet my needs: transcribing complete full scores and, above all, having an editor that makes reviewing and correcting easy, with the original page in front of you, as PhotoScore did.
 
-- **plus d'objets musicaux reconnus** : trémolos, notation des percussions, petites notes, voltas, paroles… ;
-- **une reconnaissance guidée par des règles musicales** : tessitures, techniques instrumentales, répétition des motifs, altérations… ;
-- **une vraie gestion des portées à géométrie variable** pour les conducteurs symphoniques (portées masquées, pupitres regroupés) ;
-- **un éditeur musical moderne**, inspiré des logiciels de notation actuels, avec des **raccourcis clavier personnalisables** pour retrouver ceux de son propre logiciel ;
-- **l'amélioration automatique des scans de mauvaise qualité**, avec restauration par réseau de neurones ;
-- **un export MusicXML plus propre**, qui passe mieux dans Dorico (souvent capricieux avec ce format), MuseScore ou Sibelius ;
-- **l'exploitation des parties séparées** : lues avec le conducteur, elles améliorent sa reconnaissance ; lues seules, elles permettent de constituer le conducteur d'orchestre ;
-- **la séparation directe des portées à plusieurs instruments**, et l'extraction de seulement ce dont on a besoin.
+At first I simply wanted to build an equivalent through "vibe coding", in the spirit of [ArtCraft](https://getartcraft.com/). Very quickly, I was able to add everything I had never had:
 
-## Deux moteurs de reconnaissance combinés
+- **more musical objects recognised**: tremolos, percussion notation, grace notes, voltas, lyrics…;
+- **recognition guided by musical rules**: instrument ranges, playing techniques, repeated patterns, accidentals…;
+- **real handling of variable staff layouts** in symphonic full scores (hidden staves, combined players);
+- **a modern music editor**, inspired by today's notation software, with **customisable keyboard shortcuts** so you can keep those of your own software;
+- **automatic enhancement of poor-quality scans**, with neural-network restoration;
+- **a cleaner MusicXML export**, which imports better into Dorico (often fussy with this format), MuseScore or Sibelius;
+- **use of separate parts**: read together with the full score, they improve its recognition; read on their own, they let you build the full score;
+- **direct splitting of staves shared by several instruments**, and extraction of only what you need.
 
-Les deux moteurs ne font pas le même travail, et c'est ce qui fait leur force :
+## Two recognition engines combined
 
-- **le moteur PartiScan** comprend la page : il trouve les systèmes et les portées, lit les noms d'instruments, rattache chaque portée à sa partie (même quand le graveur masque les portées vides), découpe les mesures et reconnaît les symboles que HOMR ignore : nuances, soufflets, articulations, liaisons, trémolos, percussions, textes. Il a été entraîné sur des partitions que j'ai réalisées, sur des partitions du domaine public (IMSLP) et sur des partitions générées ;
-- **[HOMR](https://github.com/liebharc/homr)**, l'un des meilleurs moteurs open source, lit une portée comme une phrase : son réseau de neurones (un « transformer ») écrit la suite des notes, durées et altérations en tenant compte de ce qu'il a déjà lu. Il excelle sur les gravures anciennes ou abîmées, mais HOMR n'est pas optimisé pour la lecture de conducteurs d'orchestre.
+The two engines do not do the same job, and that is their strength:
 
-PartiScan garde donc toujours la structure du conducteur et confie à HOMR la lecture des notes, portée par portée. Les mesures des deux lectures sont mises en correspondance ; une ligne où HOMR ne retrouve pas le même nombre de mesures reste celle de PartiScan. Les nuances, articulations et liaisons lues par PartiScan sont conservées. Enfin, les règles musicales (tessitures, motifs répétés, altérations, cohérence entre les pupitres) s'appliquent au résultat, et les mesures encore douteuses sont signalées pour la relecture.
+- **the PartiScan engine** understands the page: it finds systems and staves, reads instrument names, assigns each staff to its part (even when the engraver hides empty staves), splits measures and recognises the symbols HOMR ignores: dynamics, hairpins, articulations, slurs, tremolos, percussion, text. It was trained on scores I engraved, on public-domain scores (IMSLP) and on generated scores;
+- **[HOMR](https://github.com/liebharc/homr)**, one of the best open-source engines, reads a staff like a sentence: its neural network (a "transformer") writes out the sequence of notes, durations and accidentals, taking into account what it has already read. It excels on old or damaged engravings, but HOMR is not optimised for reading orchestral full scores.
 
-La lecture se fait en **HOMR/PS** : HOMR lit toutes les notes, PartiScan fournit la structure et garde sa propre lecture sur les lignes où HOMR ne trouve pas le même nombre de mesures que lui.
+So PartiScan always keeps the structure of the full score and lets HOMR read the notes, staff by staff. The measures of both readings are matched; a line where HOMR does not find the same number of measures keeps PartiScan's reading. The dynamics, articulations and slurs read by PartiScan are kept. Finally, the musical rules (ranges, repeated patterns, accidentals, consistency between parts) are applied to the result, and measures that are still doubtful are flagged for review.
 
-![La lecture HOMR/PS](docs/images/moteurs_homr_ps.png)
+Recognition runs in **HOMR/PS** mode: HOMR reads all the notes, and PartiScan provides the structure and keeps its own reading on the lines where HOMR does not find the same number of measures.
 
-## En images
+![HOMR/PS recognition](docs/images/moteurs_homr_ps.png)
 
-**1. Source** : préparation des pages (recadrage, redressement, nettoyage), avant / après.
+## In pictures
 
-![Mode Source](docs/images/source.png)
+**1. Source**: page preparation (cropping, deskewing, cleaning), before / after.
 
-**2. Reconnaissance** : chaque portée lue est rattachée à son instrument, d'après les noms écrits sur la page.
+![Source mode](docs/images/source.png)
 
-![Mode Reconnaissance, page](docs/images/reconnaissance.png)
+**2. Recognition**: each staff read is assigned to its instrument, based on the names written on the page.
 
-Vue d'ensemble du conducteur : les portées de chaque instrument, système par système, et les anomalies à vérifier.
+![Recognition mode, page](docs/images/reconnaissance.png)
 
-![Mode Reconnaissance, vue d'ensemble](docs/images/vue_ensemble.png)
+Overview of the full score: each instrument's staves, system by system, and the anomalies to check.
 
-**3. Corrections** : l'original et la partition reconnue côte à côte ; les mesures douteuses sont signalées en rouge et listées avec la nature de l'erreur (rythme, altérations…).
+![Recognition mode, overview](docs/images/vue_ensemble.png)
 
-![Mode Corrections](docs/images/corrections.png)
+**3. Corrections**: the original and the recognised score side by side; doubtful measures are highlighted in red and listed with the kind of error (rhythm, accidentals…).
 
-**4. Export** : vers Dorico, MuseScore, Sibelius, en MusicXML ou en MIDI, par conducteur ou par partie.
+![Corrections mode](docs/images/corrections.png)
 
-![Mode Export](docs/images/export.png)
+**4. Export**: to Dorico, MuseScore, Sibelius, as MusicXML or MIDI, as a full score or by part.
 
-## Libre et ouvert
+![Export mode](docs/images/export.png)
 
-J'ai d'abord développé PartiScan pour mon propre usage. Je suis très heureux de le publier en open source, pour que d'autres en profitent et contribuent à l'améliorer. Si, comme moi, vous avez rêvé d'un outil qui fait tout cela, PartiScan est fait pour vous.
+## Free and open
 
-**Vos retours m'intéressent** : partagez vos expériences, vos idées et les problèmes rencontrés dans les [Discussions](https://github.com/flog426369/partiscan/discussions) et les [Issues](https://github.com/flog426369/partiscan/issues) du projet.
+I first developed PartiScan for my own use. I am very happy to publish it as open source, so that others can benefit from it and help improve it. If, like me, you have dreamed of a tool that does all this, PartiScan is for you.
 
-*PartiScan a été entièrement développé en « vibe coding » avec Claude (Anthropic).*
+**Your feedback is welcome**: share your experience, ideas and problems in the project's [Discussions](https://github.com/flog426369/partiscan/discussions) and [Issues](https://github.com/flog426369/partiscan/issues).
+
+*PartiScan was developed entirely through "vibe coding" with Claude (Anthropic).*
 
 ---
 
-# Mode d'emploi
+# User guide
 
-**Manuel complet** (avec captures et schémas) : [docs/manuel/index.html](docs/manuel/index.html). Le résumé ci-dessous reprend l'essentiel.
+**Full manual** (with screenshots and diagrams): in the application, **Help ▸ User manual** (also available in [English](partiscan/manual/index.en.html), French, German and Spanish in `partiscan/manual`). The summary below covers the essentials.
 
-Reconnaissance optique de partitions (OMR) : on ouvre un PDF ou des images de partitions, le logiciel lit la musique, on corrige les erreurs dans l'éditeur, puis on exporte en **MusicXML** (et en MIDI).
+Optical music recognition (OMR): you open a PDF or images of sheet music, the software reads the music, you correct the errors in the editor, then export to **MusicXML** (and MIDI).
 
-Le fonctionnement reprend celui de PhotoScore, sans la reconnaissance manuscrite. On passe par trois étapes : **ouvrir → lire → corriger**.
+It works like PhotoScore, without handwriting recognition, in three steps: **open → read → correct**.
 
-## Installation (Windows)
+## Installation
 
-1. Installez **Python 3.10 ou plus récent** depuis python.org. Cochez « Add Python to PATH ».
-2. Double-cliquez sur **`lancer_partiscan.bat`**.
-   - Au premier lancement, le script crée un environnement Python dans le dossier et installe les dépendances (PySide6, PyMuPDF, Verovio, OpenCV, NumPy). Comptez quelques minutes, avec une connexion Internet.
-   - Les lancements suivants sont immédiats.
+**Ready-to-use version (recommended)**: download the [latest release](https://github.com/flog426369/partiscan/releases/latest).
 
-Pour fabriquer un exécutable autonome à distribuer, lancez `construire_exe.bat` (PyInstaller). Le résultat se trouve dans `dist\PartiScan\`.
+- **Windows 10/11 (64-bit)**: unzip `PartiScan-…-portable-win64.zip` anywhere, then run `PartiScan.exe`. On first launch Windows may show "Windows protected your PC" (unknown publisher): click "More info", then "Run anyway". A Microsoft Store version is on its way.
+- **Linux (x86_64, glibc 2.39 or later: Ubuntu 24.04+, Debian 13, Fedora 40+…)**: `tar -xzf PartiScan-…-linux-x86_64.tar.gz`, then run `PartiScan`. `installer-raccourci.sh` adds it to the applications menu.
 
-Sous macOS ou Linux, utilisez `./lancer_partiscan.sh`.
+**From the source code**: install **Python 3.10 or later** (on Windows, tick "Add Python to PATH"), then run **`lancer_partiscan.bat`** (Windows) or `./lancer_partiscan.sh` (macOS, Linux). On first launch the script creates a Python environment in the folder and installs the dependencies (PySide6, PyMuPDF, Verovio, OpenCV, NumPy, ONNX Runtime): allow a few minutes, with an Internet connection. Later launches are immediate.
 
-## Utilisation
+## Usage
 
-1. **Fichier ▸ Ouvrir des PDF ou des images** (Ctrl+O), ou le bouton « Ouvrir PDF/Img » de la barre de commandes (Nouveau, Ouvrir PDF/Img, Enregistrer, Coller capture, Lancer la reconnaissance, Annuler/Rétablir, MusicXML, Dorico, MuseScore, Sibelius, Copier pour MuseScore, Préférences). Chaque page du PDF est rendue à 300 dpi, ou davantage (jusqu'à 600 dpi) quand les portées sont petites, comme dans un conducteur. La reconnaissance démarre ensuite : pour un document de plusieurs pages, PartiScan demande d'abord **quelles pages** traiter. Préférences ▸ Général permet de ne pas la lancer automatiquement (Reconnaissance ▸ Lire les pages non lues, Ctrl+R, ou bouton « Lancer la reconnaissance »).
-   - Avant la première lecture, PartiScan détermine le **type de partition** :
-     - **partie séparée** (« part ») : un seul instrument ; les pauses de plusieurs mesures sont reconnues. Vous confirmez le **nombre de portées de l'instrument** par système (1 pour une flûte, 2 pour un piano ou une harpe) : les portées de chaque page sont regroupées selon ce nombre, même si un signe (crochet de reprise, hampe) en relie deux ;
-     - **conducteur** (« score ») : une fenêtre de validation propose les instruments lus à gauche des portées, avec leur nom, leur numéro de partie et leur tonalité (Si♭, Fa, Mi♭…). Les armures de chaque portée sont recalculées d'après ces tonalités. Les pauses multiples ne sont pas cherchées.
-   - **Reconnaissance ▸ Type de partition et instruments…** permet de revenir sur ce choix.
-   - **Partie séparée** : au lancement de la reconnaissance, PartiScan propose l'instrument (lu sur la page) et les **objets à reconnaître** pour lui : paroles, trémolos, liaisons de phrasé, têtes en croix ou en losange, glissandos (voir « Objets reconnus selon l'instrument »). Case « Ne plus demander », ou Préférences ▸ Reconnaissance.
-   - Le chiffrage de la première mesure propose une case **anacrouse**. S'il est inséré sur une note de la première mesure qui n'est pas la première, les notes qui précèdent forment l'anacrouse.
-   - Après la reconnaissance, si le **chiffrage de la première mesure** n'a pas été lu, PartiScan le demande ; si la première mesure est incomplète, il demande si c'est une **anacrouse** (numérotée 0). **Mesures ▸ Chiffrage initial et anacrouse…** y revient à tout moment.
-   - **Capture d'écran** : faites Win+Maj+S (outil Capture d'écran de Windows), sélectionnez une partition ou un extrait, puis dans PartiScan **Édition ▸ Coller une capture d'écran** (Ctrl+Maj+V). L'image est agrandie automatiquement (une capture à 100 % d'affichage a des portées d'environ 8 pixels) puis lue comme une page. Vous pouvez aussi glisser-déposer des PDF, des images ou un projet dans la fenêtre.
-2. La fenêtre affiche :
-   - à gauche, les **pages** (clic droit : relire, pivoter, supprimer) ;
-   - en haut, **l'original**, où chaque élément reconnu est encadré (bleu : voix 1, vert : voix 2, framboise : voix 3, orange : silences, violet : nuances et textes) ;
-   - en bas, **la partition reconnue**, gravée par Verovio et cliquable, **au même zoom que l'original** (Ctrl+molette sur l'original : les deux vues suivent ; Affichage ▸ Même zoom… pour les dissocier). Les **mesures fausses** (durée qui ne correspond pas au chiffrage) y sont signalées par un fond rouge, purement visuel : un clic dessus sélectionne la note la plus proche ;
-   - à gauche, sous les miniatures, les **mesures fausses** : nombre de mesures en erreur sur le total, une ligne par mesure (le détail s'affiche au survol), boutons ‹ › ou F8 / Maj+F8 pour passer de l'une à l'autre.
-3. Cliquez sur une note, dans l'original ou dans la partition, puis corrigez-la au clavier ou avec les barres d'outils de la zone d'édition, disposées comme dans Dorico :
-   - **à gauche**, les notes et silences : mode insertion, durées, point, silence, n-olet, altérations, liaisons, **petites notes** (barrées ou appoggiatures), **forme de tête** (croix, losange…), **glissando**, **paroles**, articulations (accent, marcato, staccato, staccatissimo, tenuto : le signe seul sur le bouton), **intervalles** (un bouton, avec un menu : +2 à +8 au-dessus, −2 à −8 au-dessous, intervalle personnalisé) et voix 1 à 4 ;
-   - **à droite**, les autres objets, chacun avec son menu : clés, armures, chiffrages, tempos, nuances et soufflets, ornements, **trémolos**, point d'orgue, barres, reprises et **voltas**, textes, mesures ;
-   - **au-dessus de la partition**, un bandeau décrit la sélection.
+1. **File ▸ Open PDFs or images…** (Ctrl+O), or the "Open PDF/Img" button of the command bar (New, Open PDF/Img, Save, Paste screenshot, Start recognition, Undo/Redo, MusicXML, Dorico, MuseScore, Sibelius, Copy for MuseScore, Preferences). Each PDF page is rendered at 300 dpi, or more (up to 600 dpi) when the staves are small, as in a full score. Recognition then starts: for a multi-page document, PartiScan first asks **which pages** to process. Preferences ▸ General lets you turn off automatic start (Recognition ▸ Read unread pages, Ctrl+R, or the "Start recognition" button).
+   - Before the first reading, PartiScan determines the **score type**:
+     - **separate part**: a single instrument; multi-measure rests are recognised. You confirm the **number of staves of the instrument** per system (1 for a flute, 2 for a piano or harp): each page's staves are grouped by that number, even if a sign (repeat bracket, stem) joins two of them;
+     - **full score**: a confirmation window proposes the instruments read to the left of the staves, with their name, part number and key (B♭, F, E♭…). Each staff's key signature is recomputed from these keys. Multi-measure rests are not searched for.
+   - **Recognition ▸ Score type and instruments…** lets you change this choice.
+   - **Separate part**: when recognition starts, PartiScan proposes the instrument (read on the page) and the **objects to recognise** for it: lyrics, tremolos, slurs, cross or diamond noteheads, glissandos (see "Objects recognised per instrument"). Tick "Don't ask again", or use Preferences ▸ Recognition.
+   - The time signature of the first measure offers a **pickup** box. If it is inserted on a note of the first measure that is not the first one, the preceding notes form the pickup.
+   - After recognition, if the **time signature of the first measure** was not read, PartiScan asks for it; if the first measure is incomplete, it asks whether it is a **pickup** (numbered 0). **Measures ▸ Initial time signature and pickup…** returns to this at any time.
+   - **Screenshot**: press Win+Shift+S (Windows Snipping Tool), select a score or an excerpt, then in PartiScan **Edit ▸ Paste a screenshot** (Ctrl+Shift+V). The image is enlarged automatically (a screenshot at 100 % display has staves about 8 pixels high), then read as a page. You can also drag and drop PDFs, images or a project into the window.
+2. The window shows:
+   - on the left, the **pages** (right-click: re-read, rotate, delete);
+   - at the top, **the original**, where each recognised element is framed (blue: voice 1, green: voice 2, raspberry: voice 3, orange: rests, purple: dynamics and text);
+   - at the bottom, **the recognised score**, engraved by Verovio and clickable, **at the same zoom as the original** (Ctrl+wheel on the original: both views follow; View ▸ Same zoom… to separate them). **Incorrect measures** (duration not matching the time signature) are highlighted with a red background, purely visual: clicking on it selects the nearest note;
+   - on the left, under the thumbnails, the **incorrect measures**: number of measures in error out of the total, one line per measure (details on hover), ‹ › buttons or F8 / Shift+F8 to move from one to the next.
+3. Click a note, in the original or in the score, then correct it with the keyboard or with the toolbars of the editing area, laid out as in Dorico:
+   - **on the left**, notes and rests: input mode, durations, dot, rest, tuplet, accidentals, ties, **grace notes** (slashed or appoggiaturas), **notehead shape** (cross, diamond…), **glissando**, **lyrics**, articulations (accent, marcato, staccato, staccatissimo, tenuto: just the sign on the button), **intervals** (one button with a menu: +2 to +8 above, −2 to −8 below, custom interval) and voices 1 to 4;
+   - **on the right**, the other objects, each with its menu: clefs, key signatures, time signatures, tempos, dynamics and hairpins, ornaments, **tremolos**, fermata, barlines, repeats and **voltas**, text, measures;
+   - **above the score**, a banner describes the selection.
 
-   **Sélection** :
-   - **clic** : une note ou un silence. Un clic juste à côté d'une tête la sélectionne aussi ;
-   - **Ctrl+clic** : ajouter ou retirer un élément de la sélection ;
-   - **Maj+clic** ou **Maj+← →** : étendre la sélection dans la même voix. Durée, point, altération, silence, articulations, trémolo, voix, nuance et suppression s'appliquent alors à tous les éléments. Comme dans Dorico ou MuseScore, un **Maj+clic** sur une autre portée, ou après la sélection d'une mesure, sélectionne la **plage de mesures** entre les deux (Maj+clic dans le blanc d'une mesure aussi) ;
-   - **double-clic** : la mesure (un simple clic ne la sélectionne plus, pour éviter de supprimer une mesure par erreur). **Maj+← →** ajoute les mesures voisines, **Ctrl+clic** d'autres mesures, même non contiguës. **Suppr** supprime les mesures sélectionnées (dans toutes les portées ; Ctrl+Z pour revenir). Clic droit : copier, coller, transposer, chiffrage, supprimer, vider (pauses de mesure), filtre ;
-   - **copier-coller** : Ctrl+C sur une sélection (notes ou mesures), puis Ctrl+V sur la note ou la mesure de départ. Des notes collées remplacent la même durée à partir de la note choisie ; des mesures collées remplacent les mesures à partir de celle choisie ;
-   - **R** : répète la note (ou l'accord) juste après elle ;
-   - **filtre** (Édition ▸ Filtre…, ou clic droit sur une sélection de notes ou de mesures), comme dans Dorico : ne garder que les notes ou les silences pour les modifier ensemble, ou supprimer de la sélection les notes, nuances et soufflets, textes, tempos, liaisons, n-olets ou articulations ; remplacer toutes les nuances ;
-   - **n-olets** : un clic sur le chiffre ou le crochet sélectionne le n-olet. Suppr le supprime ; Entrée ou clic droit le change (triolet, duolet, quintolet, sextolet, autre rapport). Plusieurs notes sélectionnées puis bouton N-olet : elles sont regroupées ;
-   - **armure, chiffrage, clé** : un clic les sélectionne ; double-clic ou Entrée pour les modifier ; Suppr retire un changement en cours de morceau ;
-   - **textes** (tempo, technique, texte libre, nuance, mot de nuance comme « cresc. ») : un clic les sélectionne, dans la partition ou l'original ; double-clic, clic droit ou Entrée pour modifier le texte ou la nuance. Titre, sous-titre et compositeur : double-clic ou clic droit dessus ;
-   - **paroles** : un clic sur une syllabe sélectionne sa note ; double-clic ou clic droit ouvre la saisie des paroles sur cette syllabe ;
-   - **liaisons** de phrasé et de prolongation : un clic les sélectionne ; Suppr ou clic droit pour les supprimer. Une liaison de phrasé ou un soufflet sélectionné montre deux **poignées** à faire glisser jusqu'à une autre note ; **Alt+Maj+← →** l'allonge ou le raccourcit d'une note par la fin (avec Ctrl : par le début) ;
-   - **nom d'instrument** (à gauche de la portée) : un clic le sélectionne ; clic droit ou double-clic pour changer le nom, l'instrument et sa transposition ;
-   - **clic droit** sur une clé, une armure ou un chiffrage : la fenêtre de modification s'ouvre directement ; sur une pause de plusieurs mesures : le nombre de mesures.
+   **Selection**:
+   - **click**: a note or a rest. A click right next to a notehead also selects it;
+   - **Ctrl+click**: add or remove an element from the selection;
+   - **Shift+click** or **Shift+← →**: extend the selection in the same voice. Duration, dot, accidental, rest, articulations, tremolo, voice, dynamic and deletion then apply to all elements. As in Dorico or MuseScore, **Shift+click** on another staff, or after selecting a measure, selects the **range of measures** between the two (Shift+click in an empty part of a measure too);
+   - **double-click**: the measure (a single click no longer selects it, to avoid deleting a measure by mistake). **Shift+← →** adds neighbouring measures, **Ctrl+click** other measures, even non-contiguous ones. **Delete** removes the selected measures (in all staves; Ctrl+Z to undo). Right-click: copy, paste, transpose, time signature, delete, clear (whole-measure rests), filter;
+   - **copy and paste**: Ctrl+C on a selection (notes or measures), then Ctrl+V on the starting note or measure. Pasted notes replace the same duration from the chosen note; pasted measures replace the measures from the chosen one;
+   - **R**: repeats the note (or chord) right after it;
+   - **filter** (Edit ▸ Filter…, or right-click on a selection of notes or measures), as in Dorico: keep only the notes or the rests to change them together, or remove notes, dynamics and hairpins, text, tempos, slurs, tuplets or articulations from the selection; replace all dynamics;
+   - **tuplets**: clicking the number or bracket selects the tuplet. Delete removes it; Enter or right-click changes it (triplet, duplet, quintuplet, sextuplet, other ratio). Several notes selected, then the Tuplet button: they are grouped;
+   - **key signature, time signature, clef**: a click selects them; double-click or Enter to change them; Delete removes a change in the middle of the piece;
+   - **text** (tempo, technique, free text, dynamic, dynamic word such as "cresc."): a click selects it, in the score or the original; double-click, right-click or Enter to change the text or dynamic. Title, subtitle and composer: double-click or right-click on them;
+   - **lyrics**: clicking a syllable selects its note; double-click or right-click opens lyric entry on that syllable;
+   - **slurs** and **ties**: a click selects them; Delete or right-click to remove them. A selected slur or hairpin shows two **handles** you can drag to another note; **Alt+Shift+← →** lengthens or shortens it by one note at the end (with Ctrl: at the start);
+   - **instrument name** (left of the staff): a click selects it; right-click or double-click to change the name, the instrument and its transposition;
+   - **right-click** on a clef, key signature or time signature: the editing window opens directly; on a multi-measure rest: the number of measures.
 
-   **Mode insertion** (touche **N** dans le modèle MuseScore, **Maj+N** dans Dorico, ou bouton crayon), comme dans Dorico ou Sibelius :
-   - une **note fantôme grisée** suit la souris dans la portée ; un **clic** pose la note à cet endroit, à la hauteur indiquée, après la note qui précède, avec la durée de saisie ;
-   - durée : boutons de la barre de gauche ou **pavé numérique** (5 = noire…) ; « . » : point ;
-   - **silences** : le bouton silence (ou 0, ou « , » dans Dorico) active la saisie de silences ; chaque clic sur une durée insère alors un silence de cette durée, et un clic dans la portée pose un silence ;
-   - au clavier : A à G insère la note après le curseur orange, Maj+lettre l'ajoute à l'accord, ← → déplace le curseur, Retour arrière supprime ;
-   - une pause de mesure laisse la place aux notes saisies ;
-   - **petites notes**, comme dans Dorico : **:** (modifiable dans les raccourcis) ou le bouton de la barre de gauche passe en saisie de petites notes barrées ; choisissez la durée (pavé numérique) puis les notes, comme d'habitude. Elles se placent avant la note qui suit et ne comptent pas dans la durée de la mesure ; les petites notes à crochets consécutives sont ligaturées. Une nouvelle pression revient aux notes normales. Le bouton voisin (ou un raccourci à définir) saisit des appoggiatures (sans barre). Hors du mode insertion, ces touches convertissent la note sélectionnée ;
-   - Échap : quitter.
+   **Input mode** (key **N** in the MuseScore layout, **Shift+N** in Dorico, or the pencil button), as in Dorico or Sibelius:
+   - a **greyed ghost note** follows the mouse on the staff; a **click** places the note there, at the pitch shown, after the preceding note, with the input duration;
+   - duration: buttons of the left toolbar or **numeric keypad** (5 = crotchet…); ".": dot;
+   - **rests**: the rest button (or 0, or "," in Dorico) turns on rest input; each click on a duration then inserts a rest of that duration, and a click on the staff places a rest;
+   - from the keyboard: A to G inserts the note after the orange cursor, Shift+letter adds it to the chord, ← → moves the cursor, Backspace deletes;
+   - a whole-measure rest makes room for the notes entered;
+   - **grace notes**, as in Dorico: **:** (can be changed in the shortcuts) or the left-toolbar button switches to slashed grace-note input; choose the duration (numeric keypad) then the notes as usual. They are placed before the following note and do not count in the measure's duration; consecutive flagged grace notes are beamed. Pressing again returns to normal notes. The neighbouring button (or a shortcut you define) enters appoggiaturas (unslashed). Outside input mode, these keys convert the selected note;
+   - Esc: exit.
 
-   **Paroles** (Ctrl+L, Maj+L dans le modèle Dorico, bouton « la » ou Notes ▸ Paroles…) : un bandeau s'ouvre au-dessus de la partition pour la note sélectionnée. Tapez la syllabe, puis **Espace** pour passer à la note suivante, **-** pour relier à la syllabe suivante par un trait d'union, **_** pour un trait de prolongation (mélisme), **Retour arrière** dans un champ vide pour revenir à la note précédente, **Entrée** ou **Échap** pour terminer. Le couplet (1 à 9) se choisit dans le bandeau. Les petites notes et les silences sont sautés. Les paroles sont exportées en MusicXML.
+   **Lyrics** (Ctrl+L, Shift+L in the Dorico layout, "la" button or Notes ▸ Lyrics…): a banner opens above the score for the selected note. Type the syllable, then **Space** to move to the next note, **-** to join to the next syllable with a hyphen, **_** for an extender line (melisma), **Backspace** in an empty field to go back to the previous note, **Enter** or **Esc** to finish. The verse (1 to 9) is chosen in the banner. Grace notes and rests are skipped. Lyrics are exported to MusicXML.
 
-   **Liaison de phrasé** (S) : une seule note sélectionnée, la liaison va jusqu'à la note suivante (Alt+Maj+→ l'allonge) ; plusieurs notes : de la première à la dernière ; S sur une prolongation la transforme en phrasé, S sur un début de phrasé le supprime.
+   **Slur** (S): with a single note selected, the slur goes to the next note (Alt+Shift+→ lengthens it); with several notes: from the first to the last; S on a tie turns it into a slur, S on the start of a slur removes it.
 
-   **Forme de tête et glissando** : clic droit ▸ Forme de tête (normale, croix, losange, carrée, triangle, barre oblique) ; clic droit ▸ Liaison ▸ Glissando (vers la note suivante), ou les boutons de la barre de gauche.
+   **Notehead shape and glissando**: right-click ▸ Notehead (normal, cross, diamond, square, triangle, slash); right-click ▸ Slur ▸ Glissando (to the next note), or the buttons of the left toolbar.
 
-   **Rien n'est sélectionné ?** Un clic sur une durée ou sur le bouton silence passe directement en mode insertion. Pour les autres objets (clé, armure, chiffrage, nuance, articulation, ornement, texte, liaison…), choisissez l'objet puis cliquez sur la note ou la mesure où le placer (curseur « copie » ; Échap pour annuler).
+   **Nothing selected?** Clicking a duration or the rest button goes straight into input mode. For the other objects (clef, key signature, time signature, dynamic, articulation, ornament, text, slur…), choose the object then click the note or measure where it goes ("copy" cursor; Esc to cancel).
 
-   Autres gestes :
-   - **Clic droit** sur un élément : menu de modification (durée, altération, articulation, liaison, nuance, soufflet, texte, voix, suppression).
-   - **Alt+clic** : copie de l'élément sélectionné à l'endroit cliqué ; la hauteur suit la position verticale du clic, comme dans PhotoScore.
-   - **Barres de mesure** : un clic sur une barre (dans la partition reconnue ou dans l'original) la sélectionne. **Suppr** la supprime ; **Alt+clic** sur une note ajoute une barre juste après cette note. Clic droit : menu de la barre. Dans un conducteur, l'ajout et la suppression s'appliquent à toutes les portées, pour que les mesures restent alignées.
-4. **Fichier ▸ Exporter en MusicXML** (Ctrl+E). Le fichier s'ouvre dans Sibelius, Dorico, Finale ou MuseScore.
-   - **Édition ▸ Copier la partition pour MuseScore** (Ctrl+Maj+C) : la partition va dans le presse-papiers au format de MuseScore. Dans MuseScore, créez une partition avec les mêmes instruments, armure et chiffrage, sélectionnez la première mesure, puis Ctrl+V. Notes, silences, n-olets, liaisons, articulations, trilles, trémolos, nuances et textes sont copiés. MuseScore n'accepte que le format de sa propre version : choisissez-la dans Préférences ▸ MuseScore (4.7 par défaut). Le presse-papiers contient aussi la partition en MusicXML.
-   - **Édition ▸ Exporter vers Dorico / MuseScore / Sibelius** (Ctrl+Alt+D, Ctrl+Maj+M, Ctrl+Maj+L) : la partition est enregistrée en MusicXML dans Documents\PartiScan\<logiciel> et ouverte directement dans le logiciel, comme nouvelle partition. Les programmes sont trouvés automatiquement (sinon PartiScan demande le .exe une fois ; Préférences ▸ Général). Dorico ne lit pas le presse-papiers des autres logiciels ; pour verser la partition dans un projet Dorico existant : Fichier ▸ Importer ▸ Mouvements…, avec ce même fichier.
+   Other gestures:
+   - **Right-click** on an element: editing menu (duration, accidental, articulation, slur, dynamic, hairpin, text, voice, deletion).
+   - **Alt+click**: copies the selected element to the clicked position; the pitch follows the vertical position of the click, as in PhotoScore.
+   - **Barlines**: clicking a barline (in the recognised score or in the original) selects it. **Delete** removes it; **Alt+click** on a note adds a barline right after that note. Right-click: barline menu. In a full score, adding and removing apply to all staves so that measures stay aligned.
+4. **File ▸ Export to MusicXML…** (Ctrl+E). The file opens in Sibelius, Dorico, Finale or MuseScore.
+   - **Edit ▸ Copy the score for MuseScore** (Ctrl+Shift+C): the score goes to the clipboard in MuseScore's format. In MuseScore, create a score with the same instruments, key signature and time signature, select the first measure, then Ctrl+V. Notes, rests, tuplets, slurs, articulations, trills, tremolos, dynamics and text are copied. MuseScore only accepts the format of its own version: choose it in Preferences ▸ MuseScore (4.7 by default). The clipboard also holds the score as MusicXML.
+   - **Edit ▸ Export to Dorico / MuseScore / Sibelius** (Ctrl+Alt+D, Ctrl+Shift+M, Ctrl+Shift+L): the score is saved as MusicXML in Documents\PartiScan\<software> and opened directly in the software as a new score. The programs are found automatically (otherwise PartiScan asks for the .exe once; Preferences ▸ General). Dorico does not read other programs' clipboard; to bring the score into an existing Dorico project: File ▸ Import ▸ Flows…, with that same file.
 
-### Préférences
+### Preferences
 
-**Édition ▸ Préférences** (Ctrl+,) :
-- **Chemins et applis** (premier onglet) : version de MuseScore pour la copie, programmes Dorico, MuseScore et Sibelius, et le mode d'emploi de ces échanges.
-- **Reconnaissance** : lancement automatique ou non à l'ouverture, **objets à reconnaître** (liaisons de phrasé, nuances et soufflets, textes, tempos, trilles, trémolos, petites notes, paroles, têtes en croix et en losange, glissandos ; tous par défaut), confirmation des objets au lancement pour une partie séparée, et accès aux **objets reconnus par instrument**.
-- **Raccourcis clavier** : trois modèles repris des logiciels, **MuseScore** (par défaut), **Dorico** et **Sibelius**, et chaque raccourci est modifiable. Les lettres A à G, les flèches et Échap restent fixes. Comme dans Sibelius et PhotoScore, les chiffres du **pavé numérique** donnent la durée et ceux de la **rangée du haut** ajoutent un intervalle au-dessus (même en AZERTY), Maj+chiffre au-dessous ; Ctrl+chiffre crée un n-olet (Ctrl+3 : triolet).
+**Edit ▸ Preferences…** (Ctrl+,):
+- **Paths and apps** (first tab): MuseScore version for copying, Dorico, MuseScore and Sibelius programs, and how these exchanges work.
+- **Recognition**: automatic start on opening or not, **objects to recognise** (slurs, dynamics and hairpins, text, tempos, trills, tremolos, grace notes, lyrics, cross and diamond noteheads, glissandos; all by default), confirmation of the objects at start for a separate part, and access to the **objects recognised per instrument**.
+- **Keyboard shortcuts**: three layouts taken from the software, **MuseScore** (default), **Dorico** and **Sibelius**, and every shortcut can be changed. Letters A to G, the arrows and Esc stay fixed. As in Sibelius and PhotoScore, the **numeric keypad** digits set the duration and the **top-row** digits add an interval above (even on AZERTY keyboards), Shift+digit below; Ctrl+digit creates a tuplet (Ctrl+3: triplet).
 
   | Action | MuseScore | Dorico | Sibelius |
   |---|---|---|---|
-  | Mode insertion | N | Maj+N | N |
-  | Ronde … triple croche (pavé numérique) | 7 … 2 | 7 … 2 | 6 … 1 |
-  | Intervalle au-dessus (seconde … octave) | 2 … 8 | 2 … 8 | 2 … 8 |
-  | Intervalle au-dessous | Maj+2 … 8 | Maj+2 … 8 | Maj+2 … 8 |
-  | Point | . | . | . |
-  | Silence | 0 | , | 0 |
-  | Dièse / bémol / bécarre | (barre d'outils) | 0 / - / = | 8 / 9 / 7 |
-  | Liaison de prolongation | + | T | Entrée du pavé |
-  | Liaison de phrasé | S | S | S |
-  | Duolet, triolet, quartolet… | Ctrl+2, Ctrl+3, Ctrl+4… | Ctrl+2, Ctrl+3… (menu : ;) | Ctrl+2, Ctrl+3… |
-  | Accent / staccato | Maj+V / Maj+S | [ / ] | / / * |
-  | Tenuto / marcato | Maj+N / Maj+O | ' / — | — |
-  | Voix 1 à 4 | Ctrl+Alt+1…4 | Alt+1…4 | Alt+1…4 |
-- **Affichage** : polices de la partition reconnue, **Academico** pour le texte (police libre fournie avec Dorico ; à défaut, Times New Roman) et **Bravura** pour la musique (ou Leland, Leipzig, Petaluma, Gootville) ; **espace entre deux systèmes** et entre deux portées d'un système (en demi-interlignes).
-5. **Fichier ▸ Enregistrer le projet** (Ctrl+S) crée un fichier `.psproj` qui contient les images des pages et la partition corrigée.
+  | Input mode | N | Shift+N | N |
+  | Semibreve … demisemiquaver (numeric keypad) | 7 … 2 | 7 … 2 | 6 … 1 |
+  | Interval above (second … octave) | 2 … 8 | 2 … 8 | 2 … 8 |
+  | Interval below | Shift+2 … 8 | Shift+2 … 8 | Shift+2 … 8 |
+  | Dot | . | . | . |
+  | Rest | 0 | , | 0 |
+  | Sharp / flat / natural | (toolbar) | 0 / - / = | 8 / 9 / 7 |
+  | Tie | + | T | Keypad Enter |
+  | Slur | S | S | S |
+  | Duplet, triplet, quadruplet… | Ctrl+2, Ctrl+3, Ctrl+4… | Ctrl+2, Ctrl+3… (menu: ;) | Ctrl+2, Ctrl+3… |
+  | Accent / staccato | Shift+V / Shift+S | [ / ] | / / * |
+  | Tenuto / marcato | Shift+N / Shift+O | ' / — | — |
+  | Voices 1 to 4 | Ctrl+Alt+1…4 | Alt+1…4 | Alt+1…4 |
+- **View**: fonts of the recognised score, **Academico** for text (free font supplied with Dorico; otherwise Times New Roman) and **Bravura** for music (or Leland, Leipzig, Petaluma, Gootville); **space between two systems** and between two staves of a system (in half staff-spaces).
+5. **File ▸ Save project** (Ctrl+S) creates a `.psproj` file containing the page images and the corrected score.
 
-### Raccourcis principaux
+### Main shortcuts
 
-| Touche | Action |
+| Key | Action |
 |---|---|
-| N (MuseScore, Sibelius) / Maj+N (Dorico) | mode insertion : note fantôme, clic pour poser la note |
-| Ctrl+clic / Maj+clic / Maj+← → | sélection multiple |
-| Double-clic | mesure ; texte, armure, chiffrage : modifier |
-| Entrée | modifier le texte, l'armure, le chiffrage ou le n-olet sélectionné |
-| ← → | élément précédent / suivant |
-| Alt+↑ ↓ | hauteur ± 1 degré, comme Dorico (Ctrl+Alt ou Ctrl : ± 1 octave) |
-| Alt+Maj+↑ ↓ | hauteur ± 1 demi-ton (dièses en montant, bémols en descendant) |
-| ↑ ↓ | note suivante / précédente dans l'accord |
-| Maj+↑ ↓ | portée au-dessus / au-dessous |
-| 7 6 5 4 3 2 (pavé numérique) | ronde, blanche, noire, croche, double, triple croche (modèle MuseScore ; voir Préférences) |
-| 2 … 8 / Maj+2 … 8 (rangée du haut) | ajouter une seconde … une octave au-dessus / au-dessous |
-| . | point d'augmentation |
-| 0 | note ↔ silence |
-| (selon le modèle) | dièse, bémol, bécarre : voir Préférences |
-| A … G | insérer une note après la sélection |
-| Maj+A … G | ajouter la note à l'accord |
-| + (MuseScore), T (Dorico), Entrée du pavé (Sibelius) | liaison de prolongation (deux notes identiques consécutives) |
-| < > | soufflet crescendo / diminuendo : sur la sélection de notes, ou sur la première note puis sur la dernière |
-| S | liaison de phrasé : jusqu'à la note suivante, ou de la première à la dernière note sélectionnée ; S sur une prolongation la transforme en phrasé ; S sur un début de phrasé le supprime |
-| : (modifiable) | petites notes : saisie (mode insertion) ou conversion de la note sélectionnée |
-| Ctrl+L (Maj+L avec Dorico) | paroles |
-| Ctrl+2, Ctrl+3, Ctrl+5… | duolet, triolet, quintolet… |
-| Ctrl+Alt+1…4 (MuseScore), Alt+1…4 (Dorico, Sibelius) | changer de voix |
-| Suppr | supprimer (une note devient un silence ; des mesures sélectionnées sont retirées) |
-| Ctrl+B / Ctrl+Maj+B | ajouter une barre après la note / supprimer la barre de fin de mesure (toutes les portées) |
-| Ctrl+M | pause de plusieurs mesures (1 = la développer) |
-| F8 / Maj+F8 | mesure fausse suivante / précédente |
-| Espace | écouter / arrêter (synthétiseur MIDI de Windows) |
-| Ctrl+Z / Ctrl+Y | annuler / rétablir |
+| N (MuseScore, Sibelius) / Shift+N (Dorico) | input mode: ghost note, click to place the note |
+| Ctrl+click / Shift+click / Shift+← → | multiple selection |
+| Double-click | measure; text, key signature, time signature: edit |
+| Enter | edit the selected text, key signature, time signature or tuplet |
+| ← → | previous / next element |
+| Alt+↑ ↓ | pitch ± 1 step, as in Dorico (Ctrl+Alt or Ctrl: ± 1 octave) |
+| Alt+Shift+↑ ↓ | pitch ± 1 semitone (sharps going up, flats going down) |
+| ↑ ↓ | next / previous note in the chord |
+| Shift+↑ ↓ | staff above / below |
+| 7 6 5 4 3 2 (numeric keypad) | semibreve, minim, crotchet, quaver, semiquaver, demisemiquaver (MuseScore layout; see Preferences) |
+| 2 … 8 / Shift+2 … 8 (top row) | add a second … an octave above / below |
+| . | augmentation dot |
+| 0 | note ↔ rest |
+| (depends on the layout) | sharp, flat, natural: see Preferences |
+| A … G | insert a note after the selection |
+| Shift+A … G | add the note to the chord |
+| + (MuseScore), T (Dorico), keypad Enter (Sibelius) | tie (two identical consecutive notes) |
+| < > | crescendo / diminuendo hairpin: on the selected notes, or on the first note then on the last |
+| S | slur: to the next note, or from the first to the last selected note; S on a tie turns it into a slur; S on the start of a slur removes it |
+| : (can be changed) | grace notes: input (input mode) or conversion of the selected note |
+| Ctrl+L (Shift+L with Dorico) | lyrics |
+| Ctrl+2, Ctrl+3, Ctrl+5… | duplet, triplet, quintuplet… |
+| Ctrl+Alt+1…4 (MuseScore), Alt+1…4 (Dorico, Sibelius) | change voice |
+| Delete | delete (a note becomes a rest; selected measures are removed) |
+| Ctrl+B / Ctrl+Shift+B | add a barline after the note / remove the barline at the end of the measure (all staves) |
+| Ctrl+M | multi-measure rest (1 = expand it) |
+| F8 / Shift+F8 | next / previous incorrect measure |
+| Space | play / stop (Windows MIDI synthesizer) |
+| Ctrl+Z / Ctrl+Y | undo / redo |
 
-Les menus **Mesures** (clé, armure, chiffrage, barres de reprise, insertion et suppression de mesures, **pause de plusieurs mesures** avec Ctrl+M) et **Notes ▸ Transposer** complètent le clavier.
+The **Measures** menu (clef, key signature, time signature, repeat barlines, inserting and deleting measures, **multi-measure rest** with Ctrl+M) and **Notes ▸ Transpose** complete the keyboard.
 
-### Plantages
+### Crashes
 
-En cas d'erreur, PartiScan écrit un rapport dans le dossier `logs` (à côté du dossier `partiscan`) : la pile d'appels, les versions des logiciels et les dernières actions (clics, touches, commandes ; aucun contenu de partition). Un arrêt brutal est détecté au lancement suivant et signalé. **Aide ▸ Journaux et rapports de plantage** ouvre le dossier.
+If an error occurs, PartiScan writes a report in the `logs` folder (next to the `partiscan` folder): the call stack, the software versions and the last actions (clicks, keys, commands; no score content). An abrupt stop is detected and reported at the next launch. **Help ▸ Logs and crash reports…** opens the folder.
 
-### Conversion sans interface
+### Conversion without the interface
 
 ```
-python -m partiscan partition.pdf -o partition.musicxml
+python -m partiscan score.pdf -o score.musicxml
 ```
 
-## Comment fonctionne la reconnaissance
+## How recognition works
 
-Le moteur (`partiscan/omr`) suit l'approche classique des logiciels d'OMR :
+The engine (`partiscan/omr`) follows the classic approach of OMR software:
 
-1. **Prétraitement** (`image.py`) : rendu du PDF à 300 dpi, binarisation (Otsu, ou adaptative pour les photos), redressement automatique.
-2. **Portées** (`staves.py`) : l'épaisseur de ligne et l'interligne sont mesurés par histogramme des plages verticales. Les lignes horizontales sont ajustées par régression, puis regroupées en portées de 5 lignes et en systèmes. Les lignes sont ensuite effacées partout où aucun symbole ne les traverse.
-3. **Symboles** (`recognize.py`), portée par portée :
-   - un classifieur (k plus proches voisins, `classifier.py`) reconnaît les symboles isolés : clés, altérations, silences, chiffrages, points, rondes, triolets. Il est entraîné sur les glyphes SMuFL de cinq polices (Leland, Bravura, Leipzig, Gootville, Petaluma), avec des variations de taille, d'épaisseur, de rotation et de bruit ;
-   - une analyse morphologique repère le reste : têtes noires (ouverture par un disque), têtes blanches (trous elliptiques, cherchés sur l'image avec lignes), hampes (ouverture verticale), ligatures et crochets (comptés au bout de la hampe), barres de mesure ;
-   - l'assemblage produit les accords, les durées, les points, les altérations, l'armure, le chiffrage (y compris ses changements en cours de morceau), les barres de reprise et les deux voix ;
-   - les **liaisons** (arcs) sont isolées sur une image amincie (sans têtes, hampes ni symboles), recollées par morceaux puis validées par un ajustement parabolique. Un arc entre deux notes **consécutives de même hauteur** est une liaison de prolongation (*tie*) ; tout autre arc est une **liaison de phrasé** (*slur*). Les arcs coupés en fin de système sont raccordés à la ligne suivante ;
-   - les **indications** (`expressions.py`) sont reconnues, **strictement limitées aux termes des dictionnaires** :
-     - nuances (ppp … fff, fp, sfp, sf, sff, sffz, sfz, sz), cresc., decresc., dim. ;
-     - soufflets, par géométrie : deux traits qui se rejoignent ;
-     - tempos relatifs et progressifs en italien, français, allemand et anglais ;
-     - techniques de jeu (pizz., arco, con sord., mute…) ;
-     - textes libres (Solo, Tutti, a 2…) ;
-     - points d'orgue.
-     Sur un PDF numérique, la couche texte est utilisée (polices de texte et polices musicales). Sur un scan, les nuances et les points d'orgue sont lus par un classifieur dédié et les soufflets par géométrie. Les mots (tempos, techniques, textes) ne sont lus que dans les PDF numériques, faute d'OCR ;
-   - les **pauses de plusieurs mesures** sont reconnues : barre « H » ou signes traditionnels (pause de brève, de longue), avec le nombre de mesures écrit au-dessus. Elles sont développées en autant de mesures, pour garder la numérotation, et exportées en MusicXML (`<multiple-rest>`).
-4. **Partition** (`engine.py`, `layout.py`) : découpage en mesures, attribution des portées aux parties, correction rythmique simple, stabilisation de l'armure.
-   - Dans un conducteur, les portées sont attribuées aux parties **d'après leurs noms**. C'est ce qui permet de suivre un graveur qui masque les portées vides, ou qui sépare puis regroupe des pupitres (« Bsn. 1 » et « Bsn. 2 » versés comme voix 1 et 2 de « Basson 1.2 »).
-   - Les barres de mesure sont communes à tout le système : une barre manquée sur une portée est rétablie à partir des autres.
-   - Les chiffrages géants, écrits sur plusieurs portées, sont reconnus. Les portées de percussion à une ligne sont lues.
-   - L'armure réelle est votée par toutes les portées, puis réécrite pour chaque instrument transpositeur.
-5. **Texte des PDF numériques** (`text.py`) : titre, compositeur et noms d'instruments sont lus dans la couche texte. Le texte est masqué avant la reconnaissance musicale.
+1. **Pre-processing** (`image.py`): PDF rendering at 300 dpi, binarisation (Otsu, or adaptive for photos), automatic deskewing.
+2. **Staves** (`staves.py`): line thickness and staff spacing are measured with a histogram of vertical runs. Horizontal lines are fitted by regression, then grouped into 5-line staves and systems. The lines are then erased wherever no symbol crosses them.
+3. **Symbols** (`recognize.py`), staff by staff:
+   - a classifier (k nearest neighbours, `classifier.py`) recognises isolated symbols: clefs, accidentals, rests, time signatures, dots, whole notes, triplets. It is trained on the SMuFL glyphs of five fonts (Leland, Bravura, Leipzig, Gootville, Petaluma), with variations in size, thickness, rotation and noise;
+   - a morphological analysis finds the rest: filled noteheads (opening with a disc), open noteheads (elliptical holes, searched on the image with lines), stems (vertical opening), beams and flags (counted at the end of the stem), barlines;
+   - assembly produces chords, durations, dots, accidentals, key signature, time signature (including changes in the middle of the piece), repeat barlines and the two voices;
+   - **slurs and ties** (arcs) are isolated on a thinned image (without noteheads, stems or symbols), stitched together piece by piece, then validated by a parabolic fit. An arc between two **consecutive notes of the same pitch** is a tie; any other arc is a **slur**. Arcs cut at the end of a system are joined to the next line;
+   - **markings** (`expressions.py`) are recognised, **strictly limited to the terms in the dictionaries**:
+     - dynamics (ppp … fff, fp, sfp, sf, sff, sffz, sfz, sz), cresc., decresc., dim.;
+     - hairpins, by geometry: two lines that meet;
+     - relative and gradual tempos in Italian, French, German and English;
+     - playing techniques (pizz., arco, con sord., mute…);
+     - free text (Solo, Tutti, a 2…);
+     - fermatas.
+     On a digital PDF, the text layer is used (text fonts and music fonts). On a scan, dynamics and fermatas are read by a dedicated classifier and hairpins by geometry. Words (tempos, techniques, text) are only read in digital PDFs, for lack of OCR;
+   - **multi-measure rests** are recognised: "H" bar or traditional signs (breve rest, long rest), with the number of measures written above. They are expanded into as many measures, to keep the numbering, and exported to MusicXML (`<multiple-rest>`).
+4. **Score** (`engine.py`, `layout.py`): splitting into measures, assigning staves to parts, simple rhythm correction, stabilising the key signature.
+   - In a full score, staves are assigned to parts **based on their names**. This is what makes it possible to follow an engraver who hides empty staves, or who splits and then combines players ("Bsn. 1" and "Bsn. 2" merged as voices 1 and 2 of "Bassoon 1.2").
+   - Barlines are shared by the whole system: a barline missed on one staff is restored from the others.
+   - Giant time signatures written across several staves are recognised. One-line percussion staves are read.
+   - The concert key signature is voted by all staves, then rewritten for each transposing instrument.
+5. **Text of digital PDFs** (`text.py`): title, composer and instrument names are read from the text layer. The text is masked before music recognition.
 
-Le modèle interne (`model.py`) garde pour chaque élément sa position sur la page, d'où la correspondance entre l'original et le résultat dans l'éditeur. Le contrôle rythmique (`timing.py`) alimente le navigateur des mesures fausses.
+The internal model (`model.py`) keeps the position on the page of every element, hence the link between the original and the result in the editor. The rhythm check (`timing.py`) feeds the incorrect-measure navigator.
 
-### Qualité mesurée
+### Measured quality
 
-Mesures faites avec `tools/evaluate.py` sur des partitions générées au hasard : 1 à 3 portées, clés de sol, de fa et d'ut, armures jusqu'à 4 altérations, accords, rythmes pointés, silences, cinq polices.
+Measurements made with `tools/evaluate.py` on randomly generated scores: 1 to 3 staves, treble, bass and C clefs, key signatures up to 4 accidentals, chords, dotted rhythms, rests, five fonts.
 
-| Jeu de test | Barres de mesure | Événements exacts (hauteur + durée) |
+| Test set | Barlines | Exact events (pitch + duration) |
 |---|---|---|
-| PDF gravés (15 partitions jamais vues pendant le développement) | 100 % | 99,2 % |
-| Même jeu dégradé façon scan (rotation, flou, bruit, JPEG) | 100 % | 98,5 % |
-| Partie réelle exportée de Dorico (Castillane, clarinette 1, 116 mesures), comparée à son export MusicXML | 100 % | 100 % |
-| Même clarinette, extraite du conducteur (27 portées, 116 mesures) | 100 % | 100 % |
-| Conducteur Finale « harmonie G » (37 pages, 24 parties, police GCRevere ; percussions exclues), comparé à une transcription MusicXML approximative | 213 / 213 mesures | 93,6 % (pages 1-6 : 65 % avant cette version, 91,5 % après) |
+| Engraved PDFs (15 scores never seen during development) | 100 % | 99.2 % |
+| Same set degraded like a scan (rotation, blur, noise, JPEG) | 100 % | 98.5 % |
+| Real part exported from Dorico (Castillane, clarinet 1, 116 measures), compared with its MusicXML export | 100 % | 100 % |
+| Same clarinet, extracted from the full score (27 staves, 116 measures) | 100 % | 100 % |
+| Finale full score "harmonie G" (37 pages, 24 parts, GCRevere font; percussion excluded), compared with an approximate MusicXML transcription | 213 / 213 measures | 93.6 % (pages 1-6: 65 % before this version, 91.5 % after) |
 
-Sur la partie de clarinette :
-- nuances : 22 sur 22 ;
-- points d'orgue : 4 sur 4 ;
-- soufflets : 24 sur 28 ;
-- liaisons de phrasé : 86 débuts sur 94 et 87 fins sur 94 retrouvés ; liaisons de prolongation : 12 sur 16, sans fausse détection.
+On the clarinet part:
+- dynamics: 22 out of 22;
+- fermatas: 4 out of 4;
+- hairpins: 24 out of 28;
+- slurs: 86 starts out of 94 and 87 ends out of 94 found; ties: 12 out of 16, with no false detection.
 
-Sur de vrais scans (exemples d'Audiveris), la structure (portées, mesures, armure, chiffrage) et la grande majorité des notes sont justes. Les erreurs restantes concernent surtout les notes d'ornement, certains rythmes pointés et les doigtés. Le navigateur des mesures fausses permet de les retrouver rapidement.
+On real scans (Audiveris samples), the structure (staves, measures, key signature, time signature) and the vast majority of notes are correct. The remaining errors mostly concern ornament notes, some dotted rhythms and fingerings. The incorrect-measure navigator makes them quick to find.
 
-### Solveur de rythme (conducteurs)
+### Rhythm solver (full scores)
 
-Après les corrections simples, une voix encore fausse est confrontée à la **grille rythmique du système** : dans un conducteur, les attaques des portées d'une même colonne de mesures sont alignées verticalement, et les mesures justes d'au moins deux autres portées donnent la correspondance « abscisse → temps ». Le solveur essaie des lectures voisines des signes douteux (silence supprimé ou d'une autre valeur, point ajouté ou retiré, crochet de plus ou de moins ; au plus trois changements) et garde la combinaison qui remplit la mesure **et** dont les attaques tombent sur la grille. Sans grille fiable (partie séparée), il n'intervient pas : les essais y produisaient plus de mauvaises corrections que de bonnes. Sur « harmonie G », pages 1 à 6 : 53 → 41 mesures fausses, sans perte d'exactitude ailleurs. `PS_NOSOLVER=1` le désactive (comparaisons).
+After the simple corrections, a voice that is still wrong is checked against the **rhythmic grid of the system**: in a full score, the attacks of the staves in the same column of measures are vertically aligned, and the correct measures of at least two other staves give the "x position → time" mapping. The solver tries nearby readings of doubtful signs (rest removed or of another value, dot added or removed, one flag more or less; at most three changes) and keeps the combination that fills the measure **and** whose attacks fall on the grid. Without a reliable grid (separate part), it does not step in: there, the attempts produced more wrong corrections than good ones. On "harmonie G", pages 1 to 6: 53 → 41 incorrect measures, with no loss of accuracy elsewhere. `PS_NOSOLVER=1` turns it off (for comparisons).
 
-### Mesures répétées et nuances subito
+### Measure repeats and subito dynamics
 
-- **Mesures répétées (⁒)** : le signe (barre oblique entre deux points) est reconnu, y compris en début de portée et avec le compteur au-dessus (« 2 », « 3 », « (4) »), qui n'est plus pris pour une pause multiple. La mesure garde le signe et reçoit une copie des notes de la mesure répétée (durée juste, écoute, export). Le signe de deux mesures (deux barres, à cheval sur la barre de mesure) répète les deux mesures précédentes. Édition : clic droit sur des mesures ▸ **Mesure répétée (⁒)** (répète la mesure précédente, les deux précédentes, ou retire le signe en gardant les notes). Export MusicXML : `<measure-repeat>` plus les notes. Sur les partitions de test : 25 signes retrouvés sur 25, 1 en trop.
-- **Subito** : « p sub. », « sub. p », « sP » (subito piano, distinct de sfp) sont reconnus comme une seule nuance ; à l'export, la nuance et « sub. » sont écrits séparément (lisibles par tous les logiciels).
+- **Measure repeats (⁒)**: the sign (slash between two dots) is recognised, including at the start of a staff and with the counter above ("2", "3", "(4)"), which is no longer taken for a multi-measure rest. The measure keeps the sign and receives a copy of the notes of the repeated measure (correct duration, playback, export). The two-measure sign (two slashes, straddling the barline) repeats the two previous measures. Editing: right-click on measures ▸ **Measure repeat (⁒)** (repeats the previous measure, the two previous ones, or removes the sign while keeping the notes). MusicXML export: `<measure-repeat>` plus the notes. On the test scores: 25 signs found out of 25, 1 too many.
+- **Subito**: "p sub.", "sub. p", "sP" (subito piano, distinct from sfp) are recognised as a single dynamic; on export, the dynamic and "sub." are written separately (readable by all software).
 
-### Calibrage automatique (expérimental, désactivé par défaut)
+### Automatic calibration (experimental, off by default)
 
-Reconnaissance ▸ **Calibrage automatique** : après la lecture, chaque page est analysée (interligne, épaisseur des traits, écart entre portées, densité) et sa cohérence rythmique est mesurée sans tenir compte du chiffrage (dans un système, une mesure doit durer autant dans toutes les parties). Au-delà de 15 % de mesures incohérentes, la page est relue avec d'autres réglages (PDF rendu plus ou moins finement, seuils pour les traits très fins) et la lecture la plus cohérente est gardée ; le compte rendu de lecture l'indique.
+Recognition ▸ **Automatic calibration**: after reading, each page is analysed (staff spacing, line thickness, gap between staves, density) and its rhythmic consistency is measured without relying on the time signature (within a system, a measure must last the same in every part). Above 15 % of inconsistent measures, the page is re-read with other settings (PDF rendered more or less finely, thresholds for very thin lines) and the most consistent reading is kept; the reading report says so.
 
-Mesure sur le conducteur « harmonie G » (37 pages, 24 parties) : 7 pages relues, 3 améliorées selon le critère de cohérence, mais exactitude globale 93,6 % contre 93,5 % sans calibrage, pour 40 % de temps en plus. Les seuils étant exprimés en interlignes, ils s'adaptent déjà aux gravures serrées ou aérées ; les erreurs restantes viennent de formes mal reconnues (altérations, silences, pupitres partagés), pas de réglages. D'où l'option désactivée par défaut.
+Measured on the "harmonie G" full score (37 pages, 24 parts): 7 pages re-read, 3 improved according to the consistency criterion, but overall accuracy 93.6 % versus 93.5 % without calibration, for 40 % more time. Since the thresholds are expressed in staff spaces, they already adapt to tight or loose engravings; the remaining errors come from badly recognised shapes (accidentals, rests, shared staves), not from settings. Hence the option being off by default.
 
-**Aide ▸ Fonctionnement de la reconnaissance et de l'apprentissage** explique tout cela dans l'application.
+**Help ▸ How recognition and learning work…** explains all this in the application.
 
-### Objets reconnus selon l'instrument
+### Objects recognised per instrument
 
-Certains objets n'ont de sens que pour certains instruments ; les reconnaître ailleurs ne produit que des erreurs. **Reconnaissance ▸ Objets reconnus par instrument…** ouvre un tableau (une ligne par instrument, regroupés par famille ; cocher une famille coche tous ses instruments). Par défaut :
-- **paroles** : voix et chœur seulement (instruments Soprano, Mezzo-soprano, Contralto, Ténor, Baryton, Basse, Voix, Chœur ajoutés au dictionnaire) ;
-- **trémolos** : cordes et percussions seulement ;
-- **liaisons de phrasé** : tous sauf les percussions ;
-- **têtes en croix, losange, carré** : percussions seulement ;
-- **glissandos** : harpe et percussions seulement ;
-- instrument non identifié : tout est reconnu.
+Some objects only make sense for some instruments; recognising them elsewhere only produces errors. **Recognition ▸ Objects recognised per instrument…** opens a table (one row per instrument, grouped by family; ticking a family ticks all its instruments). By default:
+- **lyrics**: voice and choir only (Soprano, Mezzo-soprano, Alto, Tenor, Baritone, Bass, Voice and Choir instruments added to the dictionary);
+- **tremolos**: strings and percussion only;
+- **slurs**: all except percussion;
+- **cross, diamond, square noteheads**: percussion only;
+- **glissandos**: harp and percussion only;
+- unidentified instrument: everything is recognised.
 
-L'instrument d'une partie est celui choisi dans « Type de partition et instruments », sinon celui reconnu d'après son nom. Pour une partie séparée, la fenêtre de confirmation au lancement permet de changer l'instrument et les objets pour cette lecture (case « Mémoriser ce choix pour cet instrument »).
+A part's instrument is the one chosen in "Score type and instruments", otherwise the one recognised from its name. For a separate part, the confirmation window at start lets you change the instrument and the objects for that reading ("Remember this choice for this instrument" box).
 
-### Dictionnaires
+### Dictionaries
 
-**Reconnaissance ▸ Dictionnaires de reconnaissance…** ouvre les listes, toutes modifiables :
-- nuances (signes et mots) ;
-- tempos, avec leur langue, leur type et un tempo indicatif ;
-- techniques de jeu ;
-- textes libres ;
-- instruments : noms, abréviations, tonalité, octave et clé, pour l'orchestre symphonique et l'orchestre d'harmonie.
+**Recognition ▸ Recognition dictionaries…** opens the lists, all editable:
+- dynamics (signs and words);
+- tempos, with their language, type and an indicative tempo;
+- playing techniques;
+- free text;
+- instruments: names, abbreviations, key, octave and clef, for symphony orchestra and wind band.
 
-Les listes sont livrées pré-remplies. Vos modifications sont enregistrées dans `%APPDATA%\PartiScan\dictionnaires.json`.
+The lists come pre-filled. Your changes are saved in `%APPDATA%\PartiScan\dictionnaires.json`.
 
-### Restauration des scans de faible qualité
+### Restoring low-quality scans
 
-Un petit réseau de neurones (U-Net, 227 000 paramètres, 0,9 Mo, fichier `partiscan/omr/restore_model.onnx`) répare l'image des scans médiocres avant la lecture. Il tourne sur le processeur via ONNX Runtime, en 5 à 10 secondes par page.
+A small neural network (U-Net, 227,000 parameters, 0.9 MB, file `partiscan/omr/restore_model.onnx`) repairs the image of poor scans before reading. It runs on the processor through ONNX Runtime, in 5 to 10 seconds per page.
 
-Il a été entraîné sur 22 000 paires d'extraits :
-- l'extrait propre, tiré d'une partition gravée, est l'image à retrouver ;
-- le même extrait est dégradé comme un mauvais scan : basse résolution, JPEG, scan bitonal, traits pâles ou interrompus, lignes ondulées, taches.
+It was trained on 22,000 pairs of excerpts:
+- the clean excerpt, taken from an engraved score, is the image to recover;
+- the same excerpt is degraded like a bad scan: low resolution, JPEG, bitonal scan, faint or broken lines, wavy lines, stains.
 
-Le réseau est utilisé de deux façons :
-- **réparation guidée** (cas général) : il ne fait que combler les creux entre deux morceaux d'encre (hampe pâle, barre de mesure ou ligne de portée interrompue) et retirer les taches. Il n'ajoute rien dans les zones vides, et les lignes ne sont prolongées que sur les lignes de portée ;
-- **image complète** : quand aucune portée n'est trouvée sur un scan (lignes trop pâles), l'image restaurée sert de base.
+The network is used in two ways:
+- **guided repair** (general case): it only fills the gaps between two pieces of ink (faint stem, broken barline or staff line) and removes stains. It adds nothing in empty areas, and lines are only extended along staff lines;
+- **full image**: when no staff is found on a scan (lines too faint), the restored image is used as the base.
 
-**Reconnaissance ▸ Restauration des scans par réseau** : scans de qualité « faible » seulement (par défaut), tous les scans, ou jamais. Le message de la page indique quand l'image a été restaurée.
+**Recognition ▸ Neural scan restoration**: "poor" quality scans only (default), all scans, or never. The page message says when the image was restored.
 
-| Document (référence MusicXML exacte) | Sans réseau | Avec réseau |
+| Document (exact MusicXML reference) | Without network | With network |
 |---|---|---|
-| Clarinette, scan dégradé 300 dpi (bruit, flou) | 95,4 % | 98,1 % |
-| Clarinette, scan simulé bitonal à ~100 dpi | 41,1 % | 63,1 % |
-| Clarinette, scan simulé gris à ~105 dpi (lignes très pâles) | 0 % (aucune portée trouvée) | 79,6 % |
+| Clarinet, degraded scan at 300 dpi (noise, blur) | 95.4 % | 98.1 % |
+| Clarinet, simulated bitonal scan at ~100 dpi | 41.1 % | 63.1 % |
+| Clarinet, simulated greyscale scan at ~105 dpi (very faint lines) | 0 % (no staff found) | 79.6 % |
 
-Réentraînement :
-
-```
-python tools/synth.py dossier 160 77                     # partitions propres
-python tools/restore_data.py paires.npz 12000 dossier/*.pdf   # paires propre / dégradé
-python tools/train_restore.py paires.npz --minutes 100   # entraînement (PyTorch) et export ONNX
-python tools/restore_data.py --pdf propre.pdf scan.pdf 7 1 1  # scan simulé pour mesurer
-```
-
-### Grandes partitions
-
-Pour un conducteur, l'éditeur ne grave que les mesures de la page affichée dans l'original, afin de rester rapide. Les systèmes sont recalculés à la largeur de l'écran.
-
-## Apprentissage
-
-PartiScan s'améliore avec l'usage. Ce qu'il apprend est rangé par **profil**, qui combine trois critères :
-
-- **type de partition** : partie séparée ou conducteur ;
-- **style de gravure** : moderne ou ancienne ;
-- **qualité** : PDF numérique, ou scan bon, moyen ou faible.
-
-La qualité est mesurée automatiquement sur les pages (bruit, régularité des traits, contraste, résolution). Le style est proposé (« moderne » par défaut) et se confirme dans **Apprentissage ▸ Profil de la partition**.
-
-Deux sources d'apprentissage :
-
-1. **Les corrections faites dans l'éditeur.** Seuls les remplacements sûrs sont mémorisés :
-   - altération remplacée ;
-   - durée d'un silence corrigée ;
-   - nuance remplacée ou supprimée.
-
-   **Apprentissage ▸ Intégrer les corrections** les ajoute au profil comme exemples, à partir de l'image d'origine. Une correction annulée n'est pas apprise.
-2. **Des partitions de référence** : un PDF accompagné de son MusicXML exact (**Apprentissage ▸ Apprendre d'une partition de référence**). PartiScan lit le PDF, l'aligne sur le MusicXML, apprend les symboles et les nuances, puis règle les seuils des règles de structure pour ce profil :
-   - binarisation, taches ;
-   - têtes de notes, hampes ;
-   - barres de mesure ;
-   - acceptation des symboles.
-
-   Un réglage n'est adopté que s'il améliore l'exactitude moyenne sur toutes les partitions de référence du profil, sans en dégrader aucune.
-
-Le modèle de base n'est jamais modifié : l'apprentissage s'ajoute par-dessus.
-
-**Fichiers.** Chaque profil est un fichier `.psprofil` du dossier `%APPDATA%\PartiScan\apprentissage`. **Apprentissage ▸ Gérer, exporter, importer** permet de :
-- exporter tout ou partie de l'apprentissage dans un fichier `.pslearn` ;
-- le réimporter sur un autre poste (les exemples s'ajoutent sans doublon) ;
-- réinitialiser ou supprimer un profil.
-
-Exemple mesuré sur un scan dégradé de la clarinette (profil « Partie — gravure moderne — faible ») : l'exactitude passe de **93,5 %** à **99,2 %** après apprentissage sur sa référence. Le même résultat est retrouvé après export puis import du fichier `.pslearn`.
-
-Un réglage appris sur une seule partition peut ne pas se généraliser. Plusieurs références par profil donnent un réglage plus sûr.
-
-En ligne de commande (traitement par lots) :
+Retraining:
 
 ```
-python tools/learn.py reference partition.pdf partition.musicxml [--style ancienne] [--tune 15]
+python tools/synth.py folder 160 77                     # clean scores
+python tools/restore_data.py pairs.npz 12000 folder/*.pdf   # clean / degraded pairs
+python tools/train_restore.py pairs.npz --minutes 100   # training (PyTorch) and ONNX export
+python tools/restore_data.py --pdf clean.pdf scan.pdf 7 1 1  # simulated scan for measuring
+```
+
+### Large scores
+
+For a full score, the editor only engraves the measures of the page shown in the original, to stay fast. Systems are recomputed to the width of the screen.
+
+## Learning
+
+PartiScan improves with use. What it learns is stored by **profile**, which combines three criteria:
+
+- **score type**: separate part or full score;
+- **engraving style**: modern or old;
+- **quality**: digital PDF, or good, average or poor scan.
+
+Quality is measured automatically on the pages (noise, regularity of lines, contrast, resolution). The style is suggested ("modern" by default) and is confirmed in **Learning ▸ Score profile…**.
+
+Two sources of learning:
+
+1. **Corrections made in the editor.** Only safe replacements are remembered:
+   - accidental replaced;
+   - rest duration corrected;
+   - dynamic replaced or removed.
+
+   **Learning ▸ Learn from the corrections of this score** adds them to the profile as examples, from the original image. An undone correction is not learned.
+2. **Reference scores**: a PDF together with its exact MusicXML (**Learning ▸ Learn from a reference score**). PartiScan reads the PDF, aligns it with the MusicXML, learns the symbols and dynamics, then tunes the thresholds of the structure rules for this profile:
+   - binarisation, stains;
+   - noteheads, stems;
+   - barlines;
+   - symbol acceptance.
+
+   A setting is only adopted if it improves the average accuracy over all the profile's reference scores, without making any of them worse.
+
+The base model is never changed: learning is added on top.
+
+**Files.** Each profile is a `.psprofil` file in the `%APPDATA%\PartiScan\apprentissage` folder. **Learning ▸ Manage, export, import learning…** lets you:
+- export all or part of the learning to a `.pslearn` file;
+- import it again on another computer (examples are added without duplicates);
+- reset or delete a profile.
+
+Example measured on a degraded scan of the clarinet part (profile "Part — modern engraving — poor"): accuracy rises from **93.5 %** to **99.2 %** after learning from its reference. The same result is found after exporting and importing the `.pslearn` file.
+
+A setting learned from a single score may not generalise. Several references per profile give a safer setting.
+
+From the command line (batch processing):
+
+```
+python tools/learn.py reference score.pdf score.musicxml [--style ancienne] [--tune 15]
 python tools/learn.py list | export f.pslearn | import f.pslearn
 ```
 
-## Limites actuelles
+## Current limitations
 
-- Pas de reconnaissance manuscrite.
-- Sur un scan, les paroles sont lues par OCR (0.51.27) mais restent à relire (lettres confondues, syllabes manquées).
-- Petites notes : environ trois sur dix ne sont pas retrouvées (souvent une petite note collée à une ligne supplémentaire) ; les notes de réplique (en petits caractères, sans note normale juste après) restent des notes ordinaires.
-- Conducteur : deux pupitres écrits sur une même portée avec des rythmes différents (hampes opposées) sont parfois mal séparés en deux voix.
-- Deux voix par portée au maximum sont détectées automatiquement (hampes opposées). La troisième et la quatrième se règlent à la main.
-- Une portée = un instrument : un piano (accolade de deux portées) apparaît comme deux parties.
-- Pour les scans, 300 dpi en noir et blanc ou niveaux de gris donnent les meilleurs résultats. Les PDF scannés à basse résolution donnent des résultats médiocres, même après apprentissage : l'image est agrandie automatiquement, mais les traits fins perdus au scan (hampes, barres de mesure pâles) ne se retrouvent qu'en partie. Le réseau de restauration aide surtout quand les lignes sont pâles ou cassées ; il ne recrée pas les détails trop petits pour la résolution.
+- No handwriting recognition.
+- On a scan, lyrics are read by OCR (0.51.27) but still need reviewing (confused letters, missed syllables).
+- Grace notes: about three in ten are not found (often a grace note touching a ledger line); cue notes (small notes without a normal note right after) remain ordinary notes.
+- Full score: two players written on the same staff with different rhythms (opposite stems) are sometimes badly split into two voices.
+- At most two voices per staff are detected automatically (opposite stems). The third and fourth are set by hand.
+- One staff = one instrument: a piano (two staves joined by a brace) appears as two parts.
+- For scans, 300 dpi in black and white or greyscale gives the best results. PDFs scanned at low resolution give poor results, even after learning: the image is enlarged automatically, but thin lines lost in scanning (stems, faint barlines) are only partly recovered. The restoration network helps mainly when lines are faint or broken; it does not recreate details too small for the resolution.
 
-## Développement
+## Development
 
-Documentation technique (en anglais) : [combinaison des moteurs PartiScan et HOMR](docs/ENGINES.md).
+Technical documentation: [combining the PartiScan and HOMR engines](docs/ENGINES.md).
 
 ```
 pip install -r requirements-dev.txt
 python -m pytest tests                        # tests
-python tools/synth.py dossier 10 1 [--ornements]  # génère 10 partitions de test (PDF + vérité)
-python tools/evaluate.py dossier [--scan] -v  # mesure la qualité de reconnaissance
-python tools/debug_page.py f.pdf 0 sortie.png # image annotée de ce que voit le moteur
-python tools/compare.py scan.png sortie.png   # original | résultat côte à côte
-python tools/compare_xml.py partie.pdf export.musicxml [--images dossier]
-                                              # écarts mesure par mesure + bilan des liaisons
-python tools/debug_curves.py f.pdf page y_portée sortie.png  # arcs détectés sur une portée
-python tools/train_classifier.py 60           # réentraîne le classifieur de symboles
-python tools/train_expressions.py 50          # réentraîne le classifieur des nuances et points d'orgue
-python tools/compare_score.py conducteur.pdf ref.musicxml [--pages 1-6] [--sans-perc] [--fusion] [-v]
-                                              # conducteur : écarts par partie (appariées par nom)
-python tools/render_score.py f.pdf sortie [--pages 2-4] [--score]   # gravure Verovio du résultat en PNG
-python tools/train_restore.py paires.npz --minutes 100  # réseau de restauration des scans (voir plus haut)
+python tools/synth.py folder 10 1 [--ornements]   # generates 10 test scores (PDF + ground truth)
+python tools/evaluate.py folder [--scan] -v   # measures recognition quality
+python tools/debug_page.py f.pdf 0 out.png    # annotated image of what the engine sees
+python tools/compare.py scan.png out.png      # original | result side by side
+python tools/compare_xml.py part.pdf export.musicxml [--images folder]
+                                              # measure-by-measure differences + slur summary
+python tools/debug_curves.py f.pdf page staff_y out.png  # arcs detected on a staff
+python tools/train_classifier.py 60           # retrains the symbol classifier
+python tools/train_expressions.py 50          # retrains the dynamics and fermata classifier
+python tools/compare_score.py score.pdf ref.musicxml [--pages 1-6] [--sans-perc] [--fusion] [-v]
+                                              # full score: differences per part (matched by name)
+python tools/render_score.py f.pdf out [--pages 2-4] [--score]   # Verovio engraving of the result as PNG
+python tools/train_restore.py pairs.npz --minutes 100  # scan restoration network (see above)
 ```
 
 ## Licence
 
-PartiScan © 2026 Flog426369. Logiciel libre distribué sous licence **GNU Affero General Public License v3.0 ou ultérieure** (AGPL-3.0-or-later) : voir [LICENSE](LICENSE). Vous pouvez l'utiliser, le modifier et le redistribuer ; toute version modifiée diffusée (y compris comme service en ligne) doit rester sous la même licence, avec son code source.
+PartiScan © 2026 Flog426369. Free software distributed under the **GNU Affero General Public License v3.0 or later** (AGPL-3.0-or-later): see [LICENSE](LICENSE). You may use, modify and redistribute it; any modified version you distribute (including as an online service) must stay under the same licence, with its source code.
 
-Code source : https://github.com/flog426369/partiscan
+Source code: https://github.com/flog426369/partiscan
 
-### Composants tiers
+### Third-party components
 
-- **HOMR** (https://github.com/liebharc/homr), AGPL-3.0 : lecteur de portée (réseau transformer) et générateur MusicXML, repris dans `partiscan/omr/homr`, avec ses modèles ONNX. Voir `partiscan/omr/homr/LICENSE_FAQ.md` pour l'origine des données d'entraînement de ces modèles.
-- **PyMuPDF / MuPDF** (AGPL-3.0), **PySide6 / Qt 6** (LGPL-3.0), **Verovio** (LGPL-3.0), **OpenCV** (Apache-2.0), **ONNX Runtime** (MIT), **RapidOCR** (Apache-2.0), **NumPy** (BSD-3-Clause), polices SMuFL (SIL OFL 1.1).
-- La liste complète, avec versions et licences, est affichée dans **Aide ▸ À propos ▸ Composants** (`partiscan/third_party.py`) et les textes de licence sont joints au paquet.
+- **HOMR** (https://github.com/liebharc/homr), AGPL-3.0: staff reader (transformer network) and MusicXML generator, included in `partiscan/omr/homr`, with its ONNX models. See `partiscan/omr/homr/LICENSE_FAQ.md` for the origin of these models' training data.
+- **PyMuPDF / MuPDF** (AGPL-3.0), **PySide6 / Qt 6** (LGPL-3.0), **Verovio** (LGPL-3.0), **OpenCV** (Apache-2.0), **ONNX Runtime** (MIT), **RapidOCR** (Apache-2.0), **NumPy** (BSD-3-Clause), SMuFL fonts (SIL OFL 1.1).
+- The full list, with versions and licences, is shown in **Help ▸ About PartiScan ▸ Components** (`partiscan/third_party.py`), and the licence texts are included in the package.
 
-### Modèles de PartiScan
+### PartiScan models
 
-Les réseaux propres à PartiScan (`partiscan/omr/symbols_net.onnx`, `partiscan/omr/restore_model.onnx`) sont distribués sous la même licence que le code. Ils ont été entraînés sur des partitions du domaine public (IMSLP) et des partitions réalisées par l'auteur.
+PartiScan's own networks (`partiscan/omr/symbols_net.onnx`, `partiscan/omr/restore_model.onnx`) are distributed under the same licence as the code. They were trained on public-domain scores (IMSLP) and scores engraved by the author.
 
-## Confidentialité
+## Privacy
 
-PartiScan fonctionne entièrement en local et n'envoie aucune donnée : voir [PRIVACY.md](PRIVACY.md).
+PartiScan runs entirely locally and sends no data: see [PRIVACY.md](PRIVACY.md).
 
-## Journal des versions
+## Changelog
 
-Voir [CHANGELOG.md](CHANGELOG.md).
+See [CHANGELOG.md](CHANGELOG.md) (in French).
