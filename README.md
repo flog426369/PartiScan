@@ -2,6 +2,11 @@
 
 **Reconnaissance optique de partitions pensée pour les conducteurs : lire, relire, corriger, exporter en MusicXML.**
 
+[![Télécharger PartiScan](https://img.shields.io/github/v/release/flog426369/partiscan?label=T%C3%A9l%C3%A9charger%20%2F%20Download&style=for-the-badge)](https://github.com/flog426369/partiscan/releases/latest)
+
+**⬇️ [Télécharger la dernière version](https://github.com/flog426369/partiscan/releases/latest)** pour Windows ou Linux : gratuit, sans installation (décompresser, puis lancer `PartiScan`).
+*[Download the latest release](https://github.com/flog426369/partiscan/releases/latest) for Windows or Linux: free, no installation needed.*
+
 ![Accueil de PartiScan](docs/images/accueil.png)
 
 ## Pourquoi PartiScan ?
