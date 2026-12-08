@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PartiScan-Handbuch</title>
+<style>
+:root{
+  --bg:#ffffff; --bg2:#f6f7f9; --side:#f3f4f7; --text:#1d2330; --dim:#5b6475; --line:#e2e5ea;
+  --accent:#2563eb; --accent-soft:#e8efff; --tip:#e9f7ef; --tip-b:#2f9e5b; --warn:#fff4e5; --warn-b:#e08a00;
+  --note:#eef3ff; --note-b:#2563eb; --kbd:#f1f2f5; --code:#f3f4f6;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#17191e; --bg2:#1e2128; --side:#1b1e24; --text:#e6e8ec; --dim:#9aa3b2; --line:#2c3039;
+    --accent:#6ea0ff; --accent-soft:#1f2a44; --tip:#16271d; --tip-b:#3dbb70; --warn:#2c2314; --warn-b:#f0a02a;
+    --note:#18233a; --note-b:#6ea0ff; --kbd:#262a33; --code:#232730; }
+  figure img{ filter:brightness(.92); }
+}
+*{ box-sizing:border-box; }
+html{ scroll-behavior:smooth; scroll-padding-top:76px; }
+body{ margin:0; font:16px/1.65 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  color:var(--text); background:var(--bg); }
+header.top{ position:fixed; top:0; left:0; right:0; height:60px; display:flex; align-items:center; gap:18px;
+  padding:0 22px; background:var(--bg); border-bottom:1px solid var(--line); z-index:20; }
+header.top .brand{ display:flex; align-items:center; gap:10px; font-weight:700; font-size:18px; white-space:nowrap; }
+header.top .brand .logo{ width:30px; height:30px; border-radius:8px; background:linear-gradient(135deg,#2563eb,#7c3aed);
+  color:#fff; display:grid; place-items:center; font-size:16px; }
+header.top .brand small{ font-weight:400; color:var(--dim); font-size:14px; }
+.search{ flex:1; max-width:460px; margin-left:auto; position:relative; }
+.langs{ margin-left:auto; display:flex; gap:4px; font-size:13px; }
+.langs a{ padding:3px 7px; border-radius:6px; color:var(--dim); text-decoration:none; }
+.langs a.on{ background:var(--accent-soft); color:var(--accent); font-weight:600; }
+.langs + .search{ margin-left:12px; }
+.search input{ width:100%; padding:9px 14px 9px 36px; border-radius:10px; border:1px solid var(--line);
+  background:var(--bg2); color:var(--text); font:inherit; font-size:15px; }
+.search input:focus{ outline:2px solid var(--accent); border-color:transparent; }
+.search svg{ position:absolute; left:11px; top:50%; transform:translateY(-50%); opacity:.55; }
+#results{ position:absolute; top:44px; left:0; right:0; background:var(--bg); border:1px solid var(--line);
+  border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.15); max-height:60vh; overflow:auto; display:none; }
+#results a{ display:block; padding:9px 14px; color:var(--text); text-decoration:none; border-bottom:1px solid var(--line); }
+#results a:hover,#results a.on{ background:var(--accent-soft); }
+#results a b{ display:block; font-size:14px; }
+#results a span{ font-size:13px; color:var(--dim); }
+#menu-btn{ display:none; background:none; border:0; color:var(--text); font-size:24px; cursor:pointer; }
+nav.side{ position:fixed; top:60px; bottom:0; left:0; width:290px; overflow-y:auto; background:var(--side);
+  border-right:1px solid var(--line); padding:18px 10px 40px; }
+nav.side .grp{ font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); font-weight:700;
+  margin:18px 12px 6px; }
+nav.side a{ display:block; padding:6px 12px; border-radius:8px; color:var(--text); text-decoration:none; font-size:15px; }
+nav.side a.sub{ padding-left:26px; font-size:14px; color:var(--dim); }
+nav.side a:hover{ background:var(--accent-soft); }
+nav.side a.active{ background:var(--accent-soft); color:var(--accent); font-weight:600; }
+main{ margin-left:290px; padding:84px 48px 80px; }
+article{ max-width:860px; margin:0 auto; }
+section.chap{ display:none; }
+section.chap.show{ display:block; }
+body.all section.chap{ display:block; border-bottom:1px solid var(--line); padding-bottom:30px; margin-bottom:30px; }
+.crumb{ color:var(--dim); font-size:14px; margin-bottom:4px; }
+h1{ font-size:34px; line-height:1.2; margin:4px 0 14px; letter-spacing:-.01em; }
+h2{ font-size:24px; margin:40px 0 10px; padding-top:6px; border-top:1px solid var(--line); }
+h1 + p.lead + h2, h1 + h2{ border-top:0; }
+h3{ font-size:19px; margin:28px 0 8px; }
+p.lead{ font-size:18px; color:var(--dim); margin-top:0; }
+a{ color:var(--accent); }
+kbd{ font:600 13px/1 "Segoe UI", system-ui, sans-serif; background:var(--kbd); border:1px solid var(--line);
+  border-bottom-width:2px; border-radius:6px; padding:3px 6px; white-space:nowrap; }
+code{ background:var(--code); border-radius:5px; padding:1px 5px; font-size:14px; }
+pre{ background:var(--code); border-radius:10px; padding:12px 16px; overflow:auto; font-size:14px; }
+.menu{ font-weight:600; }
+figure{ margin:22px 0; }
+figure img{ width:100%; border-radius:12px; border:1px solid var(--line); box-shadow:0 6px 22px rgba(0,0,0,.08); cursor:zoom-in; }
+figcaption{ font-size:14px; color:var(--dim); margin-top:8px; text-align:center; }
+.callout{ border-left:4px solid; border-radius:10px; padding:12px 16px; margin:18px 0; }
+.callout b.t{ display:block; margin-bottom:2px; }
+.tip{ background:var(--tip); border-color:var(--tip-b); }
+.warn{ background:var(--warn); border-color:var(--warn-b); }
+.note{ background:var(--note); border-color:var(--note-b); }
+table{ border-collapse:collapse; width:100%; margin:16px 0; font-size:15px; }
+th,td{ text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+th{ background:var(--bg2); font-weight:600; }
+.steps{ counter-reset:s; list-style:none; padding-left:0; }
+.steps > li{ counter-increment:s; position:relative; padding-left:44px; margin:12px 0; }
+.steps > li::before{ content:counter(s); position:absolute; left:0; top:0; width:30px; height:30px; border-radius:50%;
+  background:var(--accent); color:#fff; font-weight:700; display:grid; place-items:center; font-size:15px; }
+.cards{ display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:14px; margin:20px 0; }
+.card{ border:1px solid var(--line); border-radius:14px; padding:16px; background:var(--bg2); text-decoration:none; color:var(--text); }
+.card:hover{ border-color:var(--accent); }
+.card .n{ font-size:13px; color:var(--accent); font-weight:700; }
+.card b{ display:block; font-size:17px; margin:2px 0 4px; }
+.card span{ color:var(--dim); font-size:14px; }
+.pager{ display:flex; justify-content:space-between; gap:16px; margin-top:50px; }
+.pager a{ flex:1; border:1px solid var(--line); border-radius:12px; padding:12px 16px; text-decoration:none; color:var(--text); }
+.pager a:hover{ border-color:var(--accent); }
+.pager a small{ display:block; color:var(--dim); }
+.pager a.next{ text-align:right; }
+.toc-local{ background:var(--bg2); border-radius:12px; padding:12px 18px; margin:18px 0; font-size:15px; }
+.toc-local b{ display:block; margin-bottom:4px; }
+.toc-local a{ display:inline-block; margin:2px 14px 2px 0; }
+mark{ background:#ffe58a; color:inherit; border-radius:3px; }
+#lightbox{ position:fixed; inset:0; background:rgba(0,0,0,.85); display:none; align-items:center; justify-content:center;
+  z-index:50; cursor:zoom-out; }
+#lightbox img{ max-width:96vw; max-height:94vh; border-radius:8px; }
+.foot{ color:var(--dim); font-size:13px; text-align:center; margin-top:60px; }
+.toggle-all{ font-size:13px; color:var(--dim); margin:24px 12px 0; display:block; }
+@media (max-width: 900px){
+  #menu-btn{ display:block; }
+  nav.side{ transform:translateX(-100%); transition:transform .2s; z-index:15; width:280px; }
+  body.nav-open nav.side{ transform:none; box-shadow:0 0 40px rgba(0,0,0,.3); }
+  main{ margin-left:0; padding:80px 20px 60px; }
+  header.top .brand small{ display:none; }
+}
+@media print{
+  header.top, nav.side, .pager, .search{ display:none !important; }
+  main{ margin:0; padding:0; }
+  section.chap{ display:block !important; page-break-after:always; }
+  figure img{ box-shadow:none; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <button id="menu-btn" aria-label="Menu">☰</button>
+  <div class="brand"><div class="logo">♪</div>PartiScan <small>Benutzerhandbuch</small></div>
+  <nav class="langs"><a href="index.html">FR</a> <a href="index.en.html">EN</a> <a href="index.de.html" class="on">DE</a> <a href="index.es.html">ES</a></nav>
+  <div class="search">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="Im Handbuch suchen (z. B. Triole, Tonart, HOMR)" autocomplete="off">
+    <div id="results"></div>
+  </div>
+</header>
+
+<nav class="side" id="side"></nav>
+
+<main><article id="doc">
+
+<!-- ===================================================================== -->
+<section class="chap" id="accueil" data-group="Einführung" data-title="Willkommen">
+<h1>Willkommen bei PartiScan</h1>
+<p class="lead">PartiScan liest gedruckte Noten (PDF, Scan, Foto oder Bildschirmfoto) und macht daraus eine bearbeitbare Partitur.
+Sie korrigieren sie mit dem Original vor Augen und senden sie dann an Ihr Notensatzprogramm.</p>
+
+<figure><img src="images/accueil.jpg" alt="Startbildschirm von PartiScan"><figcaption>Der Startbildschirm: Projekt anlegen, zuletzt verwendete Projekte.</figcaption></figure>
+
+<p>PartiScan ist vor allem für <b>Partituren</b> gedacht: Es findet die Instrumente jedes Systems, auch wenn der
+Notenstecher leere Notenzeilen ausblendet oder Stimmen zusammenfasst, und wendet musikalische Regeln an (Tonumfang,
+Stimmigkeit zwischen den Stimmen), um Lesefehler abzufangen. Auch Einzelstimmen liest es sehr gut.</p>
+
+<h2>Wie PartiScan entstand</h2>
+<p>Ich bin Arrangeur und Dirigent und erstelle sehr viele Partituren und Arrangements. Jahrelang habe ich meine Partituren mit PhotoScore übertragen. Doch das Programm wird kaum noch weiterentwickelt, und seine Grenzen bremsten meine Arbeit zunehmend. Die anderen Lösungen auf dem Markt entsprachen meinem Bedarf nur schlecht: vollständige Partituren übertragen und vor allem einen Editor haben, der das Korrekturlesen und Korrigieren erleichtert, mit der Originalseite vor Augen, wie es PhotoScore bot.</p>
+<p>Anfangs wollte ich einfach ein Gegenstück per „Vibe Coding“ erstellen, nach dem Vorbild von <a href="https://getartcraft.com/">ArtCraft</a>. Sehr schnell konnte ich alles hinzufügen, was ich nie hatte:</p>
+<ul>
+<li><b>mehr erkannte musikalische Objekte</b>: Tremoli, Schlagzeugnotation, Vorschläge, Volten, Liedtext…;</li>
+<li><b>eine von musikalischen Regeln geleitete Erkennung</b>: Tonumfänge, Spieltechniken, Wiederholung von Motiven, Vorzeichen…;</li>
+<li><b>ein echter Umgang mit wechselnden Notenzeilen</b> in sinfonischen Partituren (ausgeblendete Zeilen, zusammengefasste Stimmen);</li>
+<li><b>ein moderner Noteneditor</b>, angelehnt an heutige Notationsprogramme, mit <b>anpassbaren Tastenkürzeln</b>, um die des eigenen Programms wiederzufinden;</li>
+<li><b>die automatische Verbesserung schlechter Scans</b>, mit Restaurierung durch ein neuronales Netz;</li>
+<li><b>ein saubererer MusicXML-Export</b>, der besser in Dorico (bei diesem Format oft eigenwillig), MuseScore oder Sibelius ankommt;</li>
+<li><b>die Nutzung der Einzelstimmen</b>: zusammen mit der Partitur gelesen, verbessern sie deren Erkennung; allein gelesen, ermöglichen sie den Aufbau der Orchesterpartitur;</li>
+<li><b>die direkte Trennung von Notenzeilen mit mehreren Instrumenten</b> und das Herauslösen genau dessen, was man braucht.</li>
+</ul>
+<p>Ich habe zunächst meine eigene Notenerkennung entwickelt. Zu meiner Überraschung lieferte sie bei meinen Testpartituren bessere Ergebnisse als manche Programme auf dem Markt. Schließlich habe ich HOMR integriert, einen Notensystem-Leser auf Basis eines neuronalen Netzes (AGPL-Lizenz), der Noten besser liest, besonders bei alten oder qualitativ schwächeren Vorlagen. PartiScan verbindet beides: Die eigene Erkennung analysiert die Seite (Systeme, Notenzeilen, Instrumente, Takte, Schlüssel, Dynamik, Texte) und berücksichtigt die Besonderheiten von Orchesterpartituren; HOMR liest die Noten jeder Notenzeile neu; danach korrigiert PartiScan das Ergebnis mit musikalischen Regeln. Die erkannte Partitur wird mit Verovio dargestellt (LGPL-Lizenz).</p>
+
+<h2>Vier Arbeitsschritte</h2>
+<p>Wie in einem Notensatzprogramm folgt die Arbeit <b>Modi</b>, die als Registerkarten oben im Fenster erscheinen.
+Man geht von links nach rechts vor:</p>
+<div class="cards">
+  <a class="card" href="#source"><div class="n">1</div><b>Quelle</b><span>Seiten vorbereiten: hinzufügen, begradigen, bereinigen, teilen.</span></a>
+  <a class="card" href="#reconnaissance"><div class="n">2</div><b>Erkennung</b><span>Notenzeilen und Instrumente prüfen, dann die Partitur lesen.</span></a>
+  <a class="card" href="#corrections"><div class="n">3</div><b>Korrekturen</b><span>Falsch Gelesenes korrigieren, das Original daneben.</span></a>
+  <a class="card" href="#export"><div class="n">4</div><b>Export</b><span>MusicXML, MIDI oder direkte Übergabe an Ihr Programm.</span></a>
+</div>
+<p><kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>1</kbd> bis <kbd>4</kbd> wechseln zwischen den Modi; <kbd>Strg</kbd>+<kbd>Eingabe</kbd> geht
+zum nächsten Schritt. Eine ausgegraute Registerkarte ist noch nicht sinnvoll (Korrekturen öffnet sich, sobald die Partitur gelesen ist).</p>
+
+<h2>Hinweise zu diesem Handbuch</h2>
+<ul>
+<li>Das Menü links folgt der Reihenfolge der Arbeit. Jedes Kapitel endet mit Links zum vorigen und zum nächsten.</li>
+<li>Dieses Handbuch öffnet sich über <span class="menu">Hilfe ▸ Benutzerhandbuch</span> (<kbd>Strg</kbd>+<kbd>F1</kbd>).</li>
+<li>Die <b>Suche</b> oben findet ein Wort im ganzen Handbuch (<kbd>Strg</kbd>+<kbd>K</kbd> oder <kbd>/</kbd>, um dorthin zu springen).</li>
+<li>Menünamen werden als <span class="menu">Menü ▸ Befehl</span> geschrieben. Die angegebenen Tastenkürzel sind die der Vorlage
+<b>MuseScore</b> (Standard); die anderen Vorlagen wählen Sie in den <a href="#preferences">Einstellungen</a>.</li>
+<li>Die Bildschirmfotos zeigen die englische Oberfläche: Die Befehle sind dieselben.</li>
+</ul>
+<div class="callout tip"><b class="t">Geführte Touren</b>Wenn Sie einen Modus zum ersten Mal öffnen, bietet PartiScan eine kurze
+Tour durch seine Befehle an. Um sie erneut zu sehen: <span class="menu">Hilfe ▸ Geführte Tour</span> oder
+<span class="menu">Einstellungen ▸ Allgemein ▸ Geführte Touren</span>.</div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="installation" data-group="Erste Schritte" data-title="Installation">
+<h1>Installation</h1>
+<h2>Windows</h2>
+<ol class="steps">
+<li>Installieren Sie <b>Python 3.10 oder neuer</b> von python.org und aktivieren Sie dabei „Add Python to PATH“.</li>
+<li>Doppelklicken Sie auf <code>lancer_partiscan.bat</code>. Beim ersten Start legt das Skript im Ordner eine
+Python-Umgebung an und installiert die nötigen Komponenten (einige Minuten, Internetverbindung erforderlich). Spätere Starts erfolgen sofort.</li>
+</ol>
+<p>Unter macOS oder Linux verwenden Sie <code>./lancer_partiscan.sh</code>.</p>
+<div class="callout note"><b class="t">Texterkennung</b>Instrumentennamen, Tempoangaben und Liedtexte eines Scans werden per
+Zeichenerkennung gelesen (Modul <i>rapidocr</i>, installiert von <code>lancer_partiscan.bat</code>). Fehlt es,
+meldet PartiScan das beim Lesen: Starten Sie das Skript einfach erneut.</div>
+<h2>Grafikkarte</h2>
+<p>Die neuronalen Netze laufen auf dem Prozessor. Unter Windows können sie die Grafikkarte nutzen
+(<span class="menu">Einstellungen ▸ Allgemein ▸ Leistung</span>), was das Lesen mit HOMR deutlich beschleunigt.</p>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="projet" data-group="Erste Schritte" data-title="Projekt anlegen">
+<h1>Projekt anlegen</h1>
+<p class="lead">Ein Projekt umfasst die Originalseiten, ihre Einstellungen und die gelesene Partitur. Es wird in einer
+<code>.psproj</code>-Datei gespeichert.</p>
+<h2>Vom Startbildschirm aus</h2>
+<p>Die Registerkarte <b>Start</b> (auch <span class="menu">Datei ▸ Neues Projekt</span>) bietet zwei Wege:</p>
+<table>
+<tr><th>Schnellprojekt</th><td>Für eine einfache, saubere Partitur. PartiScan bereitet die Seiten vor, liest die Musik und bringt Sie direkt in den Modus Korrekturen.</td></tr>
+<tr><th>Vollständiges Projekt</th><td>Für eine Partitur, mehrere Stimmen oder einen schwierigen Scan. Sie durchlaufen jeden Modus und bestätigen die Projektart.</td></tr>
+</table>
+<p>Dort öffnen Sie PDFs oder Bilder oder <b>fügen ein Bildschirmfoto ein</b>: Drücken Sie <kbd>Win</kbd>+<kbd>Umschalt</kbd>+<kbd>S</kbd>,
+markieren Sie die Noten und wählen Sie <span class="menu">Datei ▸ Bildschirmausschnitt einfügen</span> (oder <kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>V</kbd>, um es den Seiten des Projekts hinzuzufügen).
+Das Bild wird vor dem Lesen automatisch vergrößert. Dateien lassen sich auch per Drag &amp; Drop ins Fenster ziehen.</p>
+<p>Die Noten liest <b>HOMR</b>; PartiScan liefert die Struktur und alles Übrige (siehe <a href="#moteurs">Die Erkennungsmodule</a>).
+<b>Zuletzt verwendete Projekte</b> öffnen sich mit einem Klick dort, wo Sie aufgehört haben.</p>
+
+<h2>Projektarten</h2>
+<table>
+<tr><th>Art</th><th>Wann verwenden</th></tr>
+<tr><td>Eine Stimme</td><td>Ein einzelnes Instrument, eine oder mehrere Notenzeilen pro System (Flöte, Klavier, Harfe).</td></tr>
+<tr><td>Mehrere Stimmen hintereinander</td><td>Ein PDF mit mehreren Einzelstimmen. PartiScan findet die Seite, auf der jede Stimme beginnt, und liest ihren Namen.</td></tr>
+<tr><td>Partitur</td><td>Eine Orchester-, Blasorchester- oder Chorpartitur mit mehreren Instrumenten pro System.</td></tr>
+<tr><td>Partitur + Stimmen</td><td>Partitur und Einzelstimmen im selben Dokument: Die Stimmen dienen zur Prüfung der Partitur.</td></tr>
+</table>
+<p>Die Art wird automatisch erkannt. Sie lässt sich in den <b>Partiturinformationen</b>
+(<span class="menu">Datei ▸ Partiturinformationen…</span>, <kbd>Strg</kbd>+<kbd>I</kbd>) und im Instrumentenfenster korrigieren.</p>
+
+<h2>Speichern</h2>
+<p><span class="menu">Datei ▸ Projekt speichern</span> (<kbd>Strg</kbd>+<kbd>S</kbd>) schreibt die <code>.psproj</code>-Datei,
+die die Seitenbilder und die korrigierte Partitur enthält. Sie können PartiScan schließen und später weitermachen.</p>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="interface" data-group="Erste Schritte" data-title="Die Oberfläche">
+<h1>Die Oberfläche</h1>
+<h2>Gemeinsame Elemente</h2>
+<ul>
+<li><b>Die Registerkarten der Modi</b> oben: Start, 1. Quelle, 2. Erkennung, 3. Korrekturen, 4. Export.</li>
+<li><b>Der Bereich Seiten</b> links: die Seiten als Miniaturen. Die Auswahl (<kbd>Strg</kbd>+Klick, <kbd>Umschalt</kbd>+Klick)
+bestimmt die Seiten, auf die die Werkzeuge wirken. Ziehen Sie eine Miniatur, um die Seiten umzuordnen. Während des Lesens
+wird der Fortschritt auf jeder Miniatur angezeigt; ein Abzeichen nennt die Zahl der zu prüfenden Takte.</li>
+<li><b>Die Modusleiste</b>: Rückgängig / Wiederherstellen, Aktionen des Modus, Zähler der zu prüfenden Stellen und eine Schaltfläche zum nächsten Schritt.</li>
+<li><b>Die Suche</b> (oben rechts): Geben Sie eine Taktnummer, eine Seite, eine Stimme oder einen Befehlsnamen ein, um direkt dorthin zu gelangen.</li>
+<li><b>Die Benachrichtigungen</b>: Blasen unten rechts im Fenster; die Schaltfläche <b>Details</b> öffnet den vollständigen Bericht (Hinweise der Erkennung, Vergleich mit den Einzelstimmen, Konformität der exportierten Datei).</li>
+</ul>
+<h2>Design und Sprache</h2>
+<p><span class="menu">Einstellungen ▸ Allgemein ▸ Oberfläche</span>: helles oder dunkles Design, Akzentfarbe, Sprache
+(Französisch, Englisch, Deutsch, Spanisch), Windows-Titelleiste oder in die Titelleiste integrierte Menüs. Dieses Handbuch
+öffnet sich in der Sprache der Anwendung.</p>
+<h2>Erweiterter Modus</h2>
+<p>Das Menü <b>Lernen</b> und einige technische Einstellungen erscheinen nur im <b>erweiterten Modus</b>
+(<span class="menu">Einstellungen ▸ Allgemein ▸ Erweiterter Modus</span>).</p>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="source" data-group="Die vier Modi" data-title="1. Quelle">
+<div class="crumb">Die vier Modi</div>
+<h1>1. Quelle: Seiten vorbereiten</h1>
+<p class="lead">Die Seiten so, wie sie gelesen werden. Gute Einstellungen hier ersparen später viele Korrekturen.</p>
+<figure><img src="images/source.jpg" alt="Modus Quelle"><figcaption>Der Modus Quelle: die Seite, die Retuschierwerkzeuge und der Bereich der Bildeinstellungen.</figcaption></figure>
+
+<h2>Seiten verwalten</h2>
+<ul>
+<li>Seiten <b>hinzufügen</b>: ein weiteres Dokument, Bilder oder ein Bildschirmfoto.</li>
+<li><b>Drehen</b>, <b>löschen</b>, <b>umordnen</b> (Miniaturen ziehen).</li>
+<li>Ein Blatt mit zwei oder vier nebeneinanderliegenden Seiten <b>teilen</b>. Das Teilen kann beim Import automatisch erfolgen
+(<span class="menu">Einstellungen ▸ Allgemein ▸ Öffnen eines PDFs</span>).</li>
+</ul>
+
+<h2>Automatische Optimierung</h2>
+<p>Beim Öffnen wird jede gescannte Seite <b>automatisch optimiert</b>: Auflösung, Begradigung, Zuschnitt, Kontrast,
+Fleckenentfernung, bei Bedarf Restaurierung. Ein Zeichen ✦ auf der Miniatur kennzeichnet eine optimierte Seite; die Einzelheiten stehen in den Benachrichtigungen.</p>
+<p>Der <b>Bereich der Bildeinstellungen</b> führt jede Bearbeitung auf, automatisch oder von Hand, für die Seite,
+die Auswahl oder alle Seiten:</p>
+<table>
+<tr><th>Einstellung</th><th>Wirkung</th></tr>
+<tr><td>Auflösung</td><td>Ein PDF wird mit 300 dpi gerendert, mit mehr (bis 600), wenn die Notenzeilen klein sind, wie in einer Partitur.</td></tr>
+<tr><td>Begradigung</td><td>Richtet eine schiefe Seite gerade. Mit dem Werkzeug „Begradigen“ können Sie auch eine Linie ziehen, die waagerecht sein soll.</td></tr>
+<tr><td>Zuschnitt</td><td>Entfernt die Ränder und alles, was keine Musik ist.</td></tr>
+<tr><td>Kontrast</td><td>Verstärkt die blassen Striche eines Scans.</td></tr>
+<tr><td>Bereinigung</td><td>Entfernt Flecken und Rauschen.</td></tr>
+<tr><td>Restaurierung</td><td>Ein neuronales Netz fügt blasse oder unterbrochene Striche zusammen (siehe <a href="#restauration">Scan-Restaurierung</a>).</td></tr>
+</table>
+
+<h2>Retuschierwerkzeuge</h2>
+<p>Links neben der Seite: <b>Hand</b> (Ansicht verschieben), <b>Zuschneiden</b>, <b>Begradigen</b> entlang einer Linie, <b>Radiergummi</b>
+(Fleck oder Bleistiftnotiz entfernen), <b>Strich</b> (unterbrochene Linie nachzeichnen).
+<kbd>Strg</kbd>+Mausrad zum Zoomen.</p>
+<div class="callout tip"><b class="t">Nichts geht verloren</b>Die Schaltfläche <b>Vorher / Nachher</b> vergleicht mit dem Originalbild, das
+immer erhalten bleibt. Rechtsklick auf eine Miniatur ▸ <b>Originalbild wiederherstellen</b> macht alle Retuschen rückgängig.</div>
+
+<h2>Stimmen hintereinander</h2>
+<p>Bei einem PDF mit mehreren Einzelstimmen hat jede Stimme im Bereich Seiten ihre eigene Farbe und auf ihrer ersten Seite ein Band
+„Stimme 2 · Flöte“. Rechtsklick ▸ <b>Stimmen hintereinander</b>: neue Stimme ab dieser Seite,
+an die vorige Stimme anhängen, umbenennen, erneut erkennen.</p>
+
+<h2>Gelesene, dann retuschierte Seite</h2>
+<p>Eine erkannte und danach in diesem Modus geänderte Seite trägt eine orange Markierung: PartiScan bietet an, sie neu zu lesen, wenn Sie den Modus verlassen.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="reconnaissance" data-group="Die vier Modi" data-title="2. Erkennung">
+<div class="crumb">Die vier Modi</div>
+<h1>2. Erkennung: Notenzeilen, Instrumente, Lesen</h1>
+<p class="lead">PartiScan erkennt die Notenzeilen und Instrumente jeder Seite. Prüfen Sie sie, bevor Sie das Lesen starten:
+Bei einer Partitur ist dies die häufigste Fehlerquelle.</p>
+<figure><img src="images/reconnaissance.jpg" alt="Modus Erkennung"><figcaption>Jede erkannte Notenzeile wird anhand des auf der Seite geschriebenen Namens ihrem Instrument zugeordnet.</figcaption></figure>
+
+<h2>Einzelstimme</h2>
+<p>Sie bestätigen das <b>Instrument</b> (auf der Seite gelesen) und die <b>Zahl der Notenzeilen pro System</b>: 1 für eine Flöte,
+2 für ein Klavier oder eine Harfe. Die Notenzeilen jeder Seite werden nach dieser Zahl gruppiert, auch wenn ein Zeichen zwei davon verbindet.
+Beim Start schlägt PartiScan außerdem die <b>zu erkennenden Objekte</b> für dieses Instrument vor (Liedtext, Tremoli, Kreuznotenköpfe…).</p>
+
+<h2>Partitur: die Instrumente</h2>
+<p>Beim ersten Mal schlägt ein Fenster die links von den Notenzeilen des ersten Systems gelesenen Instrumente vor, mit Name,
+Stimmennummer und Stimmung (B, F, Es…). Korrigieren Sie sie bei Bedarf: Diese Liste wird zur Stimmenliste
+der Partitur. Sie bleibt im Modus Erkennung änderbar (Kopfzeile „Partitur“ im Instrumentenbereich).</p>
+<p>Danach werden die Notenzeilen jedes Systems den Stimmen <b>anhand ihrer abgekürzten Namen</b> zugeordnet
+(„Fl.“, „Kl. 1.2“, „Vl. II“…), die mit dem Instrumentenwörterbuch verglichen werden. So kann PartiScan einem Notenstecher folgen, der
+leere Notenzeilen ausblendet oder Stimmen teilt und wieder zusammenfasst.</p>
+<ul>
+<li>Zwei Violinzeilen untereinander sind immer Violine 1, dann Violine 2.</li>
+<li>Dieselbe Instrumentengruppe zweimal geschrieben (Soloquintett, dann Orchesterquintett; Concertino, dann Ripieno):
+Die erste Gruppe erhält den Namen „solo“.</li>
+<li>Eine Notenzeile ohne lesbaren Namen wird nach ihren Nachbarn und ihrem Schlüssel eingeordnet; sie wird dann als „zu prüfen“ markiert.</li>
+</ul>
+<figure><img src="images/vue_ensemble.jpg" alt="Übersicht der Partitur"><figcaption>Die Übersicht: die Notenzeilen jedes Instruments, System für System, und die zu prüfenden Auffälligkeiten.</figcaption></figure>
+
+<h3>Eine Zuordnung korrigieren</h3>
+<ul>
+<li>Rechtsklick auf den Namen einer Notenzeile ▸ <b>Neu zuordnen</b>: Wählen Sie das richtige Instrument. PartiScan merkt sich den vor
+dieser Notenzeile gelesenen Namen für die folgenden Seiten (zum Beispiel „Vons“ → Violine).</li>
+<li>Eine übersehene Notenzeile lässt sich hinzufügen (<span class="menu">Erkennung ▸ Nicht erkannte Notenzeile hinzufügen</span>); eine fälschlich erkannte entfernen Sie per Rechtsklick.</li>
+<li>Der Bereich <b>Zu prüfen</b> listet die zu bestätigenden Punkte auf (unsicheres Instrument, zweifelhafte Notenzeile);
+<kbd>F8</kbd> und <kbd>Umschalt</kbd>+<kbd>F8</kbd> springen von einem zum nächsten.</li>
+<li>Wenn eine Seite stimmt, markieren Sie sie als <b>geprüft</b>: Das violette „?“ verschwindet.</li>
+</ul>
+
+<h2>Das Lesen starten</h2>
+<p>Die Schaltfläche <b>Lesen</b> in der Modusleiste liest die ausgewählten Seiten; ihr Pfeil bietet weitere Möglichkeiten (ab der ausgewählten Seite lesen,
+alle Seiten neu lesen, alles von vorn neu lesen, einschließlich Systeme und Instrumente).
+<span class="menu">Erkennung ▸ Ungelesene Seiten lesen</span> (<kbd>Strg</kbd>+<kbd>R</kbd>) liest alles, was noch nicht gelesen wurde. Bei einem Dokument mit
+mehreren Seiten fragt PartiScan zuerst, welche verarbeitet werden sollen. Das Lesen läuft <b>im Hintergrund</b>: Der Fortschritt erscheint
+auf den Miniaturen, und Sie können die gelesenen Seiten schon korrigieren. <b>Anhalten</b> unterbricht es.</p>
+<p>Am Ende fasst eine Benachrichtigung das Lesen zusammen: von HOMR neu gelesene Takte, automatisch korrigierte Takte, zu prüfende Systeme.</p>
+<div class="callout note"><b class="t">Taktart und Auftakt</b>Wurde die Taktart des ersten Takts nicht gelesen, fragt PartiScan
+danach; ist der erste Takt unvollständig, fragt es, ob es sich um einen Auftakt handelt (mit 0 nummeriert).
+<span class="menu">Notation ▸ Anfangstaktart und Auftakt…</span> kommt jederzeit darauf zurück.</div>
+<div class="callout warn"><b class="t">Eine Seite neu lesen</b>Rechtsklick auf eine Miniatur ▸ <b>Neu lesen</b> ersetzt das Leseergebnis der Seite,
+Korrekturen eingeschlossen. Verwenden Sie es, nachdem Sie das Bild retuschiert oder die Zuordnung der Notenzeilen geändert haben.</div>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="corrections" data-group="Die vier Modi" data-title="3. Korrekturen">
+<div class="crumb">Die vier Modi</div>
+<h1>3. Korrekturen: Korrekturlesen und Korrigieren</h1>
+<p class="lead">Das Original und die gelesene Partitur, nebeneinander oder übereinander. Ein Klick auf eine Note wählt sie
+in beiden Ansichten aus.</p>
+<figure><img src="images/corrections.jpg" alt="Modus Korrekturen"><figcaption>Links das Original, rechts die gelesene Partitur. Zweifelhafte Takte sind rot, mit dem überzähligen oder fehlenden Wert.</figcaption></figure>
+<div class="toc-local"><b>In diesem Kapitel</b>
+<a href="#c-erreurs">Zu prüfende Takte</a><a href="#c-selection">Auswählen</a><a href="#c-saisie">Einfügemodus</a>
+<a href="#c-notes">Noten bearbeiten</a><a href="#c-objets">Weitere Objekte</a><a href="#c-paroles">Liedtext</a>
+<a href="#c-mesures">Takte und Taktstriche</a><a href="#c-ecoute">Wiedergabe</a></div>
+
+<h2 id="c-erreurs">Zu prüfende Takte</h2>
+<p>PartiScan prüft jeden Takt und meldet die problematischen: falscher Rhythmus, fehlende Taktart, Noten außerhalb des
+Tonumfangs, unterschiedliche Vorzeichen zwischen Stimmen, Akkorde auf einem einstimmigen Instrument, Tonartvorzeichnung am Zeilenanfang…
+Der Zähler in der Leiste zeigt die Zahl der zu prüfenden Takte und den Anteil richtiger Takte.</p>
+<ul>
+<li><kbd>F8</kbd> / <kbd>Umschalt</kbd>+<kbd>F8</kbd>: nächster / vorheriger Takt. Ein Klick auf den Zähler öffnet die Liste mit einem Filter nach Art.</li>
+<li>In der Partitur hat ein falscher Takt einen roten Hintergrund; der <b>überzählige oder fehlende Wert</b> steht darüber
+(zum Beispiel „−♩“: Es fehlt eine Viertelnote).</li>
+<li>Ein korrigierter Takt bleibt abgehakt in der Liste.</li>
+<li>Die gemeldeten Fehlerarten wählen Sie in <span class="menu">Einstellungen ▸ Zu prüfende Takte</span>.</li>
+</ul>
+<div class="callout tip"><b class="t">Wo anfangen?</b>Die zu prüfenden Takte enthalten den Großteil der Lesefehler.
+Bearbeiten Sie sie zuerst mit <kbd>F8</kbd> und gehen Sie dann die Partitur nach Gehör durch (<kbd>Leertaste</kbd>).</div>
+<p><b>Zurücksetzen</b> verwirft die Korrekturen der ausgewählten Seiten und kehrt zum ursprünglichen Leseergebnis zurück (rückgängig machen mit <kbd>Strg</kbd>+<kbd>Z</kbd>).</p>
+
+<h2 id="c-selection">Auswählen</h2>
+<table>
+<tr><th>Geste</th><th>Wirkung</th></tr>
+<tr><td>Klick</td><td>Eine Note oder Pause (ein Klick direkt neben einen Notenkopf wählt ihn ebenfalls aus).</td></tr>
+<tr><td><kbd>Strg</kbd>+Klick</td><td>Ein Element zur Auswahl hinzufügen oder daraus entfernen.</td></tr>
+<tr><td><kbd>Umschalt</kbd>+Klick, <kbd>Umschalt</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>Auswahl in derselben Stimme erweitern. In einer anderen Notenzeile: der Taktbereich zwischen beiden.</td></tr>
+<tr><td>Doppelklick</td><td>Der Takt. <kbd>Umschalt</kbd>+<kbd>←</kbd> <kbd>→</kbd> fügt die benachbarten Takte hinzu.</td></tr>
+<tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Vorheriges / nächstes Element.</td></tr>
+<tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Nächste / vorherige Note im Akkord.</td></tr>
+<tr><td><kbd>Umschalt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Notenzeile darüber / darunter.</td></tr>
+<tr><td>Rechtsklick</td><td>Alle Befehle für das Element.</td></tr>
+</table>
+<p>Schlüssel, Tonartvorzeichnungen, Taktarten, Texte, Dynamik, Bögen, N-tolen (Ziffer oder Klammer), Taktstriche, Fermaten,
+Triller, Atemzeichen und Instrumentennamen lassen sich ebenfalls per Klick auswählen. Doppelklick oder <kbd>Eingabe</kbd> zum Bearbeiten,
+<kbd>Entf</kbd> zum Löschen.</p>
+<p><b>Filter</b> (<span class="menu">Bearbeiten ▸ Auswahlfilter…</span> oder Rechtsklick auf eine Auswahl): nur Noten oder nur
+Pausen behalten, Dynamik, Texte, Bögen, N-tolen oder Artikulationen aus der Auswahl entfernen, alle Dynamikzeichen ersetzen.</p>
+
+<h2 id="c-saisie">Einfügemodus</h2>
+<p>Taste <kbd>N</kbd> (je nach Tastenkürzel-Vorlage) oder die Stift-Schaltfläche.</p>
+<ul>
+<li>Eine graue <b>Schattennote</b> folgt der Maus; ein Klick setzt die Note auf diese Tonhöhe, mit der Eingabedauer.</li>
+<li>Dauer: Ziffernblock (<kbd>5</kbd> = Viertel, <kbd>4</kbd> = Achtel…), <kbd>.</kbd> für den Punkt.</li>
+<li><kbd>A</kbd> bis <kbd>G</kbd> fügt die Note nach dem Cursor ein; <kbd>Umschalt</kbd>+Buchstabe fügt sie dem Akkord hinzu; <kbd>Rücktaste</kbd> löscht.</li>
+<li><kbd>0</kbd>: Eingabe von Pausen.</li>
+<li><kbd>:</kbd>: durchgestrichene Vorschläge (die Schaltfläche daneben: Appoggiaturen). Sie zählen nicht zur Taktlänge.</li>
+<li><kbd>Esc</kbd>: Einfügemodus verlassen.</li>
+</ul>
+<div class="callout note"><b class="t">Nichts ausgewählt?</b>Ein Klick auf eine Dauer schaltet direkt in den Einfügemodus. Für ein
+anderes Objekt (Schlüssel, Dynamik, Text…) wählen Sie es und klicken dann auf die Note oder den Takt, wo es hin soll.</div>
+
+<h2 id="c-notes">Noten bearbeiten</h2>
+<table>
+<tr><th>Aktion</th><th>Tastatur</th></tr>
+<tr><td>Eine Stufe höher / tiefer</td><td><kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
+<tr><td>Eine Oktave höher / tiefer</td><td><kbd>Strg</kbd>+<kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
+<tr><td>Einen Halbton höher / tiefer</td><td><kbd>Alt</kbd>+<kbd>Umschalt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
+<tr><td>Dauer</td><td>Ziffernblock: <kbd>7</kbd> Ganze … <kbd>2</kbd> Zweiunddreißigstel</td></tr>
+<tr><td>Punkt</td><td><kbd>.</kbd></td></tr>
+<tr><td>Note ↔ Pause</td><td><kbd>0</kbd></td></tr>
+<tr><td>Intervall darüber / darunter hinzufügen</td><td><kbd>2</kbd> … <kbd>8</kbd> / <kbd>Umschalt</kbd>+<kbd>2</kbd> … <kbd>8</kbd> (obere Reihe)</td></tr>
+<tr><td>N-tole</td><td><kbd>Strg</kbd>+<kbd>3</kbd> (Triole), <kbd>Strg</kbd>+<kbd>2</kbd>, <kbd>Strg</kbd>+<kbd>5</kbd>…</td></tr>
+<tr><td>Haltebogen / Bindebogen</td><td><kbd>+</kbd> / <kbd>S</kbd></td></tr>
+<tr><td>Note oder Akkord wiederholen</td><td><kbd>R</kbd></td></tr>
+<tr><td>Stimme wechseln</td><td><kbd>Strg</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> … <kbd>4</kbd></td></tr>
+<tr><td>Löschen (die Note wird zur Pause)</td><td><kbd>Entf</kbd></td></tr>
+<tr><td>Kopieren / einfügen</td><td><kbd>Strg</kbd>+<kbd>C</kbd> / <kbd>Strg</kbd>+<kbd>V</kbd></td></tr>
+<tr><td>An die angeklickte Stelle kopieren</td><td><kbd>Alt</kbd>+Klick (die Tonhöhe folgt dem Klick)</td></tr>
+</table>
+<p>Die linke Leiste enthält diese Befehle: Dauern, Punkt, Pause, Vorzeichen, N-tolen, Bögen, Vorschläge,
+Notenkopfform, Glissando, Liedtext, Artikulationen, Intervalle, Stimmen. Jede Schaltfläche zeigt ihr Tastenkürzel;
+Rechtsklick auf eine Schaltfläche, um es zu ändern.</p>
+
+<h2 id="c-objets">Weitere Objekte</h2>
+<p>Die rechte Leiste öffnet die <b>Paletten</b>: Schlüssel, Tonartvorzeichnungen, Taktarten, Tempi, Dynamik und Gabeln, Verzierungen, Tremoli,
+Fermate, Taktstriche und Wiederholungen, Volten, Texte, Takte. Eine Palette lässt sich anheften, damit sie offen bleibt.</p>
+<ul>
+<li><kbd>&lt;</kbd> / <kbd>&gt;</kbd>: Crescendo- / Diminuendo-Gabel über der Auswahl.</li>
+<li>Ein ausgewählter Bogen oder eine Gabel zeigt zwei <b>Griffe</b> zum Ziehen;
+<kbd>Alt</kbd>+<kbd>Umschalt</kbd>+<kbd>←</kbd> <kbd>→</kbd> verlängert oder verkürzt um eine Note.</li>
+<li>Schlüssel, Tonartvorzeichnung, Taktart: Doppelklick zum Bearbeiten; <kbd>Entf</kbd> entfernt einen Wechsel mitten im Stück.</li>
+<li>Studierzeichen (umrahmter Buchstabe oder Zahl): In einer Partitur steht es nur über der obersten Notenzeile.</li>
+<li>Notenkopfform (Kreuz, Raute…) und Glissando: Rechtsklick auf die Note.</li>
+</ul>
+
+<h2 id="c-paroles">Liedtext</h2>
+<p><kbd>Strg</kbd>+<kbd>L</kbd> öffnet für die ausgewählte Note ein Band über der Partitur.
+Tippen Sie die Silbe, dann <kbd>Leertaste</kbd> für die nächste Note, <kbd>-</kbd> für einen Bindestrich,
+<kbd>_</kbd> für eine Melismalinie, <kbd>Eingabe</kbd> oder <kbd>Esc</kbd> zum Beenden. Die Strophe (1 bis 9) wählen Sie im Band.</p>
+
+<h2 id="c-mesures">Takte und Taktstriche</h2>
+<ul>
+<li>Ein Klick auf einen Taktstrich wählt ihn aus; <kbd>Entf</kbd> löscht ihn. <kbd>Strg</kbd>+<kbd>B</kbd> fügt nach
+der ausgewählten Note einen Taktstrich ein, <kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>B</kbd> entfernt den am Taktende. In einer Partitur gelten
+Hinzufügen und Entfernen für alle Notenzeilen, damit die Takte ausgerichtet bleiben.</li>
+<li>Ausgewählte Takte (Doppelklick): <kbd>Entf</kbd> entfernt sie aus allen Notenzeilen; Rechtsklick: kopieren, einfügen,
+transponieren, Taktart, leeren, Taktwiederholung.</li>
+<li><kbd>Strg</kbd>+<kbd>M</kbd>: mehrtaktige Pause.</li>
+<li>Das Menü <b>Notation</b> fasst Schlüssel, Tonartvorzeichnung, Taktart, Studierzeichen, Wiederholungen und Volten zusammen; der Rechtsklick auf einen Takt bietet das Einfügen und Löschen von Takten.</li>
+</ul>
+
+<h2 id="c-ecoute">Wiedergabe</h2>
+<p><kbd>Leertaste</kbd> startet oder stoppt die Wiedergabe ab der Auswahl (MIDI-Synthesizer von Windows). Beim Hören fallen
+ein vergessenes Vorzeichen oder eine falsche Oktave schnell auf.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="export" data-group="Die vier Modi" data-title="4. Export">
+<div class="crumb">Die vier Modi</div>
+<h1>4. Export: die Partitur weitergeben</h1>
+<figure><img src="images/export.jpg" alt="Modus Export"><figcaption>Der Modus Export: Ziel, exportierte Stimmen, Dateioptionen.</figcaption></figure>
+<h2>Ziele</h2>
+<table>
+<tr><th>Ziel</th><th>Was geschieht</th></tr>
+<tr><td>MusicXML</td><td>Eine <code>.musicxml</code>-Datei, die Notensatzprogramme lesen können (MuseScore, Sibelius…) (<kbd>Strg</kbd>+<kbd>E</kbd>).</td></tr>
+<tr><td>MIDI</td><td>Eine <code>.mid</code>-Datei zum Anhören oder für einen Sequenzer.</td></tr>
+<tr><td>MuseScore, Sibelius…</td><td>Die Partitur wird in <code>Dokumente\PartiScan\&lt;Programm&gt;</code> gespeichert und direkt im gewählten Programm geöffnet.</td></tr>
+<tr><td>Für MuseScore kopieren</td><td>Die Partitur kommt im MuseScore-Format in die Zwischenablage: Wählen Sie in einer MuseScore-Partitur mit denselben Instrumenten den ersten Takt und drücken Sie <kbd>Strg</kbd>+<kbd>V</kbd>.</td></tr>
+</table>
+<p>Oben zeigt eine Karte den Titel, die Zahl der richtigen Takte und die noch zu prüfenden (ein Klick bringt Sie zu den Korrekturen zurück).</p>
+<h2>Exportierte Stimmen</h2>
+<p>Bei einer Partitur: die ganze Partitur, eine Auswahl von Stimmen oder eine Datei pro Stimme.</p>
+<h2>Dateioptionen</h2>
+<ul>
+<li><b>Unvollständige Takte</b> mit Pausen auffüllen.</li>
+<li><b>Abschneiden, was</b> über das Taktende hinausgeht.</li>
+<li><b>Klavier, Harfe, Orgel…</b>: ein einziges Instrument mit mehreren Notenzeilen.</li>
+<li><b>Partitur: in einem System des Originals fehlende Notenzeilen ausblenden</b>, wie im Originalstich.</li>
+</ul>
+<p>Diese Optionen bleiben für spätere Exporte erhalten (<span class="menu">Einstellungen ▸ Export</span>).</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="moteurs" data-group="Funktionsweise" data-title="Die Erkennungsmodule">
+<div class="crumb">Funktionsweise</div>
+<h1>Die Erkennungsmodule</h1>
+<p class="lead">PartiScan kombiniert zwei Module, die unterschiedliche Aufgaben erfüllen. Gerade das macht sie zusammen stark.</p>
+<table>
+<tr><th>Modul PartiScan</th><td><b>Versteht die Seite</b>: Systeme und Notenzeilen, Instrumentennamen, Zuordnung jeder Notenzeile zu ihrer
+Stimme (auch wenn Notenzeilen ausgeblendet sind), Einteilung in Takte. Es erkennt auch alles, was HOMR übergeht: Dynamik,
+Gabeln, Artikulationen, Bögen, Tremoli, Schlagzeug, Texte, Liedtext.</td></tr>
+<tr><th>HOMR</th><td>Ein freies Modul (neuronales Netz vom Typ <i>Transformer</i>), das <b>eine Notenzeile wie einen Satz liest</b>:
+Es schreibt die Folge der Noten, Dauern und Vorzeichen und berücksichtigt dabei, was es schon gelesen hat. Hervorragend bei alten
+oder beschädigten Stichen; HOMR ist jedoch nicht für das Lesen von Orchesterpartituren optimiert.</td></tr>
+</table>
+<p>PartiScan behält daher immer die Struktur der Partitur und kann HOMR das Lesen der Noten übertragen, Notenzeile für Notenzeile.</p>
+
+<h2>Das Lesen Schritt für Schritt</h2>
+<figure><img src="images/engines_homr_ps.png" alt="Schema des Modus HOMR/PS"><figcaption>Das Lesen: PartiScan links, HOMR rechts (Schema auf Englisch).</figcaption></figure>
+<ol class="steps">
+<li><b>Struktur</b> (PartiScan): Systeme, Notenzeilen, Instrumente, Takte.</li>
+<li><b>Symbole außer Noten</b> (PartiScan): Dynamik, Artikulationen, Bögen, Tremoli, Schlagzeug, Texte.</li>
+<li><b>Lesen der Noten</b> (HOMR): Alle Notenzeilen werden gelesen. Findet HOMR auf der Zeile <b>dieselbe Zahl an Takten</b>
+wie PartiScan, werden seine Noten für die ganze Zeile übernommen. Andernfalls prüft PartiScan, ob <b>das ganze System</b>
+mit HOMR übereinstimmt (dieselben Takte auf allen Notenzeilen, jeder mit der richtigen Länge): Wenn ja, werden die Takteinteilung und
+die Noten von HOMR übernommen (so wird ein von PartiScan übersehener Taktstrich nachgeholt); wenn nein, bleibt das Leseergebnis von PartiScan
+und das System wird als „zu prüfen“ markiert.</li>
+<li><b>Zusammensetzen und musikalische Regeln</b>: Noten und Symbole werden vereint, dann Tonumfang, wiederholte Muster, Vorzeichen; noch
+zweifelhafte Takte werden zum Korrekturlesen gemeldet.</li>
+</ol>
+
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="lecture" data-group="Funktionsweise" data-title="Wie eine Seite gelesen wird">
+<div class="crumb">Funktionsweise</div>
+<h1>Wie eine Seite gelesen wird</h1>
+<p class="lead">Die Erkennung reiht einfache, überprüfbare Schritte aneinander, die jeweils auf dem vorigen aufbauen.</p>
+<ol class="steps">
+<li><b>Seitenbild.</b> Ein digitales PDF wird mit 300 dpi gerendert (mehr bei kleinen Notenzeilen). Ein Scan wird begradigt,
+binarisiert und kann zuerst von einem neuronalen Netz restauriert werden.</li>
+<li><b>Notenzeilen.</b> Linienstärke und <b>Linienabstand</b> werden gemessen: Alle weiteren Schwellen werden in
+Linienabständen ausgedrückt, enger oder luftiger Stich wird also gleich behandelt. Die Notenzeilen werden zu Systemen gruppiert und dann gelöscht.</li>
+<li><b>Text.</b> In einem digitalen PDF werden Titel, Komponist, Instrumentennamen, Dynamik, Tempi und Liedtext aus der
+Textebene gelesen; bei einem Scan per Zeichenerkennung.</li>
+<li><b>Objekte.</b> Strukturregeln finden Hälse, Notenköpfe, Balken, Taktstriche und Bögen; einzelne Symbole (Schlüssel,
+Vorzeichen, Pausen, Ziffern, Dynamik…) werden von Klassifikatoren und einem Symbolnetz erkannt.</li>
+<li><b>Zusammensetzen.</b> Tonhöhen, Dauern, Vorzeichen, Artikulationen, Dynamik, Bögen, N-tolen, Wiederholungen, dann Takte und
+Stimmen. Taktstriche gelten für das ganze System: Ein auf einer Notenzeile übersehener Taktstrich wird aus den anderen ergänzt.</li>
+<li><b>Lesen der Noten durch HOMR</b>.</li>
+<li><b>Prüfung.</b> Der Rhythmus jedes Takts wird geprüft. Ein falscher Takt wird korrigiert, wenn eine einzige einfache Erklärung
+ihn richtig macht; in einer Partitur stützt sich ein <b>Rhythmuslöser</b> auf die ausgerichteten Einsätze der anderen Notenzeilen.
+Andernfalls wird der Takt gemeldet.</li>
+<li><b>Musikalische Regeln</b> (siehe unten), dann die Liste der zu prüfenden Takte.</li>
+</ol>
+
+<h2 id="regles">Die musikalischen Regeln</h2>
+<p>Direkt nach dem Lesen stützen sich automatische Korrekturen auf die Musik selbst, um die häufigsten Fehler
+abzufangen. Jede lässt sich in <span class="menu">Einstellungen ▸ Erkennungsregeln für Partituren</span> abschalten (eine abgeschaltete Regel wirkt bei
+späteren Lesevorgängen nicht mehr; bereits gelesene Seiten ändern sich nicht).</p>
+<h3>Alle Partituren</h3>
+<table>
+<tr><td>Tonumfang</td><td>Eine Note, die das Instrument nicht spielen kann, ist fast immer ein Fehler: überzählige Akkordnote entfernt, um eine Oktave verschobener Takt (übersehenes 8va, falsch gelesener Schlüssel) zurückgeholt, vereinzelte Note an ihre Nachbarn angenähert.</td></tr>
+<tr><td>Durchgestrichene Vorschläge</td><td>Auf eine Achtel oder Sechzehntel zurückgeführt.</td></tr>
+<tr><td>Dynamik unter einer Pause</td><td>Auf die folgende Note verschoben.</td></tr>
+<tr><td>Pausenstimme</td><td>Eine zusätzliche Stimme nur aus Pausen und mit falscher Länge wird gelöscht.</td></tr>
+<tr><td>Bögen über leeren Takten</td><td>Gelöscht (Strich der falschen Notenzeile zugeordnet).</td></tr>
+<tr><td>Aufeinanderfolgende Ganze</td><td>Zu einem Akkord zusammengefasst.</td></tr>
+<tr><td>Balken</td><td>Die häufigste Gruppierung desselben Rhythmus wird überall angewendet.</td></tr>
+<tr><td>Stichnoten</td><td>Einzelstimme: Ein Takt mit kleinen Notenköpfen wird als Stichnoten markiert.</td></tr>
+</table>
+<h3>Partituren</h3>
+<table>
+<tr><td>Unmögliche Schlüssel</td><td>Ein Schlüssel, den es für das Instrument nicht gibt, wird durch seinen üblichen Schlüssel ersetzt; die Noten behalten ihren Platz auf der Notenzeile.</td></tr>
+<tr><td>Als Pausen gelesene Tonart</td><td>Die ersten am Taktanfang klebenden Zeichen werden entfernt, wenn der Takt dadurch richtig wird.</td></tr>
+<tr><td>Rhythmus eines Instruments, das dasselbe spielt</td><td>Ein falscher Takt übernimmt die Werte eines anderen Instruments, das an denselben Stellen einsetzt.</td></tr>
+<tr><td>„a 2“ / „unis.“</td><td>Die beiden gleichen Stimmen werden zu einer verschmolzen.</td></tr>
+<tr><td>Artikulationen</td><td>Innerhalb derselben Familie ergänzt, wenn der Rhythmus gleich ist.</td></tr>
+<tr><td>Tonartwechsel</td><td>Auf das ganze Orchester angewendet, wenn er auf der Mehrheit der Notenzeilen gelesen wird.</td></tr>
+<tr><td>Vorzeichen</td><td>Dieselbe Note, die mehrere Stimmen gleichzeitig spielen, erhält das mehrheitliche Vorzeichen.</td></tr>
+<tr><td>Dynamik</td><td>Zwischen Stimmen mit demselben Rhythmus übertragen.</td></tr>
+</table>
+
+<h2 id="restauration">Scan-Restaurierung</h2>
+<p>Ein kleines neuronales Netz repariert vor dem Lesen das Bild schlechter Scans. In der Regel füllt es nur die Lücken
+zwischen zwei Tintenstücken (blasser Hals, unterbrochener Taktstrich oder Notenlinie) und entfernt Flecken: In leeren Bereichen fügt es nichts hinzu.
+Wird keine Notenzeile gefunden (zu blasse Linien), dient das restaurierte Bild als Grundlage.</p>
+<p><span class="menu">Erkennung ▸ Scan-Restaurierung per Netz</span> (allgemeine Einstellung): nur Scans geringer Qualität (Standard),
+alle Scans oder nie. Seite für Seite: Modus Quelle, Einstellung <b>Restaurierung</b>.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="preferences" data-group="Einstellungen" data-title="Einstellungen">
+<div class="crumb">Einstellungen</div>
+<h1>Einstellungen</h1>
+<p class="lead"><span class="menu">Datei ▸ Einstellungen…</span> (<kbd>Strg</kbd>+<kbd>,</kbd>).
+Die Seiten sind links im Fenster aufgeführt.</p>
+
+<h2>Allgemein</h2>
+<table>
+<tr><th>Öffnen eines PDFs</th><td>Erkennung automatisch starten; Blätter mit mehreren Seiten teilen; Partitur: vor dem Lesen immer das Instrumentenfenster zeigen.</td></tr>
+<tr><th>Leistung</th><td>Zahl der gleichzeitig gelesenen Seiten (je nach Prozessorkernen); Berechnung der Netze auf der Grafikkarte; HOMR-Lesen auf der Grafikkarte (experimentell).</td></tr>
+<tr><th>Partiturdarstellung</th><td>Grafikkarte (schnell), Gemischt (empfohlen) oder Software (am sichersten). Wirksam beim nächsten Start.</td></tr>
+<tr><th>Oberfläche</th><td>Design, Akzentfarbe, Sprache, Windows-Titelleiste.</td></tr>
+<tr><th>Geführte Touren</th><td>Touren anbieten; erneut ansehen.</td></tr>
+<tr><th>Erweiterter Modus</th><td>Menü Lernen und technische Einstellungen.</td></tr>
+</table>
+
+<h2>Eingabe und Tastenkürzel</h2>
+<p>Wählen Sie eine <b>Vorlage</b> (MuseScore, Dorico oder Sibelius) und dann „Vorlage anwenden“; jedes Tastenkürzel bleibt in der
+Liste änderbar. Die Buchstaben A bis G, die Pfeiltasten und Esc sind fest. Ein Tastenkürzel lässt sich auch per Rechtsklick auf einen
+Menübefehl oder eine Paletten-Schaltfläche ändern. Siehe <a href="#raccourcis">Tastenkürzel</a>.</p>
+
+<h2>Erkennung</h2>
+<p>Zum Lesen der Seiten verwendete Netze (integriertes Symbolnetz oder eine Datei Ihrer Wahl). Ein hier gewähltes Netz gilt für
+spätere Lesevorgänge: Lesen Sie die Seiten neu, um es auszuprobieren.</p>
+
+<h2>Zu erkennende Objekte</h2>
+<p>Klicken Sie auf ein Objekt, um es bei den nächsten Lesevorgängen zu erkennen oder zu übergehen: Bindebögen, Dynamik und Gabeln, Texte,
+Tempi, Triller, Tremoli, Vorschläge, Liedtext, Kreuz- und Rautennotenköpfe, Glissandi, Atemzeichen und Zäsuren.
+Noten, Pausen, Schlüssel, Tonartvorzeichnungen und Taktarten werden immer gelesen.</p>
+<p><b>Erkannte Objekte je Instrument…</b>: Manche Objekte ergeben nur für bestimmte Instrumente Sinn. Standardmäßig wird Liedtext
+nur bei Gesangsstimmen gesucht, Tremoli bei Streichern und Schlagzeug, Kreuznotenköpfe beim Schlagzeug,
+Glissandi bei Harfe und Schlagzeug.</p>
+
+<h2>Erkennungsregeln für Partituren</h2>
+<p>Die in <a href="#regles">Wie eine Seite gelesen wird</a> beschriebenen musikalischen Regeln, ein Kontrollkästchen pro Regel, mit Erläuterung.</p>
+
+<h2>Zu prüfende Takte</h2>
+<p>Standardmäßig gemeldete Fehlerarten: falscher Rhythmus, fehlende Taktart, unterschiedliche Stimmenlänge, Noten außerhalb des Tonumfangs,
+unterschiedliche Vorzeichen zwischen Stimmen, im Takt wiederholtes Vorzeichen, Akkorde auf einem einstimmigen Instrument, Tonartvorzeichnung
+am Zeilenanfang. Option: den überzähligen oder fehlenden Wert und die betroffenen Noten in der Partitur anzeigen.</p>
+
+<h2>Partituranzeige</h2>
+<p>Textschrift (standardmäßig Academico) und Notenschrift (Bravura, Leland, Leipzig, Petaluma, Gootville); Abstand zwischen zwei
+Systemen und zwischen zwei Notenzeilen eines Systems.</p>
+
+<h2>Export</h2>
+<p>Optionen der MusicXML-Datei (siehe <a href="#export">Export</a>).</p>
+
+<h2>Anwendungen</h2>
+<p>Installierte Notensatzprogramme (automatisch gefunden; sonst geben Sie sie an) und installierte MuseScore-Version
+für das Kopieren in die Zwischenablage.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="dictionnaires" data-group="Einstellungen" data-title="Wörterbücher">
+<div class="crumb">Einstellungen</div>
+<h1>Wörterbücher</h1>
+<p><span class="menu">Erkennung ▸ Erkennungswörterbücher…</span> öffnet die Listen, mit denen Texte erkannt werden,
+alle bearbeitbar:</p>
+<ul>
+<li><b>Dynamik</b> (Zeichen und Wörter);</li>
+<li><b>Tempi</b> mit Sprache, Art und einem ungefähren Tempo;</li>
+<li><b>Spieltechniken</b> (pizz., arco, con sord.…);</li>
+<li><b>Freie Texte</b> (Solo, Tutti, a 2…);</li>
+<li><b>Instrumente</b>: Name, Abkürzungen, Stimmung, Oktave und Schlüssel, für Sinfonieorchester, Blasorchester, Tasteninstrumente und Gesangsstimmen.</li>
+</ul>
+<p>Einen Instrumentennamen, den PartiScan in Ihren Partituren nicht erkennt, fügen Sie als <b>Abkürzung</b> des Instruments hinzu
+(zum Beispiel „Vlni.“ für Violine). Angaben werden nur erkannt, wenn sie in diesen Listen stehen: So wird
+verhindert, dass ein Fleck zu einem Dynamikzeichen wird.</p>
+<p>Ihre Änderungen werden in <code>%APPDATA%\PartiScan\dictionnaires.json</code> gespeichert.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="apprentissage" data-group="Einstellungen" data-title="Lernen">
+<div class="crumb">Einstellungen</div>
+<h1>Lernen</h1>
+<p class="lead">PartiScan verbessert sich mit der Nutzung. Das Menü <b>Lernen</b> erscheint im erweiterten Modus.</p>
+<h2>Profile</h2>
+<p>Was es lernt, wird nach <b>Profil</b> abgelegt: Partiturart (Stimme oder Partitur) × Stich (modern oder alt) ×
+Qualität (digitales PDF, guter, mittlerer oder schlechter Scan). Eine moderne Partitur als PDF beeinflusst also nicht das Lesen eines alten Scans.
+Die Qualität wird automatisch gemessen; den Stil bestätigen Sie in <span class="menu">Lernen ▸ Partiturprofil (Art, Stich, Qualität)…</span>.</p>
+<h2>Zwei Lernquellen</h2>
+<ol class="steps">
+<li><b>Ihre Korrekturen.</b> Sichere Ersetzungen (Vorzeichen, Pausendauer, Dynamik) werden gespeichert;
+<span class="menu">Lernen ▸ Korrekturen dieser Partitur übernehmen</span> fügt sie dem Profil hinzu. Neu zugeordnete Instrumentennamen werden ebenfalls gemerkt.</li>
+<li><b>Referenzpartituren</b>: ein PDF und sein exaktes MusicXML (<span class="menu">Lernen ▸ Aus einer Referenzpartitur lernen
+(PDF + MusicXML)…</span>). PartiScan vergleicht sein Leseergebnis mit dem MusicXML, gewinnt daraus Beispiele und stellt seine Schwellen ein. Eine Einstellung wird nur behalten,
+wenn sie das Ergebnis verbessert, ohne eine Referenz des Profils zu verschlechtern.</li>
+</ol>
+<p>Das Grundmodell wird nie verändert. Mit <span class="menu">Lernen ▸ Gelerntes verwalten, exportieren, importieren…</span> können Sie
+das Gelernte zwischen Computern teilen (<code>.pslearn</code>-Datei), ein Profil zurücksetzen oder löschen.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="raccourcis" data-group="Referenz" data-title="Tastenkürzel">
+<div class="crumb">Referenz</div>
+<h1>Tastenkürzel</h1>
+<p>Die Tastenkürzel-Vorlage wählen Sie in <span class="menu">Einstellungen ▸ Eingabe und Tastenkürzel</span>; hier <b>MuseScore</b> (Standard) und <b>Sibelius</b>. <kbd>F1</kbd> zeigt jederzeit die Liste Ihrer Tastenkürzel.</p>
+<h2>Je nach Vorlage</h2>
+<table>
+<tr><th>Aktion</th><th>MuseScore</th><th>Sibelius</th></tr>
+<tr><td>Einfügemodus</td><td><kbd>N</kbd></td><td><kbd>N</kbd></td></tr>
+<tr><td>Ganze … Zweiunddreißigstel (Ziffernblock)</td><td>7 … 2</td><td>6 … 1</td></tr>
+<tr><td>Punkt</td><td>.</td><td>.</td></tr>
+<tr><td>Pause</td><td>0</td><td>0</td></tr>
+<tr><td>Kreuz / B / Auflösungszeichen</td><td>(Werkzeugleiste)</td><td>8 / 9 / 7</td></tr>
+<tr><td>Haltebogen</td><td>+</td><td>Eingabe (Ziffernblock)</td></tr>
+<tr><td>Bindebogen</td><td>S</td><td>S</td></tr>
+<tr><td>N-tolen</td><td>Strg+2, Strg+3…</td><td>Strg+2, Strg+3…</td></tr>
+<tr><td>Akzent / Staccato</td><td>Umschalt+V / Umschalt+S</td><td>/ / *</td></tr>
+<tr><td>Stimmen 1 bis 4</td><td>Strg+Alt+1…4</td><td>Alt+1…4</td></tr>
+<tr><td>Liedtext</td><td>Strg+L</td><td>Strg+L</td></tr>
+</table>
+<h2>In allen Vorlagen</h2>
+<table>
+<tr><th>Taste</th><th>Aktion</th></tr>
+<tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Vorheriges / nächstes Element</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Tonhöhe ± 1 Stufe (<kbd>Strg</kbd>+<kbd>Alt</kbd>: ± 1 Oktave)</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>Umschalt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Tonhöhe ± 1 Halbton</td></tr>
+<tr><td><kbd>A</kbd> … <kbd>G</kbd> / <kbd>Umschalt</kbd>+<kbd>A</kbd> … <kbd>G</kbd></td><td>Note einfügen / dem Akkord hinzufügen</td></tr>
+<tr><td><kbd>2</kbd> … <kbd>8</kbd> (obere Reihe)</td><td>Intervall darüber hinzufügen (<kbd>Umschalt</kbd>: darunter)</td></tr>
+<tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd></td><td>Crescendo- / Diminuendo-Gabel</td></tr>
+<tr><td><kbd>R</kbd></td><td>Note oder Akkord wiederholen</td></tr>
+<tr><td><kbd>Entf</kbd></td><td>Löschen</td></tr>
+<tr><td><kbd>Strg</kbd>+<kbd>B</kbd> / <kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>B</kbd></td><td>Taktstrich hinzufügen / löschen</td></tr>
+<tr><td><kbd>Strg</kbd>+<kbd>M</kbd></td><td>Mehrtaktige Pause</td></tr>
+<tr><td><kbd>F8</kbd> / <kbd>Umschalt</kbd>+<kbd>F8</kbd></td><td>Nächster / vorheriger zu prüfender Takt</td></tr>
+<tr><td><kbd>Leertaste</kbd></td><td>Abspielen / anhalten</td></tr>
+<tr><td><kbd>Strg</kbd>+<kbd>Z</kbd> / <kbd>Strg</kbd>+<kbd>Y</kbd></td><td>Rückgängig / wiederherstellen</td></tr>
+<tr><td><kbd>Strg</kbd>+<kbd>R</kbd></td><td>Ungelesene Seiten lesen</td></tr>
+<tr><td><kbd>Strg</kbd>+<kbd>E</kbd></td><td>Als MusicXML exportieren</td></tr>
+<tr><td><kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>1</kbd> … <kbd>4</kbd></td><td>Modus wechseln</td></tr>
+<tr><td><kbd>Strg</kbd>+<kbd>Eingabe</kbd></td><td>Nächster Schritt</td></tr>
+<tr><td><kbd>F1</kbd></td><td>Liste der Tastenkürzel</td></tr>
+<tr><td><kbd>Strg</kbd>+<kbd>F1</kbd></td><td>Dieses Handbuch</td></tr>
+</table>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="conseils" data-group="Referenz" data-title="Tipps und Grenzen">
+<div class="crumb">Referenz</div>
+<h1>Tipps und Grenzen</h1>
+<h2>Für bessere Ergebnisse</h2>
+<ul>
+<li>Ziehen Sie das Original-PDF einem Scan vor, und einen Scan mit 300–400 dpi in Graustufen.</li>
+<li>Partitur: Prüfen Sie die Zuordnung der Notenzeilen im Modus Erkennung, <b>bevor</b> Sie alle Seiten lesen.</li>
+<li>Beginnen Sie die Korrekturen mit den zu prüfenden Takten (<kbd>F8</kbd>) und hören Sie dann.</li>
+<li>Eine Seite schlechter Qualität gewinnt oft, wenn sie im Modus Quelle retuschiert (Kontrast, Restaurierung) und dann neu gelesen wird.</li>
+</ul>
+<h2>Aktuelle Grenzen</h2>
+<ul>
+<li>Keine Handschrifterkennung.</li>
+<li>Bei einem Scan wird Liedtext per Zeichenerkennung gelesen und muss korrekturgelesen werden.</li>
+<li>Etwa drei von zehn Vorschlägen werden nicht gefunden.</li>
+<li>Zwei Stimmen auf einer Notenzeile mit unterschiedlichen Rhythmen werden manchmal nicht richtig in zwei Stimmen getrennt.</li>
+<li>Höchstens zwei Stimmen pro Notenzeile werden automatisch erkannt; die dritte und vierte stellen Sie von Hand ein.</li>
+<li>Scans mit geringer Auflösung liefern mäßige Ergebnisse, auch nach der Restaurierung.</li>
+</ul>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="depannage" data-group="Referenz" data-title="Fehlerbehebung">
+<div class="crumb">Referenz</div>
+<h1>Fehlerbehebung</h1>
+<h2>Abstürze</h2>
+<p>Bei einem Fehler schreibt PartiScan einen Bericht in den Ordner <code>logs</code>: den Aufrufstapel, die Softwareversionen und die
+letzten Aktionen (Klicks, Tasten, Befehle; kein Partiturinhalt). Ein abrupter Abbruch wird beim nächsten Start erkannt.
+<span class="menu">Hilfe ▸ Protokolle und Absturzberichte…</span> öffnet den Ordner.</p>
+<h2>Häufige Fragen</h2>
+<h3>Die Instrumente einer Partitur sind vertauscht</h3>
+<p>Prüfen Sie im Modus Erkennung die Instrumentenliste der Partitur und dann die
+Zuordnungen jedes Systems (Rechtsklick ▸ Neu zuordnen). Lesen Sie danach die betroffenen Seiten neu.</p>
+<h3>Ein Taktstrich fehlt</h3>
+<p>Wählen Sie die Note davor und drücken Sie <kbd>Strg</kbd>+<kbd>B</kbd>: In einer Partitur wird der Taktstrich auf allen Notenzeilen eingefügt.</p>
+<h3>Die Noten einer ganzen Notenzeile liegen eine Terz daneben</h3>
+<p>Der Schlüssel wurde falsch gelesen. Wählen Sie den Schlüssel und ändern Sie ihn: Die Noten behalten ihren Platz auf der Notenzeile, ihre Tonhöhe wird neu berechnet.</p>
+<h3>Text (Namen, Tempi) wird bei einem Scan nicht gelesen</h3>
+<p>Das Zeichenerkennungsmodul fehlt: Starten Sie <code>lancer_partiscan.bat</code> erneut.</p>
+<h2>Umwandlung ohne Oberfläche</h2>
+<pre>python -m partiscan partitur.pdf -o partitur.musicxml</pre>
+<div class="pager"></div>
+<p class="foot">PartiScan — freie Software. HOMR ist ein freies Projekt von Christian Liebhardt (AGPL-3.0).<br>Dorico ist eine eingetragene Marke der Steinberg Media Technologies GmbH, Sibelius eine eingetragene Marke von Avid Technology, Inc., MuseScore eine eingetragene Marke von MuseScore BVBA (Muse Group). Andere genannte Produktnamen gehören ihren jeweiligen Inhabern. PartiScan ist mit diesen Unternehmen weder verbunden noch von ihnen genehmigt oder unterstützt.</p>
+</section>
+
+</article></main>
+<div id="lightbox"><img alt=""></div>
+
+<script>
+(function(){
+  const chaps=[...document.querySelectorAll('section.chap')];
+  const side=document.getElementById('side');
+  // ---- ids for headings without id
+  chaps.forEach(s=>s.querySelectorAll('h2:not([id]),h3:not([id])').forEach((h,i)=>{ h.id=s.id+'-'+i; }));
+  // ---- sidebar
+  let grp=null;
+  chaps.forEach(s=>{
+    if(s.dataset.group!==grp){ grp=s.dataset.group; const g=document.createElement('div'); g.className='grp'; g.textContent=grp; side.appendChild(g); }
+    const a=document.createElement('a'); a.href='#'+s.id; a.textContent=s.dataset.title; a.dataset.chap=s.id; side.appendChild(a);
+    s.querySelectorAll('h2[id]').forEach(h=>{ const b=document.createElement('a'); b.href='#'+h.id; b.className='sub';
+      b.textContent=h.textContent; b.dataset.chap=s.id; b.dataset.sub=1; b.style.display='none'; side.appendChild(b); });
+  });
+  const all=document.createElement('a'); all.href='#'; all.className='toggle-all'; all.textContent='Ganzes Handbuch auf einer Seite zeigen';
+  all.onclick=e=>{ e.preventDefault(); document.body.classList.toggle('all');
+    all.textContent=document.body.classList.contains('all')?'Kapitelweise anzeigen':'Ganzes Handbuch auf einer Seite zeigen'; };
+  side.appendChild(all);
+  // ---- pager
+  chaps.forEach((s,i)=>{ let p=s.querySelector('.pager'); if(!p){ p=document.createElement('div'); p.className='pager'; s.appendChild(p); }
+    p.innerHTML='';
+    if(i>0){ const a=document.createElement('a'); a.href='#'+chaps[i-1].id; a.innerHTML='<small>← Zurück</small>'+chaps[i-1].dataset.title; p.appendChild(a); } else p.appendChild(document.createElement('span'));
+    if(i<chaps.length-1){ const a=document.createElement('a'); a.className='next'; a.href='#'+chaps[i+1].id; a.innerHTML='<small>Weiter →</small>'+chaps[i+1].dataset.title; p.appendChild(a); }
+  });
+  // ---- routing
+  function show(hash, keepScroll){
+    const id=(hash||'').replace('#','')||chaps[0].id;
+    let target=document.getElementById(id);
+    let chap=target? target.closest('section.chap'):null; if(!chap){ chap=chaps[0]; target=null; }
+    chaps.forEach(s=>s.classList.toggle('show', s===chap));
+    side.querySelectorAll('a[data-chap]').forEach(a=>{
+      a.classList.toggle('active', !a.dataset.sub && a.dataset.chap===chap.id);
+      if(a.dataset.sub) a.style.display=(a.dataset.chap===chap.id)?'block':'none';
+    });
+    document.title=chap.dataset.title+' — PartiScan-Handbuch';
+    if(!keepScroll){ if(target && target!==chap) target.scrollIntoView(); else window.scrollTo(0,0); }
+    document.body.classList.remove('nav-open');
+  }
+  window.addEventListener('hashchange',()=>show(location.hash));
+  show(location.hash);
+  document.getElementById('menu-btn').onclick=()=>document.body.classList.toggle('nav-open');
+  // ---- search
+  const q=document.getElementById('q'), res=document.getElementById('results');
+  const index=[];
+  chaps.forEach(s=>{
+    let cur={id:s.id, title:s.dataset.title, chap:s.dataset.title, text:''};
+    index.push(cur);
+    [...s.children].forEach(el=>{
+      if(el.tagName==='H2'||el.tagName==='H3'){ cur={id:el.id, title:el.textContent, chap:s.dataset.title, text:''}; index.push(cur); }
+      else cur.text+=' '+el.textContent;
+    });
+  });
+  const norm=t=>t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+  index.forEach(e=>{ e.n=norm(e.title+' '+e.text); });
+  let sel=-1;
+  function search(){
+    const v=norm(q.value.trim()); res.innerHTML=''; sel=-1;
+    if(v.length<2){ res.style.display='none'; return; }
+    const words=v.split(/\s+/);
+    const hits=index.map(e=>{ let sc=0; for(const w of words){ const k=e.n.indexOf(w); if(k<0) return null; sc+= norm(e.title).includes(w)?10:1; } return [sc,e]; })
+      .filter(Boolean).sort((a,b)=>b[0]-a[0]).slice(0,12);
+    if(!hits.length){ res.innerHTML='<a><span>Keine Treffer</span></a>'; res.style.display='block'; return; }
+    hits.forEach(([_,e])=>{
+      const t=e.text.replace(/\s+/g,' '); const k=norm(t).indexOf(words[0]);
+      const snip=k>=0? (k>40?'…':'')+t.substr(Math.max(0,k-40),130)+'…' : '';
+      const a=document.createElement('a'); a.href='#'+e.id;
+      a.innerHTML='<b></b><span></span>'; a.querySelector('b').textContent=e.title+(e.title!==e.chap?' · '+e.chap:'');
+      a.querySelector('span').textContent=snip;
+      a.onclick=()=>{ res.style.display='none'; q.blur(); };
+      res.appendChild(a);
+    });
+    res.style.display='block';
+  }
+  q.addEventListener('input',search);
+  q.addEventListener('focus',search);
+  q.addEventListener('keydown',e=>{
+    const items=[...res.querySelectorAll('a[href]')];
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); if(!items.length) return;
+      sel=(sel+(e.key==='ArrowDown'?1:-1)+items.length)%items.length; items.forEach((a,i)=>a.classList.toggle('on',i===sel)); }
+    else if(e.key==='Enter' && items.length){ location.hash=items[Math.max(0,sel)].getAttribute('href'); res.style.display='none'; q.blur(); }
+    else if(e.key==='Escape'){ res.style.display='none'; q.blur(); }
+  });
+  document.addEventListener('click',e=>{ if(!e.target.closest('.search')) res.style.display='none'; });
+  document.addEventListener('keydown',e=>{
+    if((e.key==='k'&&(e.ctrlKey||e.metaKey))||(e.key==='/'&&document.activeElement!==q)){ e.preventDefault(); q.focus(); q.select(); }
+  });
+  // ---- lightbox
+  const lb=document.getElementById('lightbox');
+  document.querySelectorAll('figure img').forEach(img=>img.onclick=()=>{ lb.querySelector('img').src=img.src; lb.style.display='flex'; });
+  lb.onclick=()=>lb.style.display='none';
+  // ---- language links keep the current chapter
+  document.querySelectorAll('.langs a').forEach(a=>a.addEventListener('click',()=>{ a.href=a.getAttribute('href').split('#')[0]+location.hash; }));
+})();
+</script>
+</body>
+</html>

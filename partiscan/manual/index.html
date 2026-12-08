@@ -1,0 +1,878 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manuel de PartiScan</title>
+<style>
+:root{
+  --bg:#ffffff; --bg2:#f6f7f9; --side:#f3f4f7; --text:#1d2330; --dim:#5b6475; --line:#e2e5ea;
+  --accent:#2563eb; --accent-soft:#e8efff; --tip:#e9f7ef; --tip-b:#2f9e5b; --warn:#fff4e5; --warn-b:#e08a00;
+  --note:#eef3ff; --note-b:#2563eb; --kbd:#f1f2f5; --code:#f3f4f6;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#17191e; --bg2:#1e2128; --side:#1b1e24; --text:#e6e8ec; --dim:#9aa3b2; --line:#2c3039;
+    --accent:#6ea0ff; --accent-soft:#1f2a44; --tip:#16271d; --tip-b:#3dbb70; --warn:#2c2314; --warn-b:#f0a02a;
+    --note:#18233a; --note-b:#6ea0ff; --kbd:#262a33; --code:#232730; }
+  figure img{ filter:brightness(.92); }
+}
+*{ box-sizing:border-box; }
+html{ scroll-behavior:smooth; scroll-padding-top:76px; }
+body{ margin:0; font:16px/1.65 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  color:var(--text); background:var(--bg); }
+header.top{ position:fixed; top:0; left:0; right:0; height:60px; display:flex; align-items:center; gap:18px;
+  padding:0 22px; background:var(--bg); border-bottom:1px solid var(--line); z-index:20; }
+header.top .brand{ display:flex; align-items:center; gap:10px; font-weight:700; font-size:18px; white-space:nowrap; }
+header.top .brand .logo{ width:30px; height:30px; border-radius:8px; background:linear-gradient(135deg,#2563eb,#7c3aed);
+  color:#fff; display:grid; place-items:center; font-size:16px; }
+header.top .brand small{ font-weight:400; color:var(--dim); font-size:14px; }
+.search{ flex:1; max-width:460px; margin-left:auto; position:relative; }
+.langs{ margin-left:auto; display:flex; gap:4px; font-size:13px; }
+.langs a{ padding:3px 7px; border-radius:6px; color:var(--dim); text-decoration:none; }
+.langs a.on{ background:var(--accent-soft); color:var(--accent); font-weight:600; }
+.langs + .search{ margin-left:12px; }
+.search input{ width:100%; padding:9px 14px 9px 36px; border-radius:10px; border:1px solid var(--line);
+  background:var(--bg2); color:var(--text); font:inherit; font-size:15px; }
+.search input:focus{ outline:2px solid var(--accent); border-color:transparent; }
+.search svg{ position:absolute; left:11px; top:50%; transform:translateY(-50%); opacity:.55; }
+#results{ position:absolute; top:44px; left:0; right:0; background:var(--bg); border:1px solid var(--line);
+  border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.15); max-height:60vh; overflow:auto; display:none; }
+#results a{ display:block; padding:9px 14px; color:var(--text); text-decoration:none; border-bottom:1px solid var(--line); }
+#results a:hover,#results a.on{ background:var(--accent-soft); }
+#results a b{ display:block; font-size:14px; }
+#results a span{ font-size:13px; color:var(--dim); }
+#menu-btn{ display:none; background:none; border:0; color:var(--text); font-size:24px; cursor:pointer; }
+nav.side{ position:fixed; top:60px; bottom:0; left:0; width:290px; overflow-y:auto; background:var(--side);
+  border-right:1px solid var(--line); padding:18px 10px 40px; }
+nav.side .grp{ font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); font-weight:700;
+  margin:18px 12px 6px; }
+nav.side a{ display:block; padding:6px 12px; border-radius:8px; color:var(--text); text-decoration:none; font-size:15px; }
+nav.side a.sub{ padding-left:26px; font-size:14px; color:var(--dim); }
+nav.side a:hover{ background:var(--accent-soft); }
+nav.side a.active{ background:var(--accent-soft); color:var(--accent); font-weight:600; }
+main{ margin-left:290px; padding:84px 48px 80px; }
+article{ max-width:860px; margin:0 auto; }
+section.chap{ display:none; }
+section.chap.show{ display:block; }
+body.all section.chap{ display:block; border-bottom:1px solid var(--line); padding-bottom:30px; margin-bottom:30px; }
+.crumb{ color:var(--dim); font-size:14px; margin-bottom:4px; }
+h1{ font-size:34px; line-height:1.2; margin:4px 0 14px; letter-spacing:-.01em; }
+h2{ font-size:24px; margin:40px 0 10px; padding-top:6px; border-top:1px solid var(--line); }
+h1 + p.lead + h2, h1 + h2{ border-top:0; }
+h3{ font-size:19px; margin:28px 0 8px; }
+p.lead{ font-size:18px; color:var(--dim); margin-top:0; }
+a{ color:var(--accent); }
+kbd{ font:600 13px/1 "Segoe UI", system-ui, sans-serif; background:var(--kbd); border:1px solid var(--line);
+  border-bottom-width:2px; border-radius:6px; padding:3px 6px; white-space:nowrap; }
+code{ background:var(--code); border-radius:5px; padding:1px 5px; font-size:14px; }
+pre{ background:var(--code); border-radius:10px; padding:12px 16px; overflow:auto; font-size:14px; }
+.menu{ font-weight:600; }
+figure{ margin:22px 0; }
+figure img{ width:100%; border-radius:12px; border:1px solid var(--line); box-shadow:0 6px 22px rgba(0,0,0,.08); cursor:zoom-in; }
+figcaption{ font-size:14px; color:var(--dim); margin-top:8px; text-align:center; }
+.callout{ border-left:4px solid; border-radius:10px; padding:12px 16px; margin:18px 0; }
+.callout b.t{ display:block; margin-bottom:2px; }
+.tip{ background:var(--tip); border-color:var(--tip-b); }
+.warn{ background:var(--warn); border-color:var(--warn-b); }
+.note{ background:var(--note); border-color:var(--note-b); }
+table{ border-collapse:collapse; width:100%; margin:16px 0; font-size:15px; }
+th,td{ text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+th{ background:var(--bg2); font-weight:600; }
+.steps{ counter-reset:s; list-style:none; padding-left:0; }
+.steps > li{ counter-increment:s; position:relative; padding-left:44px; margin:12px 0; }
+.steps > li::before{ content:counter(s); position:absolute; left:0; top:0; width:30px; height:30px; border-radius:50%;
+  background:var(--accent); color:#fff; font-weight:700; display:grid; place-items:center; font-size:15px; }
+.cards{ display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:14px; margin:20px 0; }
+.card{ border:1px solid var(--line); border-radius:14px; padding:16px; background:var(--bg2); text-decoration:none; color:var(--text); }
+.card:hover{ border-color:var(--accent); }
+.card .n{ font-size:13px; color:var(--accent); font-weight:700; }
+.card b{ display:block; font-size:17px; margin:2px 0 4px; }
+.card span{ color:var(--dim); font-size:14px; }
+.pager{ display:flex; justify-content:space-between; gap:16px; margin-top:50px; }
+.pager a{ flex:1; border:1px solid var(--line); border-radius:12px; padding:12px 16px; text-decoration:none; color:var(--text); }
+.pager a:hover{ border-color:var(--accent); }
+.pager a small{ display:block; color:var(--dim); }
+.pager a.next{ text-align:right; }
+.toc-local{ background:var(--bg2); border-radius:12px; padding:12px 18px; margin:18px 0; font-size:15px; }
+.toc-local b{ display:block; margin-bottom:4px; }
+.toc-local a{ display:inline-block; margin:2px 14px 2px 0; }
+mark{ background:#ffe58a; color:inherit; border-radius:3px; }
+#lightbox{ position:fixed; inset:0; background:rgba(0,0,0,.85); display:none; align-items:center; justify-content:center;
+  z-index:50; cursor:zoom-out; }
+#lightbox img{ max-width:96vw; max-height:94vh; border-radius:8px; }
+.foot{ color:var(--dim); font-size:13px; text-align:center; margin-top:60px; }
+.toggle-all{ font-size:13px; color:var(--dim); margin:24px 12px 0; display:block; }
+@media (max-width: 900px){
+  #menu-btn{ display:block; }
+  nav.side{ transform:translateX(-100%); transition:transform .2s; z-index:15; width:280px; }
+  body.nav-open nav.side{ transform:none; box-shadow:0 0 40px rgba(0,0,0,.3); }
+  main{ margin-left:0; padding:80px 20px 60px; }
+  header.top .brand small{ display:none; }
+}
+@media print{
+  header.top, nav.side, .pager, .search{ display:none !important; }
+  main{ margin:0; padding:0; }
+  section.chap{ display:block !important; page-break-after:always; }
+  figure img{ box-shadow:none; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <button id="menu-btn" aria-label="Menu">☰</button>
+  <div class="brand"><div class="logo">♪</div>PartiScan <small>Manuel d'utilisation</small></div>
+  <nav class="langs"><a href="index.html" class="on">FR</a> <a href="index.en.html">EN</a> <a href="index.de.html">DE</a> <a href="index.es.html">ES</a></nav>
+  <div class="search">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="Rechercher dans le manuel (ex. : triolet, armure, HOMR)" autocomplete="off">
+    <div id="results"></div>
+  </div>
+</header>
+
+<nav class="side" id="side"></nav>
+
+<main><article id="doc">
+
+<!-- ===================================================================== -->
+<section class="chap" id="accueil" data-group="Introduction" data-title="Bienvenue">
+<h1>Bienvenue dans PartiScan</h1>
+<p class="lead">PartiScan lit une partition imprimée (PDF, scan, photo ou capture d'écran) et la transforme en partition
+modifiable. Vous la corrigez, l'original sous les yeux, puis vous l'envoyez vers votre logiciel de notation.</p>
+
+<figure><img src="images/accueil.jpg" alt="Écran d'accueil de PartiScan"><figcaption>L'écran d'accueil : création d'un projet, projets récents.</figcaption></figure>
+
+<p>PartiScan est pensé d'abord pour les <b>conducteurs</b> : il retrouve les instruments de chaque système, même quand
+le graveur masque les portées vides ou regroupe des pupitres, et applique des règles musicales (tessitures,
+cohérence entre les parties) pour rattraper les erreurs de lecture. Il lit aussi très bien les parties séparées.</p>
+
+<h2>D'où vient PartiScan</h2>
+<p>Je suis arrangeur et chef d'orchestre, et je produis beaucoup de partitions et d'arrangements. Pendant des années, j'ai transcrit mes conducteurs avec PhotoScore. Mais il n'évolue plus guère, et ses limites finissaient par freiner mon travail. Les autres solutions du marché répondaient mal à mon besoin : transcrire des conducteurs complets, et surtout disposer d'un éditeur qui facilite la relecture et la correction, page originale sous les yeux, comme le faisait PhotoScore.</p>
+<p>Au départ, je voulais simplement en créer un équivalent en « vibe coding », sur le modèle d'<a href="https://getartcraft.com/">ArtCraft</a>. Très vite, j'ai pu ajouter tout ce que je n'avais jamais eu :</p>
+<ul>
+<li><b>plus d'objets musicaux reconnus</b> : trémolos, notation des percussions, petites notes, voltas, paroles… ;</li>
+<li><b>une reconnaissance guidée par des règles musicales</b> : tessitures, techniques instrumentales, répétition des motifs, altérations… ;</li>
+<li><b>une vraie gestion des portées à géométrie variable</b> pour les conducteurs symphoniques (portées masquées, pupitres regroupés) ;</li>
+<li><b>un éditeur musical moderne</b>, inspiré des logiciels de notation actuels, avec des <b>raccourcis clavier personnalisables</b> pour retrouver ceux de son propre logiciel ;</li>
+<li><b>l'amélioration automatique des scans de mauvaise qualité</b>, avec restauration par réseau de neurones ;</li>
+<li><b>un export MusicXML plus propre</b>, qui passe mieux dans Dorico (souvent capricieux avec ce format), MuseScore ou Sibelius ;</li>
+<li><b>l'exploitation des parties séparées</b> : lues avec le conducteur, elles améliorent sa reconnaissance ; lues seules, elles permettent de constituer le conducteur d'orchestre ;</li>
+<li><b>la séparation directe des portées à plusieurs instruments</b>, et l'extraction de seulement ce dont on a besoin.</li>
+</ul>
+<p>J'ai d'abord développé mon propre moteur de reconnaissance musicale. J'ai eu la surprise d'obtenir, sur mes partitions de test, de meilleurs résultats qu'avec certains outils du marché. J'ai finalement choisi d'y intégrer HOMR, un lecteur de portées à réseau de neurones (licence AGPL), qui lit mieux les notes, en particulier sur les partitions anciennes ou de moindre qualité. PartiScan associe les deux : son moteur interne analyse la page (systèmes, portées, instruments, mesures, clés, nuances, textes) et gère les spécificités des conducteurs d'orchestre ; HOMR relit les notes de chaque portée ; PartiScan corrige ensuite le résultat avec des règles musicales. La partition reconnue est affichée grâce à Verovio (licence LGPL).</p>
+
+<h2>Le travail en quatre étapes</h2>
+<p>Comme dans un logiciel de gravure, le travail suit des <b>modes</b>, sous forme d'onglets en haut de la fenêtre.
+On va de gauche à droite :</p>
+<div class="cards">
+  <a class="card" href="#source"><div class="n">1</div><b>Source</b><span>Préparer les pages : ajouter, redresser, nettoyer, découper.</span></a>
+  <a class="card" href="#reconnaissance"><div class="n">2</div><b>Reconnaissance</b><span>Vérifier portées et instruments, puis lire la partition.</span></a>
+  <a class="card" href="#corrections"><div class="n">3</div><b>Corrections</b><span>Corriger ce qui a été mal lu, l'original à côté.</span></a>
+  <a class="card" href="#export"><div class="n">4</div><b>Export</b><span>MusicXML, MIDI ou envoi direct vers votre logiciel.</span></a>
+</div>
+<p><kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>1</kbd> à <kbd>4</kbd> passent d'un mode à l'autre ; <kbd>Ctrl</kbd>+<kbd>Entrée</kbd> va
+à l'étape suivante. Un onglet grisé n'est pas encore utile (Corrections s'ouvre une fois la partition lue).</p>
+
+<h2>Comment lire ce manuel</h2>
+<ul>
+<li>Le menu de gauche suit l'ordre du travail. Chaque chapitre se termine par des liens vers le précédent et le suivant.</li>
+<li>Ce manuel s'ouvre par <span class="menu">Aide ▸ Manuel d'utilisation</span> (<kbd>Ctrl</kbd>+<kbd>F1</kbd>).</li>
+<li>La <b>recherche</b>, en haut, trouve un mot dans tout le manuel (<kbd>Ctrl</kbd>+<kbd>K</kbd> ou <kbd>/</kbd> pour y aller).</li>
+<li>Les noms de menus sont écrits <span class="menu">Menu ▸ Commande</span>. Les raccourcis indiqués sont ceux du modèle
+<b>MuseScore</b> (par défaut) ; les autres modèles se choisissent dans les <a href="#preferences">Préférences</a>.</li>
+<li>Les captures d'écran peuvent montrer l'interface en anglais : les commandes sont les mêmes.</li>
+</ul>
+<div class="callout tip"><b class="t">Visites guidées</b>La première fois que vous ouvrez chaque mode, PartiScan propose une courte
+visite de ses commandes. Pour les revoir : <span class="menu">Aide ▸ Visite guidée</span>, ou
+<span class="menu">Préférences ▸ Général ▸ Visites guidées</span>.</div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="installation" data-group="Prise en main" data-title="Installation">
+<h1>Installation</h1>
+<h2>Windows</h2>
+<ol class="steps">
+<li>Installez <b>Python 3.10 ou plus récent</b> depuis python.org, en cochant « Add Python to PATH ».</li>
+<li>Double-cliquez sur <code>lancer_partiscan.bat</code>. Au premier lancement, le script crée un environnement Python dans
+le dossier et installe les composants nécessaires (quelques minutes, connexion Internet requise). Les lancements suivants sont immédiats.</li>
+</ol>
+<p>Sous macOS ou Linux, utilisez <code>./lancer_partiscan.sh</code>.</p>
+<div class="callout note"><b class="t">Lecture des textes</b>Les noms d'instruments, les tempos et les paroles d'un scan sont lus
+par reconnaissance de caractères (module <i>rapidocr</i>, installé par <code>lancer_partiscan.bat</code>). S'il manque,
+PartiScan le signale à la lecture : relancez simplement le script.</div>
+<h2>Carte graphique</h2>
+<p>Les réseaux de neurones tournent sur le processeur. Sous Windows, ils peuvent utiliser la carte graphique
+(<span class="menu">Préférences ▸ Général ▸ Performances</span>), ce qui accélère nettement la lecture par HOMR.</p>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="projet" data-group="Prise en main" data-title="Créer un projet">
+<h1>Créer un projet</h1>
+<p class="lead">Un projet réunit les pages d'origine, leurs réglages et la partition lue. Il s'enregistre dans un fichier
+<code>.psproj</code>.</p>
+<h2>Depuis l'accueil</h2>
+<p>L'onglet <b>Accueil</b> (aussi <span class="menu">Fichier ▸ Nouveau projet</span>) propose deux façons de commencer :</p>
+<table>
+<tr><th>Projet rapide</th><td>Pour une partition simple et nette. PartiScan prépare les pages, lit la musique et vous amène directement en mode Corrections.</td></tr>
+<tr><th>Projet complet</th><td>Pour un conducteur, plusieurs parties, ou un scan difficile. Vous passez par chaque mode et confirmez le type de projet.</td></tr>
+</table>
+<p>Vous pouvez y ouvrir des PDF ou des images, ou <b>coller une capture d'écran</b> : faites <kbd>Win</kbd>+<kbd>Maj</kbd>+<kbd>S</kbd>,
+sélectionnez la partition, puis <span class="menu">Fichier ▸ Coller une capture d'écran</span> (ou <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>V</kbd> pour l'ajouter aux pages du projet).
+L'image est agrandie automatiquement avant la lecture. Le glisser-déposer de fichiers dans la fenêtre fonctionne aussi.</p>
+<p>Les notes sont lues par <b>HOMR</b> ; PartiScan fournit la structure et tout le reste (voir <a href="#moteurs">Les moteurs</a>).
+Les <b>projets récents</b> se rouvrent d'un clic, là où vous les avez laissés.</p>
+
+<h2>Les types de projet</h2>
+<table>
+<tr><th>Type</th><th>Quand l'utiliser</th></tr>
+<tr><td>Une partie</td><td>Un seul instrument, une ou plusieurs portées par système (flûte, piano, harpe).</td></tr>
+<tr><td>Plusieurs parties à la suite</td><td>Un PDF qui réunit des parties séparées. PartiScan repère la page où commence chaque partie et lit son nom.</td></tr>
+<tr><td>Conducteur</td><td>Une partition d'orchestre, d'harmonie ou de chœur, avec plusieurs instruments par système.</td></tr>
+<tr><td>Conducteur + parties</td><td>Le conducteur et les parties séparées dans le même document : les parties servent à vérifier le conducteur.</td></tr>
+</table>
+<p>Le type est détecté automatiquement. Il se corrige dans les <b>Informations du projet</b>
+(<span class="menu">Fichier ▸ Informations sur la partition…</span>, <kbd>Ctrl</kbd>+<kbd>I</kbd>) et dans la fenêtre des instruments.</p>
+
+<h2>Enregistrer</h2>
+<p><span class="menu">Fichier ▸ Enregistrer le projet</span> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) écrit le fichier <code>.psproj</code>,
+qui contient les images des pages et la partition corrigée. Vous pouvez fermer PartiScan et reprendre plus tard.</p>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="interface" data-group="Prise en main" data-title="L'interface">
+<h1>L'interface</h1>
+<h2>Les éléments communs</h2>
+<ul>
+<li><b>Les onglets de mode</b>, en haut : Accueil, 1. Source, 2. Reconnaissance, 3. Corrections, 4. Export.</li>
+<li><b>Le volet Pages</b>, à gauche : les pages en miniatures. La sélection (<kbd>Ctrl</kbd>+clic, <kbd>Maj</kbd>+clic)
+désigne les pages sur lesquelles agissent les outils. Glissez une miniature pour réordonner les pages. Pendant la lecture,
+l'avancement s'affiche sur chaque miniature ; une pastille indique le nombre de mesures à vérifier.</li>
+<li><b>La barre du mode</b> : annuler / rétablir, actions du mode, compteur des points à vérifier, et un bouton vers l'étape suivante.</li>
+<li><b>La recherche</b> (en haut à droite) : tapez un numéro de mesure, une page, une partie ou le nom d'une commande pour y aller directement.</li>
+<li><b>Les notifications</b> : bulles en bas à droite de la fenêtre ; le bouton <b>Détails</b> ouvre le compte rendu complet (remarques de la reconnaissance, comparaison avec les parties séparées, conformité du fichier exporté).</li>
+</ul>
+<h2>Thème et langue</h2>
+<p><span class="menu">Préférences ▸ Général ▸ Interface</span> : thème clair ou sombre, couleur principale, langue
+(français, anglais, allemand, espagnol), barre de titre de Windows ou menus intégrés à la barre de titre.</p>
+<h2>Mode avancé</h2>
+<p>Le menu <b>Apprentissage</b> et quelques réglages techniques n'apparaissent qu'en <b>mode avancé</b>
+(<span class="menu">Préférences ▸ Général ▸ Mode avancé</span>).</p>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="source" data-group="Les quatre modes" data-title="1. Source">
+<div class="crumb">Les quatre modes</div>
+<h1>1. Source : préparer les pages</h1>
+<p class="lead">Les pages telles qu'elles seront lues. Un bon réglage ici évite beaucoup de corrections ensuite.</p>
+<figure><img src="images/source.jpg" alt="Mode Source"><figcaption>Le mode Source : la page, les outils de retouche et le panneau des réglages de l'image.</figcaption></figure>
+
+<h2>Gérer les pages</h2>
+<ul>
+<li><b>Ajouter</b> des pages : un autre document, des images ou une capture d'écran.</li>
+<li><b>Pivoter</b>, <b>supprimer</b>, <b>réordonner</b> (glisser les miniatures).</li>
+<li><b>Découper</b> une feuille qui porte deux ou quatre pages côte à côte. Le découpage peut être automatique à l'import
+(<span class="menu">Préférences ▸ Général ▸ Ouverture d'un PDF</span>).</li>
+</ul>
+
+<h2>Optimisation automatique</h2>
+<p>À l'ouverture, chaque page scannée est <b>optimisée automatiquement</b> : résolution, redressement, recadrage, contraste,
+nettoyage des taches, restauration si besoin. Un repère ✦ sur la miniature signale une page optimisée ; le détail est dans les notifications.</p>
+<p>Le <b>panneau des réglages de l'image</b> reprend chaque traitement, en automatique ou à la main, pour la page,
+la sélection ou toutes les pages :</p>
+<table>
+<tr><th>Réglage</th><th>Effet</th></tr>
+<tr><td>Résolution</td><td>Un PDF est rendu à 300 dpi, davantage (jusqu'à 600) quand les portées sont petites, comme dans un conducteur.</td></tr>
+<tr><td>Redressement</td><td>Corrige une page penchée. L'outil « redresser » permet aussi de tracer une ligne qui doit être horizontale.</td></tr>
+<tr><td>Recadrage</td><td>Retire les marges et ce qui n'est pas de la musique.</td></tr>
+<tr><td>Contraste</td><td>Renforce les traits pâles d'un scan.</td></tr>
+<tr><td>Nettoyage</td><td>Retire les taches et le bruit.</td></tr>
+<tr><td>Restauration</td><td>Un réseau de neurones recolle les traits pâles ou interrompus (voir <a href="#restauration">Restauration des scans</a>).</td></tr>
+</table>
+
+<h2>Outils de retouche</h2>
+<p>À gauche de la page : <b>main</b> (déplacer la vue), <b>recadrer</b>, <b>redresser</b> le long d'une ligne, <b>gomme</b>
+(effacer une tache, une annotation au crayon), <b>trait</b> (redessiner une ligne interrompue).
+<kbd>Ctrl</kbd>+molette pour zoomer.</p>
+<div class="callout tip"><b class="t">Rien n'est perdu</b>Le bouton <b>Avant / Après</b> compare avec l'image d'origine, qui est
+toujours conservée. Clic droit sur une miniature ▸ <b>Rétablir l'image d'origine</b> annule toutes les retouches.</div>
+
+<h2>Parties à la suite</h2>
+<p>Pour un PDF qui réunit des parties séparées, chaque partie a sa couleur dans le volet Pages et un bandeau
+« Partie 2 · Flûte » sur sa première page. Clic droit ▸ <b>Parties à la suite</b> : nouvelle partie à partir de cette page,
+rattacher à la partie précédente, renommer, détecter de nouveau.</p>
+
+<h2>Page déjà lue puis retouchée</h2>
+<p>Une page reconnue puis modifiée dans ce mode porte un repère orange : PartiScan propose de la relire quand vous quittez le mode.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="reconnaissance" data-group="Les quatre modes" data-title="2. Reconnaissance">
+<div class="crumb">Les quatre modes</div>
+<h1>2. Reconnaissance : portées, instruments, lecture</h1>
+<p class="lead">PartiScan détecte les portées et les instruments de chaque page. Vérifiez-les avant de lancer la lecture :
+pour un conducteur, c'est la première source d'erreurs.</p>
+<figure><img src="images/reconnaissance.jpg" alt="Mode Reconnaissance"><figcaption>Chaque portée détectée est rattachée à son instrument, d'après le nom écrit sur la page.</figcaption></figure>
+
+<h2>Partie séparée</h2>
+<p>Vous confirmez l'<b>instrument</b> (lu sur la page) et le <b>nombre de portées par système</b> : 1 pour une flûte,
+2 pour un piano ou une harpe. Les portées de chaque page sont regroupées selon ce nombre, même si un signe en relie deux.
+Au lancement, PartiScan propose aussi les <b>objets à reconnaître</b> pour cet instrument (paroles, trémolos, têtes en croix…).</p>
+
+<h2>Conducteur : les instruments</h2>
+<p>La première fois, une fenêtre propose les instruments lus à gauche des portées du premier système, avec leur nom,
+leur numéro de partie et leur tonalité (Si♭, Fa, Mi♭…). Corrigez-les si besoin : cette liste devient la liste des parties
+de la partition. Elle reste modifiable dans le mode Reconnaissance (en-tête « Conducteur » du panneau des instruments).</p>
+<p>Ensuite, sur chaque système, les portées sont attribuées aux parties <b>d'après leurs noms</b> abrégés
+(« Fl. », « Cl. 1.2 », « Vni. II »…), comparés au dictionnaire des instruments. C'est ce qui permet de suivre un graveur qui
+masque les portées vides, ou qui sépare puis regroupe des pupitres.</p>
+<ul>
+<li>Deux portées de violon l'une sous l'autre sont toujours violon 1 puis violon 2.</li>
+<li>Un même groupe d'instruments écrit deux fois (quintette solo puis quintette d'orchestre, concertino puis ripieno) :
+le premier groupe est nommé « solo ».</li>
+<li>Une portée sans nom lisible est placée d'après ses voisines et la clé ; elle est alors signalée « à vérifier ».</li>
+</ul>
+<figure><img src="images/vue_ensemble.jpg" alt="Vue d'ensemble du conducteur"><figcaption>La vue d'ensemble : les portées de chaque instrument, système par système, et les anomalies à vérifier.</figcaption></figure>
+
+<h3>Corriger une attribution</h3>
+<ul>
+<li>Clic droit sur le nom d'une portée ▸ <b>Réaffecter</b> : choisissez le bon instrument. PartiScan retient le nom lu devant
+cette portée pour les pages suivantes (par exemple « Vons » → Violon).</li>
+<li>Une portée oubliée s'ajoute (« Ajouter une portée ») ; une portée détectée à tort se retire par clic droit.</li>
+<li>La zone <b>À vérifier</b> liste les points à confirmer (instrument incertain, portée douteuse) ;
+<kbd>F8</kbd> et <kbd>Maj</kbd>+<kbd>F8</kbd> passent de l'un à l'autre.</li>
+<li>Quand une page vous paraît juste, marquez-la <b>vérifiée</b> : le « ? » violet disparaît.</li>
+</ul>
+
+<h2>Lancer la lecture</h2>
+<p>Le bouton <b>Lire</b> de la barre du mode lit les pages sélectionnées ; sa flèche propose les autres choix (lire à partir de la page sélectionnée, relire toutes les pages, tout relire depuis le début, portées et instruments compris). <span class="menu">Reconnaissance ▸ Lire les pages non lues</span> (<kbd>Ctrl</kbd>+<kbd>R</kbd>) lit tout ce qui ne l'a pas encore été. Pour un document de
+plusieurs pages, PartiScan demande d'abord lesquelles traiter. La lecture se fait <b>en arrière-plan</b> : l'avancement
+s'affiche sur les miniatures et vous pouvez déjà corriger les pages lues. <b>Arrêter</b> l'interrompt.</p>
+<p>À la fin, une notification résume la lecture : mesures relues par HOMR, mesures corrigées automatiquement, systèmes à vérifier.</p>
+<div class="callout note"><b class="t">Chiffrage et anacrouse</b>Si le chiffrage de la première mesure n'a pas été lu, PartiScan
+le demande ; si la première mesure est incomplète, il demande s'il s'agit d'une anacrouse (numérotée 0).
+<span class="menu">Notation ▸ Chiffrage initial et anacrouse…</span> y revient à tout moment.</div>
+<div class="callout warn"><b class="t">Relire une page</b>Clic droit sur une miniature ▸ <b>Relire</b> remplace la lecture de la page,
+corrections comprises. Utilisez-le après avoir retouché l'image ou changé l'attribution des portées.</div>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="corrections" data-group="Les quatre modes" data-title="3. Corrections">
+<div class="crumb">Les quatre modes</div>
+<h1>3. Corrections : relire et corriger</h1>
+<p class="lead">L'original et la partition lue, côte à côte ou l'un au-dessus de l'autre. Un clic sur une note la sélectionne
+dans les deux vues.</p>
+<figure><img src="images/corrections.jpg" alt="Mode Corrections"><figcaption>À gauche l'original, à droite la partition lue. Les mesures douteuses sont en rouge, avec la valeur en trop ou manquante.</figcaption></figure>
+<div class="toc-local"><b>Dans ce chapitre</b>
+<a href="#c-erreurs">Les mesures à vérifier</a><a href="#c-selection">Sélectionner</a><a href="#c-saisie">Mode insertion</a>
+<a href="#c-notes">Modifier les notes</a><a href="#c-objets">Autres objets</a><a href="#c-paroles">Paroles</a>
+<a href="#c-mesures">Mesures et barres</a><a href="#c-ecoute">Écoute</a></div>
+
+<h2 id="c-erreurs">Les mesures à vérifier</h2>
+<p>PartiScan contrôle chaque mesure et signale celles qui posent problème : rythme faux, chiffrage oublié, notes hors
+tessiture, altérations différentes entre parties, accords sur un instrument monodique, armure de début de ligne…
+Le compteur de la barre indique le nombre de mesures à vérifier et le taux de mesures justes.</p>
+<ul>
+<li><kbd>F8</kbd> / <kbd>Maj</kbd>+<kbd>F8</kbd> : mesure suivante / précédente. Un clic sur le compteur ouvre la liste, avec un filtre par type.</li>
+<li>Sur la partition, une mesure fausse a un fond rouge ; la <b>valeur en trop ou manquante</b> est indiquée au-dessus
+(par exemple « −♩ » : il manque une noire).</li>
+<li>Une mesure corrigée reste dans la liste, cochée.</li>
+<li>Les types d'erreurs signalés se choisissent dans <span class="menu">Préférences ▸ Mesures à vérifier</span>.</li>
+</ul>
+<div class="callout tip"><b class="t">Par où commencer ?</b>Les mesures à vérifier réunissent l'essentiel des erreurs de lecture.
+Traitez-les d'abord avec <kbd>F8</kbd>, puis parcourez la partition à l'oreille (<kbd>Espace</kbd>).</div>
+<p><b>Réinitialiser</b> abandonne les corrections des pages sélectionnées et revient à la lecture d'origine (annulable par <kbd>Ctrl</kbd>+<kbd>Z</kbd>).</p>
+
+<h2 id="c-selection">Sélectionner</h2>
+<table>
+<tr><th>Geste</th><th>Effet</th></tr>
+<tr><td>Clic</td><td>Une note ou un silence (un clic juste à côté d'une tête la sélectionne aussi).</td></tr>
+<tr><td><kbd>Ctrl</kbd>+clic</td><td>Ajouter ou retirer un élément de la sélection.</td></tr>
+<tr><td><kbd>Maj</kbd>+clic, <kbd>Maj</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>Étendre la sélection dans la même voix. Sur une autre portée : la plage de mesures entre les deux.</td></tr>
+<tr><td>Double-clic</td><td>La mesure. <kbd>Maj</kbd>+<kbd>←</kbd> <kbd>→</kbd> ajoute les mesures voisines.</td></tr>
+<tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Élément précédent / suivant.</td></tr>
+<tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Note suivante / précédente dans l'accord.</td></tr>
+<tr><td><kbd>Maj</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Portée au-dessus / au-dessous.</td></tr>
+<tr><td>Clic droit</td><td>Toutes les commandes de l'élément.</td></tr>
+</table>
+<p>Clés, armures, chiffrages, textes, nuances, liaisons, n-olets (chiffre ou crochet), barres de mesure, points d'orgue,
+trilles, respirations et noms d'instruments se sélectionnent aussi d'un clic. Double-clic ou <kbd>Entrée</kbd> pour modifier,
+<kbd>Suppr</kbd> pour supprimer.</p>
+<p><b>Filtre</b> (<span class="menu">Édition ▸ Filtre de sélection…</span>, ou clic droit sur une sélection) : ne garder que les notes ou les
+silences, retirer de la sélection les nuances, textes, liaisons, n-olets ou articulations, remplacer toutes les nuances.</p>
+
+<h2 id="c-saisie">Mode insertion</h2>
+<p>Touche <kbd>N</kbd> (selon le modèle de raccourcis), ou bouton crayon.</p>
+<ul>
+<li>Une <b>note fantôme</b> grisée suit la souris ; un clic pose la note à cette hauteur, avec la durée de saisie.</li>
+<li>Durée : pavé numérique (<kbd>5</kbd> = noire, <kbd>4</kbd> = croche…), <kbd>.</kbd> pour le point.</li>
+<li><kbd>A</kbd> à <kbd>G</kbd> insère la note après le curseur ; <kbd>Maj</kbd>+lettre l'ajoute à l'accord ; <kbd>Retour arrière</kbd> supprime.</li>
+<li><kbd>0</kbd> : saisie de silences.</li>
+<li><kbd>:</kbd> : petites notes barrées (le bouton voisin : appoggiatures). Elles ne comptent pas dans la durée de la mesure.</li>
+<li><kbd>Échap</kbd> : quitter le mode insertion.</li>
+</ul>
+<div class="callout note"><b class="t">Rien n'est sélectionné ?</b>Un clic sur une durée passe directement en mode insertion. Pour un
+autre objet (clé, nuance, texte…), choisissez-le puis cliquez sur la note ou la mesure où le placer.</div>
+
+<h2 id="c-notes">Modifier les notes</h2>
+<table>
+<tr><th>Action</th><th>Clavier</th></tr>
+<tr><td>Monter / descendre d'un degré</td><td><kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
+<tr><td>Monter / descendre d'une octave</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
+<tr><td>Monter / descendre d'un demi-ton</td><td><kbd>Alt</kbd>+<kbd>Maj</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
+<tr><td>Durée</td><td>Pavé numérique : <kbd>7</kbd> ronde … <kbd>2</kbd> triple croche</td></tr>
+<tr><td>Point</td><td><kbd>.</kbd></td></tr>
+<tr><td>Note ↔ silence</td><td><kbd>0</kbd></td></tr>
+<tr><td>Ajouter un intervalle au-dessus / au-dessous</td><td><kbd>2</kbd> … <kbd>8</kbd> / <kbd>Maj</kbd>+<kbd>2</kbd> … <kbd>8</kbd> (rangée du haut)</td></tr>
+<tr><td>N-olet</td><td><kbd>Ctrl</kbd>+<kbd>3</kbd> (triolet), <kbd>Ctrl</kbd>+<kbd>2</kbd>, <kbd>Ctrl</kbd>+<kbd>5</kbd>…</td></tr>
+<tr><td>Liaison de prolongation / de phrasé</td><td><kbd>+</kbd> / <kbd>S</kbd></td></tr>
+<tr><td>Répéter la note ou l'accord</td><td><kbd>R</kbd></td></tr>
+<tr><td>Changer de voix</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> … <kbd>4</kbd></td></tr>
+<tr><td>Supprimer (la note devient un silence)</td><td><kbd>Suppr</kbd></td></tr>
+<tr><td>Copier / coller</td><td><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd></td></tr>
+<tr><td>Copier à l'endroit cliqué</td><td><kbd>Alt</kbd>+clic (la hauteur suit le clic)</td></tr>
+</table>
+<p>La barre de gauche reprend ces commandes : durées, point, silence, altérations, n-olets, liaisons, petites notes,
+forme de tête, glissando, paroles, articulations, intervalles, voix. Chaque bouton affiche son raccourci ;
+clic droit sur un bouton pour le changer.</p>
+
+<h2 id="c-objets">Autres objets</h2>
+<p>La barre de droite ouvre les <b>palettes</b> : clés, armures, chiffrages, tempos, nuances et soufflets, ornements, trémolos,
+point d'orgue, barres et reprises, voltas, textes, mesures. Une palette peut être épinglée pour rester ouverte.</p>
+<ul>
+<li><kbd>&lt;</kbd> / <kbd>&gt;</kbd> : soufflet crescendo / diminuendo sur la sélection.</li>
+<li>Une liaison ou un soufflet sélectionné montre deux <b>poignées</b> à faire glisser ;
+<kbd>Alt</kbd>+<kbd>Maj</kbd>+<kbd>←</kbd> <kbd>→</kbd> l'allonge ou le raccourcit d'une note.</li>
+<li>Clé, armure, chiffrage : double-clic pour modifier ; <kbd>Suppr</kbd> retire un changement en cours de morceau.</li>
+<li>Repère (lettre ou chiffre encadré) : dans un conducteur, il est placé sur la portée du haut seulement.</li>
+<li>Forme de tête (croix, losange…) et glissando : clic droit sur la note.</li>
+</ul>
+
+<h2 id="c-paroles">Paroles</h2>
+<p><kbd>Ctrl</kbd>+<kbd>L</kbd> ouvre un bandeau au-dessus de la partition pour la note
+sélectionnée. Tapez la syllabe, puis <kbd>Espace</kbd> pour passer à la note suivante, <kbd>-</kbd> pour un trait d'union,
+<kbd>_</kbd> pour un trait de prolongation, <kbd>Entrée</kbd> ou <kbd>Échap</kbd> pour terminer. Le couplet (1 à 9) se choisit dans le bandeau.</p>
+
+<h2 id="c-mesures">Mesures et barres</h2>
+<ul>
+<li>Un clic sur une barre de mesure la sélectionne ; <kbd>Suppr</kbd> la supprime. <kbd>Ctrl</kbd>+<kbd>B</kbd> ajoute une barre après
+la note sélectionnée, <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>B</kbd> retire celle de fin de mesure. Dans un conducteur, l'ajout et la
+suppression valent pour toutes les portées, pour que les mesures restent alignées.</li>
+<li>Mesures sélectionnées (double-clic) : <kbd>Suppr</kbd> les retire de toutes les portées ; clic droit : copier, coller,
+transposer, chiffrage, vider, mesure répétée.</li>
+<li><kbd>Ctrl</kbd>+<kbd>M</kbd> : pause de plusieurs mesures.</li>
+<li>Le menu <b>Notation</b> regroupe clé, armure, chiffrage, repères, reprises et voltas ; le clic droit sur une mesure, l'insertion et la suppression de mesures.</li>
+</ul>
+
+<h2 id="c-ecoute">Écoute</h2>
+<p><kbd>Espace</kbd> lance ou arrête la lecture à partir de la sélection (synthétiseur MIDI de Windows). Écouter révèle vite
+une altération oubliée ou une octave fausse.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="export" data-group="Les quatre modes" data-title="4. Export">
+<div class="crumb">Les quatre modes</div>
+<h1>4. Export : envoyer la partition</h1>
+<figure><img src="images/export.jpg" alt="Mode Export"><figcaption>Le mode Export : destination, parties exportées, options du fichier.</figcaption></figure>
+<h2>Destinations</h2>
+<table>
+<tr><th>Destination</th><th>Ce qui se passe</th></tr>
+<tr><td>MusicXML</td><td>Un fichier <code>.musicxml</code> lisible par les logiciels de notation (MuseScore, Sibelius…) (<kbd>Ctrl</kbd>+<kbd>E</kbd>).</td></tr>
+<tr><td>MIDI</td><td>Un fichier <code>.mid</code>, pour l'écoute ou un séquenceur.</td></tr>
+<tr><td>MuseScore, Sibelius…</td><td>La partition est enregistrée dans <code>Documents\PartiScan\&lt;logiciel&gt;</code> et ouverte directement dans le logiciel choisi.</td></tr>
+<tr><td>Copier pour MuseScore</td><td>La partition va dans le presse-papiers au format de MuseScore : dans une partition MuseScore avec les mêmes instruments, sélectionnez la première mesure puis <kbd>Ctrl</kbd>+<kbd>V</kbd>.</td></tr>
+</table>
+<p>En haut, une carte rappelle le titre, le nombre de mesures justes et celles qui restent à vérifier (un clic vous ramène aux corrections).</p>
+<h2>Parties exportées</h2>
+<p>Pour un conducteur : tout le conducteur, ou une sélection de parties, ou un fichier par partie.</p>
+<h2>Options du fichier</h2>
+<ul>
+<li><b>Compléter les mesures incomplètes</b> par des silences.</li>
+<li><b>Couper ce qui dépasse</b> la fin de la mesure.</li>
+<li><b>Piano, harpe, orgue…</b> : un seul instrument à plusieurs portées.</li>
+<li><b>Conducteur : masquer les portées absentes</b> d'un système de l'original, comme dans la gravure d'origine.</li>
+</ul>
+<p>Ces options sont gardées pour les exports suivants (<span class="menu">Préférences ▸ Export</span>).</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="moteurs" data-group="Fonctionnement" data-title="Les moteurs de reconnaissance">
+<div class="crumb">Fonctionnement</div>
+<h1>Les moteurs de reconnaissance</h1>
+<p class="lead">PartiScan combine deux moteurs qui ne font pas le même travail. C'est ce qui fait leur force.</p>
+<table>
+<tr><th>Moteur PartiScan</th><td><b>Comprend la page</b> : systèmes et portées, noms d'instruments, attribution de chaque portée à sa
+partie (même quand des portées sont masquées), découpage des mesures. Il reconnaît aussi tout ce que HOMR ignore : nuances,
+soufflets, articulations, liaisons, trémolos, percussions, textes, paroles.</td></tr>
+<tr><th>HOMR</th><td>Moteur libre (réseau de neurones de type <i>transformer</i>) qui <b>lit une portée comme une phrase</b> :
+il écrit la suite des notes, durées et altérations en tenant compte de ce qu'il a déjà lu. Excellent sur les gravures
+anciennes ou abîmées, HOMR n'est pas optimisé pour la lecture de conducteurs d'orchestre.</td></tr>
+</table>
+<p>PartiScan garde donc toujours la structure du conducteur et peut confier à HOMR la lecture des notes, portée par portée.</p>
+
+<h2>La lecture, étape par étape</h2>
+<figure><img src="images/moteurs_homr_ps.png" alt="Schéma du mode HOMR/PS"><figcaption>La lecture : PartiScan à gauche, HOMR à droite.</figcaption></figure>
+<ol class="steps">
+<li><b>Structure</b> (PartiScan) : systèmes, portées, instruments, mesures.</li>
+<li><b>Symboles hors notes</b> (PartiScan) : nuances, articulations, liaisons, trémolos, percussions, textes.</li>
+<li><b>Lecture des notes</b> (HOMR) : toutes les lignes de portée sont lues. Si HOMR trouve le <b>même nombre de mesures</b>
+que PartiScan sur la ligne, ses notes sont retenues pour toute la ligne. Sinon, PartiScan regarde si <b>tout le système</b>
+concorde avec HOMR (mêmes mesures sur toutes les portées, chacune de la bonne durée) : si oui, le découpage et les notes de
+HOMR sont adoptés (une barre manquée par PartiScan est ainsi rattrapée) ; si non, la lecture de PartiScan est gardée et le
+système est marqué « à vérifier ».</li>
+<li><b>Assemblage et règles musicales</b> : notes et symboles réunis, puis tessitures, motifs répétés, altérations ; les mesures
+encore douteuses sont signalées pour la relecture.</li>
+</ol>
+
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="lecture" data-group="Fonctionnement" data-title="Comment une page est lue">
+<div class="crumb">Fonctionnement</div>
+<h1>Comment une page est lue</h1>
+<p class="lead">La reconnaissance enchaîne des étapes simples et vérifiables, chacune s'appuyant sur la précédente.</p>
+<ol class="steps">
+<li><b>Image de la page.</b> Un PDF numérique est rendu à 300 dpi (davantage pour les petites portées). Un scan est redressé,
+binarisé, et peut d'abord être restauré par un réseau de neurones.</li>
+<li><b>Portées.</b> L'épaisseur des lignes et l'<b>interligne</b> sont mesurés : tous les seuils suivants sont exprimés en
+interlignes, une gravure serrée ou aérée est donc traitée de la même façon. Les portées sont regroupées en systèmes, puis effacées.</li>
+<li><b>Texte.</b> Dans un PDF numérique, titre, compositeur, noms d'instruments, nuances, tempos et paroles sont lus dans la
+couche texte ; sur un scan, par reconnaissance de caractères.</li>
+<li><b>Objets.</b> Des règles de structure trouvent hampes, têtes, ligatures, barres et liaisons ; les symboles isolés (clés,
+altérations, silences, chiffres, nuances…) sont reconnus par des classifieurs et un réseau de symboles.</li>
+<li><b>Assemblage.</b> Hauteurs, durées, altérations, articulations, nuances, liaisons, n-olets, reprises, puis les mesures et
+les voix. Les barres de mesure sont communes à tout le système : une barre manquée sur une portée est rétablie à partir des autres.</li>
+<li><b>Lecture des notes par HOMR</b>.</li>
+<li><b>Contrôle.</b> Le rythme de chaque mesure est vérifié. Une mesure fausse est corrigée quand une seule explication simple
+la rend juste ; dans un conducteur, un <b>solveur de rythme</b> s'appuie sur les attaques alignées des autres portées.
+Sinon, la mesure est signalée.</li>
+<li><b>Règles musicales</b> (voir ci-dessous), puis la liste des mesures à vérifier.</li>
+</ol>
+
+<h2 id="regles">Les règles musicales</h2>
+<p>Juste après la lecture, des corrections automatiques s'appuient sur la musique pour rattraper les erreurs les plus
+fréquentes. Chacune se désactive dans <span class="menu">Préférences ▸ Règles de reconnaissance des conducteurs</span> (une règle désactivée n'agit plus aux
+lectures suivantes ; les pages déjà lues ne changent pas).</p>
+<h3>Toutes les partitions</h3>
+<table>
+<tr><td>Tessiture</td><td>Une note que l'instrument ne peut pas jouer est presque toujours une erreur : note d'accord en trop retirée, mesure décalée d'une octave (8va manqué, clé mal lue) ramenée, note isolée rapprochée de ses voisines.</td></tr>
+<tr><td>Petites notes barrées</td><td>Ramenées à une croche ou une double croche.</td></tr>
+<tr><td>Nuance sous un silence</td><td>Déplacée sur la note qui suit.</td></tr>
+<tr><td>Voix de silences</td><td>Une voix supplémentaire faite seulement de silences, de durée fausse, est supprimée.</td></tr>
+<tr><td>Liaisons au-dessus de mesures vides</td><td>Supprimées (trait attribué à la mauvaise portée).</td></tr>
+<tr><td>Rondes à la suite</td><td>Réunies en accord.</td></tr>
+<tr><td>Ligatures</td><td>Le groupement le plus fréquent d'un même rythme est appliqué partout.</td></tr>
+<tr><td>Répliques</td><td>Partie séparée : une mesure en petites têtes est marquée comme réplique.</td></tr>
+</table>
+<h3>Conducteurs</h3>
+<table>
+<tr><td>Clés impossibles</td><td>Une clé qui n'existe pas pour l'instrument est remplacée par sa clé habituelle ; les notes gardent leur place sur la portée.</td></tr>
+<tr><td>Armure lue comme des silences</td><td>Les premiers signes collés au début de la mesure sont retirés si la mesure devient juste.</td></tr>
+<tr><td>Rythme d'un instrument qui joue la même chose</td><td>Une mesure fausse reprend les valeurs d'un autre instrument qui attaque aux mêmes endroits.</td></tr>
+<tr><td>« a 2 » / « unis. »</td><td>Les deux voix identiques sont fondues en une.</td></tr>
+<tr><td>Articulations</td><td>Complétées au sein d'une même famille quand le rythme est le même.</td></tr>
+<tr><td>Changement d'armure</td><td>Appliqué à tout l'orchestre quand il est lu sur la majorité des portées.</td></tr>
+<tr><td>Altérations</td><td>Une même note jouée au même moment par plusieurs parties reçoit l'altération majoritaire.</td></tr>
+<tr><td>Nuances</td><td>Recopiées entre parties qui jouent le même rythme.</td></tr>
+</table>
+
+<h2 id="restauration">Restauration des scans</h2>
+<p>Un petit réseau de neurones répare l'image des scans médiocres avant la lecture. En général, il ne fait que combler les creux
+entre deux morceaux d'encre (hampe pâle, barre ou ligne interrompue) et retirer les taches : il n'ajoute rien dans les zones vides.
+Quand aucune portée n'est trouvée (lignes trop pâles), l'image restaurée sert de base.</p>
+<p><span class="menu">Reconnaissance ▸ Restauration des scans par réseau</span> (réglage général) : scans de qualité faible seulement (par défaut),
+tous les scans, ou jamais. Page par page : mode Source, réglage <b>Restauration</b>.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="preferences" data-group="Réglages" data-title="Préférences">
+<div class="crumb">Réglages</div>
+<h1>Préférences</h1>
+<p class="lead"><span class="menu">Fichier ▸ Préférences…</span> (<kbd>Ctrl</kbd>+<kbd>,</kbd>).
+Les pages sont listées à gauche de la fenêtre.</p>
+
+<h2>Général</h2>
+<table>
+<tr><th>Ouverture d'un PDF</th><td>Lancer la reconnaissance automatiquement ; découper les feuilles qui portent plusieurs pages ; conducteur : toujours montrer la fenêtre des instruments avant la lecture.</td></tr>
+<tr><th>Performances</th><td>Nombre de pages lues en même temps (selon les cœurs du processeur) ; calcul des réseaux sur la carte graphique ; lecture HOMR sur la carte graphique (expérimental).</td></tr>
+<tr><th>Rendu de la partition</th><td>Carte graphique (rapide), Mixte (recommandé) ou Logiciel (le plus sûr). Pris en compte au prochain démarrage.</td></tr>
+<tr><th>Interface</th><td>Thème, couleur principale, langue, barre de titre de Windows.</td></tr>
+<tr><th>Visites guidées</th><td>Proposer les visites ; les revoir.</td></tr>
+<tr><th>Mode avancé</th><td>Menu Apprentissage et réglages techniques.</td></tr>
+</table>
+
+<h2>Saisie et raccourcis</h2>
+<p>Choisissez un <b>modèle</b> (MuseScore, Dorico ou Sibelius) puis « Appliquer le modèle » ; chaque raccourci reste modifiable
+dans la liste. Les lettres A à G, les flèches et Échap restent fixes. Un raccourci se change aussi par clic droit sur une
+commande de menu ou un bouton de palette. Voir <a href="#raccourcis">Raccourcis clavier</a>.</p>
+
+<h2>Reconnaissance</h2>
+<p>Réseaux utilisés pour lire les pages (réseau de symboles intégré ou fichier de votre choix). Un réseau choisi ici sert aux
+lectures suivantes : relisez les pages pour l'essayer.</p>
+
+<h2>Objets à reconnaître</h2>
+<p>Cliquez sur un objet pour le garder ou l'ignorer aux prochaines lectures : liaisons de phrasé, nuances et soufflets, textes,
+tempos, trilles, trémolos, petites notes, paroles, têtes en croix et en losange, glissandos, respirations et césures.
+Notes, silences, clés, armures et chiffrages sont toujours lus.</p>
+<p><b>Objets reconnus par instrument…</b> : certains objets n'ont de sens que pour certains instruments. Par défaut, les paroles ne
+sont cherchées que pour les voix, les trémolos pour les cordes et percussions, les têtes en croix pour les percussions, les
+glissandos pour la harpe et les percussions.</p>
+
+<h2>Règles de reconnaissance des conducteurs</h2>
+<p>Les règles musicales décrites dans <a href="#regles">Comment une page est lue</a>, une case par règle, avec leur explication.</p>
+
+<h2>Mesures à vérifier</h2>
+<p>Types d'erreurs signalés par défaut : rythme faux, chiffrage oublié, longueur des parties différente, notes hors tessiture,
+altérations différentes entre parties, altération répétée dans la mesure, accords sur un instrument monodique, armure de début
+de ligne. Option : afficher sur la partition la valeur en trop ou manquante et les notes en cause.</p>
+
+<h2>Affichage de la partition</h2>
+<p>Police du texte (Academico par défaut) et police musicale (Bravura, Leland, Leipzig, Petaluma, Gootville) ; espace entre deux
+systèmes et entre deux portées d'un système.</p>
+
+<h2>Export</h2>
+<p>Options du fichier MusicXML (voir <a href="#export">Export</a>).</p>
+
+<h2>Applications</h2>
+<p>Programmes de notation installés (trouvés automatiquement ; indiquez-les sinon) et version de MuseScore installée,
+pour la copie dans le presse-papiers.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="dictionnaires" data-group="Réglages" data-title="Dictionnaires">
+<div class="crumb">Réglages</div>
+<h1>Dictionnaires</h1>
+<p><span class="menu">Reconnaissance ▸ Dictionnaires de reconnaissance…</span> ouvre les listes utilisées pour reconnaître les textes,
+toutes modifiables :</p>
+<ul>
+<li><b>Nuances</b> (signes et mots) ;</li>
+<li><b>Tempos</b>, avec leur langue, leur type et un tempo indicatif ;</li>
+<li><b>Techniques de jeu</b> (pizz., arco, con sord.…) ;</li>
+<li><b>Textes libres</b> (Solo, Tutti, a 2…) ;</li>
+<li><b>Instruments</b> : nom, abréviations, tonalité, octave et clé, pour l'orchestre symphonique, l'harmonie, les claviers et les voix.</li>
+</ul>
+<p>Un nom d'instrument que PartiScan ne reconnaît pas sur vos partitions s'ajoute comme <b>abréviation</b> de l'instrument
+(par exemple « Vlni. » pour Violon). Les indications ne sont reconnues que si elles figurent dans ces listes : c'est ce qui
+évite de transformer une tache en nuance.</p>
+<p>Vos modifications sont enregistrées dans <code>%APPDATA%\PartiScan\dictionnaires.json</code>.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="apprentissage" data-group="Réglages" data-title="Apprentissage">
+<div class="crumb">Réglages</div>
+<h1>Apprentissage</h1>
+<p class="lead">PartiScan s'améliore avec l'usage. Le menu <b>Apprentissage</b> apparaît en mode avancé.</p>
+<h2>Les profils</h2>
+<p>Ce qu'il apprend est rangé par <b>profil</b> : type de partition (partie ou conducteur) × gravure (moderne ou ancienne) ×
+qualité (PDF numérique, scan bon, moyen ou faible). Un conducteur moderne en PDF n'influence donc pas la lecture d'un vieux scan.
+La qualité est mesurée automatiquement ; le style se confirme dans <span class="menu">Apprentissage ▸ Profil de la partition (type, gravure, qualité)…</span>.</p>
+<h2>Deux sources d'apprentissage</h2>
+<ol class="steps">
+<li><b>Vos corrections.</b> Les remplacements sûrs (altération, durée d'un silence, nuance) sont mémorisés ;
+<span class="menu">Apprentissage ▸ Intégrer les corrections de cette partition</span> les ajoute au profil. Les noms d'instruments réaffectés sont aussi retenus.</li>
+<li><b>Des partitions de référence</b> : un PDF et son MusicXML exact (<span class="menu">Apprentissage ▸ Apprendre d'une partition
+de référence (PDF + MusicXML)…</span>). PartiScan compare sa lecture au MusicXML, en tire des exemples et règle ses seuils. Un réglage n'est gardé
+que s'il améliore le résultat sans dégrader aucune référence du profil.</li>
+</ol>
+<p>Le modèle de base n'est jamais modifié. <span class="menu">Apprentissage ▸ Gérer, exporter, importer l'apprentissage…</span> permet de partager
+l'apprentissage entre ordinateurs (fichier <code>.pslearn</code>), de réinitialiser ou de supprimer un profil.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="raccourcis" data-group="Référence" data-title="Raccourcis clavier">
+<div class="crumb">Référence</div>
+<h1>Raccourcis clavier</h1>
+<p>Le modèle de raccourcis se choisit dans <span class="menu">Préférences ▸ Saisie et raccourcis</span> ; voici <b>MuseScore</b> (par défaut) et <b>Sibelius</b>. <kbd>F1</kbd> affiche à tout moment la liste de vos raccourcis.</p>
+<h2>Selon le modèle</h2>
+<table>
+<tr><th>Action</th><th>MuseScore</th><th>Sibelius</th></tr>
+<tr><td>Mode insertion</td><td><kbd>N</kbd></td><td><kbd>N</kbd></td></tr>
+<tr><td>Ronde … triple croche (pavé numérique)</td><td>7 … 2</td><td>6 … 1</td></tr>
+<tr><td>Point</td><td>.</td><td>.</td></tr>
+<tr><td>Silence</td><td>0</td><td>0</td></tr>
+<tr><td>Dièse / bémol / bécarre</td><td>(barre d'outils)</td><td>8 / 9 / 7</td></tr>
+<tr><td>Liaison de prolongation</td><td>+</td><td>Entrée du pavé</td></tr>
+<tr><td>Liaison de phrasé</td><td>S</td><td>S</td></tr>
+<tr><td>N-olets</td><td>Ctrl+2, Ctrl+3…</td><td>Ctrl+2, Ctrl+3…</td></tr>
+<tr><td>Accent / staccato</td><td>Maj+V / Maj+S</td><td>/ / *</td></tr>
+<tr><td>Voix 1 à 4</td><td>Ctrl+Alt+1…4</td><td>Alt+1…4</td></tr>
+<tr><td>Paroles</td><td>Ctrl+L</td><td>Ctrl+L</td></tr>
+</table>
+<h2>Communs à tous les modèles</h2>
+<table>
+<tr><th>Touche</th><th>Action</th></tr>
+<tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Élément précédent / suivant</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Hauteur ± 1 degré (<kbd>Ctrl</kbd>+<kbd>Alt</kbd> : ± 1 octave)</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>Maj</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Hauteur ± 1 demi-ton</td></tr>
+<tr><td><kbd>A</kbd> … <kbd>G</kbd> / <kbd>Maj</kbd>+<kbd>A</kbd> … <kbd>G</kbd></td><td>Insérer une note / l'ajouter à l'accord</td></tr>
+<tr><td><kbd>2</kbd> … <kbd>8</kbd> (rangée du haut)</td><td>Ajouter un intervalle au-dessus (<kbd>Maj</kbd> : au-dessous)</td></tr>
+<tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd></td><td>Soufflet crescendo / diminuendo</td></tr>
+<tr><td><kbd>R</kbd></td><td>Répéter la note ou l'accord</td></tr>
+<tr><td><kbd>Suppr</kbd></td><td>Supprimer</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>B</kbd></td><td>Ajouter / supprimer une barre de mesure</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>M</kbd></td><td>Pause de plusieurs mesures</td></tr>
+<tr><td><kbd>F8</kbd> / <kbd>Maj</kbd>+<kbd>F8</kbd></td><td>Mesure à vérifier suivante / précédente</td></tr>
+<tr><td><kbd>Espace</kbd></td><td>Écouter / arrêter</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>Annuler / rétablir</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>R</kbd></td><td>Lancer la reconnaissance</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>E</kbd></td><td>Exporter en MusicXML</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>1</kbd> … <kbd>4</kbd></td><td>Changer de mode</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Entrée</kbd></td><td>Étape suivante</td></tr>
+<tr><td><kbd>F1</kbd></td><td>Liste des raccourcis</td></tr>
+</table>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="conseils" data-group="Référence" data-title="Conseils et limites">
+<div class="crumb">Référence</div>
+<h1>Conseils et limites</h1>
+<h2>Pour de meilleurs résultats</h2>
+<ul>
+<li>Préférez le PDF d'origine à un scan, et un scan à 300-400 dpi en niveaux de gris.</li>
+<li>Conducteur : vérifiez l'attribution des portées en mode Reconnaissance <b>avant</b> de lire toutes les pages.</li>
+<li>Commencez les corrections par les mesures à vérifier (<kbd>F8</kbd>), puis écoutez.</li>
+<li>Une page de mauvaise qualité gagne souvent à être retouchée en mode Source (contraste, restauration) puis relue.</li>
+</ul>
+<h2>Limites actuelles</h2>
+<ul>
+<li>Pas de reconnaissance manuscrite.</li>
+<li>Sur un scan, les paroles sont lues par reconnaissance de caractères et restent à relire.</li>
+<li>Environ trois petites notes sur dix ne sont pas retrouvées.</li>
+<li>Deux pupitres écrits sur une même portée avec des rythmes différents sont parfois mal séparés en deux voix.</li>
+<li>Deux voix par portée au maximum sont détectées automatiquement ; la troisième et la quatrième se règlent à la main.</li>
+<li>Les scans à basse résolution donnent des résultats médiocres, même après restauration.</li>
+</ul>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="depannage" data-group="Référence" data-title="Dépannage">
+<div class="crumb">Référence</div>
+<h1>Dépannage</h1>
+<h2>Plantages</h2>
+<p>En cas d'erreur, PartiScan écrit un rapport dans le dossier <code>logs</code> : la pile d'appels, les versions des logiciels et les
+dernières actions (clics, touches, commandes ; aucun contenu de partition). Un arrêt brutal est détecté au lancement suivant.
+<span class="menu">Aide ▸ Journaux et rapports de plantage</span> ouvre le dossier.</p>
+<h2>Questions fréquentes</h2>
+<h3>Les instruments d'un conducteur sont mélangés</h3>
+<p>En mode Reconnaissance, vérifiez la liste des instruments du conducteur, puis les
+attributions de chaque système en mode Reconnaissance (clic droit ▸ Réaffecter). Relisez ensuite les pages concernées.</p>
+<h3>Une barre de mesure manque</h3>
+<p>Sélectionnez la note qui précède et faites <kbd>Ctrl</kbd>+<kbd>B</kbd> : dans un conducteur, la barre est ajoutée sur toutes les portées.</p>
+<h3>Les notes sont décalées d'une tierce sur toute une portée</h3>
+<p>La clé a été mal lue. Sélectionnez la clé et changez-la : les notes gardent leur place sur la portée, leur hauteur est recalculée.</p>
+<h3>Le texte (noms, tempos) n'est pas lu sur un scan</h3>
+<p>Le module de reconnaissance de caractères manque : relancez <code>lancer_partiscan.bat</code>.</p>
+<h2>Conversion sans interface</h2>
+<pre>python -m partiscan partition.pdf -o partition.musicxml</pre>
+<div class="pager"></div>
+<p class="foot">PartiScan — logiciel libre. HOMR est un projet libre de Christian Liebhardt (AGPL-3.0).<br>Dorico est une marque déposée de Steinberg Media Technologies GmbH, Sibelius une marque déposée d'Avid Technology, Inc., MuseScore une marque déposée de MuseScore BVBA (Muse Group). Les autres noms de produits cités appartiennent à leurs propriétaires respectifs. PartiScan n'est ni affilié à ces sociétés, ni approuvé ou soutenu par elles.</p>
+</section>
+
+</article></main>
+<div id="lightbox"><img alt=""></div>
+
+<script>
+(function(){
+  const chaps=[...document.querySelectorAll('section.chap')];
+  const side=document.getElementById('side');
+  // ---- ids for headings without id
+  chaps.forEach(s=>s.querySelectorAll('h2:not([id]),h3:not([id])').forEach((h,i)=>{ h.id=s.id+'-'+i; }));
+  // ---- sidebar
+  let grp=null;
+  chaps.forEach(s=>{
+    if(s.dataset.group!==grp){ grp=s.dataset.group; const g=document.createElement('div'); g.className='grp'; g.textContent=grp; side.appendChild(g); }
+    const a=document.createElement('a'); a.href='#'+s.id; a.textContent=s.dataset.title; a.dataset.chap=s.id; side.appendChild(a);
+    s.querySelectorAll('h2[id]').forEach(h=>{ const b=document.createElement('a'); b.href='#'+h.id; b.className='sub';
+      b.textContent=h.textContent; b.dataset.chap=s.id; b.dataset.sub=1; b.style.display='none'; side.appendChild(b); });
+  });
+  const all=document.createElement('a'); all.href='#'; all.className='toggle-all'; all.textContent='Afficher tout le manuel sur une page';
+  all.onclick=e=>{ e.preventDefault(); document.body.classList.toggle('all');
+    all.textContent=document.body.classList.contains('all')?'Afficher chapitre par chapitre':'Afficher tout le manuel sur une page'; };
+  side.appendChild(all);
+  // ---- pager
+  chaps.forEach((s,i)=>{ let p=s.querySelector('.pager'); if(!p){ p=document.createElement('div'); p.className='pager'; s.appendChild(p); }
+    p.innerHTML='';
+    if(i>0){ const a=document.createElement('a'); a.href='#'+chaps[i-1].id; a.innerHTML='<small>← Précédent</small>'+chaps[i-1].dataset.title; p.appendChild(a); } else p.appendChild(document.createElement('span'));
+    if(i<chaps.length-1){ const a=document.createElement('a'); a.className='next'; a.href='#'+chaps[i+1].id; a.innerHTML='<small>Suivant →</small>'+chaps[i+1].dataset.title; p.appendChild(a); }
+  });
+  // ---- routing
+  function show(hash, keepScroll){
+    const id=(hash||'').replace('#','')||chaps[0].id;
+    let target=document.getElementById(id);
+    let chap=target? target.closest('section.chap'):null; if(!chap){ chap=chaps[0]; target=null; }
+    chaps.forEach(s=>s.classList.toggle('show', s===chap));
+    side.querySelectorAll('a[data-chap]').forEach(a=>{
+      a.classList.toggle('active', !a.dataset.sub && a.dataset.chap===chap.id);
+      if(a.dataset.sub) a.style.display=(a.dataset.chap===chap.id)?'block':'none';
+    });
+    document.title=chap.dataset.title+' — Manuel de PartiScan';
+    if(!keepScroll){ if(target && target!==chap) target.scrollIntoView(); else window.scrollTo(0,0); }
+    document.body.classList.remove('nav-open');
+  }
+  window.addEventListener('hashchange',()=>show(location.hash));
+  show(location.hash);
+  document.getElementById('menu-btn').onclick=()=>document.body.classList.toggle('nav-open');
+  // ---- search
+  const q=document.getElementById('q'), res=document.getElementById('results');
+  const index=[];
+  chaps.forEach(s=>{
+    let cur={id:s.id, title:s.dataset.title, chap:s.dataset.title, text:''};
+    index.push(cur);
+    [...s.children].forEach(el=>{
+      if(el.tagName==='H2'||el.tagName==='H3'){ cur={id:el.id, title:el.textContent, chap:s.dataset.title, text:''}; index.push(cur); }
+      else cur.text+=' '+el.textContent;
+    });
+  });
+  const norm=t=>t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+  index.forEach(e=>{ e.n=norm(e.title+' '+e.text); });
+  let sel=-1;
+  function search(){
+    const v=norm(q.value.trim()); res.innerHTML=''; sel=-1;
+    if(v.length<2){ res.style.display='none'; return; }
+    const words=v.split(/\s+/);
+    const hits=index.map(e=>{ let sc=0; for(const w of words){ const k=e.n.indexOf(w); if(k<0) return null; sc+= norm(e.title).includes(w)?10:1; } return [sc,e]; })
+      .filter(Boolean).sort((a,b)=>b[0]-a[0]).slice(0,12);
+    if(!hits.length){ res.innerHTML='<a><span>Aucun résultat</span></a>'; res.style.display='block'; return; }
+    hits.forEach(([_,e])=>{
+      const t=e.text.replace(/\s+/g,' '); const k=norm(t).indexOf(words[0]);
+      const snip=k>=0? (k>40?'…':'')+t.substr(Math.max(0,k-40),130)+'…' : '';
+      const a=document.createElement('a'); a.href='#'+e.id;
+      a.innerHTML='<b></b><span></span>'; a.querySelector('b').textContent=e.title+(e.title!==e.chap?' · '+e.chap:'');
+      a.querySelector('span').textContent=snip;
+      a.onclick=()=>{ res.style.display='none'; q.blur(); };
+      res.appendChild(a);
+    });
+    res.style.display='block';
+  }
+  q.addEventListener('input',search);
+  q.addEventListener('focus',search);
+  q.addEventListener('keydown',e=>{
+    const items=[...res.querySelectorAll('a[href]')];
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); if(!items.length) return;
+      sel=(sel+(e.key==='ArrowDown'?1:-1)+items.length)%items.length; items.forEach((a,i)=>a.classList.toggle('on',i===sel)); }
+    else if(e.key==='Enter' && items.length){ location.hash=items[Math.max(0,sel)].getAttribute('href'); res.style.display='none'; q.blur(); }
+    else if(e.key==='Escape'){ res.style.display='none'; q.blur(); }
+  });
+  document.addEventListener('click',e=>{ if(!e.target.closest('.search')) res.style.display='none'; });
+  document.addEventListener('keydown',e=>{
+    if((e.key==='k'&&(e.ctrlKey||e.metaKey))||(e.key==='/'&&document.activeElement!==q)){ e.preventDefault(); q.focus(); q.select(); }
+  });
+  // ---- lightbox
+  const lb=document.getElementById('lightbox');
+  document.querySelectorAll('figure img').forEach(img=>img.onclick=()=>{ lb.querySelector('img').src=img.src; lb.style.display='flex'; });
+  lb.onclick=()=>lb.style.display='none';
+  // ---- language links keep the current chapter
+  document.querySelectorAll('.langs a').forEach(a=>a.addEventListener('click',()=>{ a.href=a.getAttribute('href').split('#')[0]+location.hash; }));
+})();
+</script>
+</body>
+</html>

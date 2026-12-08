@@ -1,0 +1,47 @@
+PAQUET MSIX DE PARTISCAN (WINDOWS)
+==================================
+
+Ce qu'il faut (une fois)
+  - L'environnement de PartiScan (.venv, créé par lancer_partiscan.bat).
+  - Le SDK Windows, pour MakeAppx et SignTool :
+        winget install --id Microsoft.WindowsSDK.10.0.26100
+    (ou « Windows SDK » sur https://developer.microsoft.com/windows/downloads/windows-sdk/ ;
+     seuls les « Windows SDK Signing Tools » et « App Certification Kit » sont utiles)
+  PyInstaller est installé automatiquement dans .venv s'il manque.
+
+Fabriquer
+  Depuis le dossier PartiScan :
+    packaging\windows\construire_msix.bat -Test
+  Résultat : build_msix\PartiScan-<version>-x64.msix
+
+  1. PyInstaller fabrique l'exécutable (build_msix\dist\PartiScan).
+     Contrôle : chaque paquet Python embarqué doit figurer dans partiscan\third_party.py,
+     la liste affichée dans Aide > À propos > Composants. S'il en manque un, la
+     fabrication s'arrête en le nommant : l'ajouter (nom, licence, rôle) ou l'exclure.
+     Les versions et les textes de licence sont joints (dossier « licences »).
+  2. Images des tuiles, manifeste (version = celle de partiscan\__init__.py + « .0 »).
+  3. MakeAppx crée le paquet ; avec -Test, il est signé par un certificat de test.
+
+Installer sur son PC (paquet de test)
+  1re fois seulement : approuver le certificat de test
+    - soit relancer avec -Test -InstallerCertificat dans une invite administrateur,
+    - soit double-clic sur build_msix\PartiScan-test.cer > Installer le certificat >
+      Ordinateur local > Placer dans : Personnes autorisées.
+  Puis double-clic sur le .msix > Installer. PartiScan apparaît dans le menu Démarrer,
+  ouvre les fichiers .psproj, se désinstalle depuis Paramètres > Applications.
+  Les réglages, statistiques et projets restent dans le profil de l'utilisateur.
+
+Microsoft Store (signature gratuite)
+  1. Créer un compte développeur individuel (gratuit) : https://partner.microsoft.com
+  2. Réserver le nom « PartiScan » ; la page « Identité du produit » donne
+     Package/Identity/Name, Package/Identity/Publisher et le nom d'éditeur affiché.
+  3. Fabriquer sans -Test avec ces valeurs :
+       packaging\windows\construire_msix.bat -Name "12345Florent.PartiScan" -Publisher "CN=XXXXXXXX-...." -PublisherDisplayName "Flog426369"
+  4. Déposer le .msix dans la soumission. Le Store le vérifie et le signe.
+  La version doit augmenter à chaque dépôt (partiscan\__init__.py).
+
+Licence
+  PartiScan est publié sous AGPL-3.0-or-later (LICENSE) ; il embarque HOMR et
+  PyMuPDF (AGPL-3.0). Diffuser le paquet impose de rendre le code source
+  disponible : indiquer l'adresse du dépôt dans partiscan\third_party.py (SOURCE_URL),
+  elle s'affiche dans « À propos ».

@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PartiScan manual</title>
+<style>
+:root{
+  --bg:#ffffff; --bg2:#f6f7f9; --side:#f3f4f7; --text:#1d2330; --dim:#5b6475; --line:#e2e5ea;
+  --accent:#2563eb; --accent-soft:#e8efff; --tip:#e9f7ef; --tip-b:#2f9e5b; --warn:#fff4e5; --warn-b:#e08a00;
+  --note:#eef3ff; --note-b:#2563eb; --kbd:#f1f2f5; --code:#f3f4f6;
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#17191e; --bg2:#1e2128; --side:#1b1e24; --text:#e6e8ec; --dim:#9aa3b2; --line:#2c3039;
+    --accent:#6ea0ff; --accent-soft:#1f2a44; --tip:#16271d; --tip-b:#3dbb70; --warn:#2c2314; --warn-b:#f0a02a;
+    --note:#18233a; --note-b:#6ea0ff; --kbd:#262a33; --code:#232730; }
+  figure img{ filter:brightness(.92); }
+}
+*{ box-sizing:border-box; }
+html{ scroll-behavior:smooth; scroll-padding-top:76px; }
+body{ margin:0; font:16px/1.65 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  color:var(--text); background:var(--bg); }
+header.top{ position:fixed; top:0; left:0; right:0; height:60px; display:flex; align-items:center; gap:18px;
+  padding:0 22px; background:var(--bg); border-bottom:1px solid var(--line); z-index:20; }
+header.top .brand{ display:flex; align-items:center; gap:10px; font-weight:700; font-size:18px; white-space:nowrap; }
+header.top .brand .logo{ width:30px; height:30px; border-radius:8px; background:linear-gradient(135deg,#2563eb,#7c3aed);
+  color:#fff; display:grid; place-items:center; font-size:16px; }
+header.top .brand small{ font-weight:400; color:var(--dim); font-size:14px; }
+.search{ flex:1; max-width:460px; margin-left:auto; position:relative; }
+.langs{ margin-left:auto; display:flex; gap:4px; font-size:13px; }
+.langs a{ padding:3px 7px; border-radius:6px; color:var(--dim); text-decoration:none; }
+.langs a.on{ background:var(--accent-soft); color:var(--accent); font-weight:600; }
+.langs + .search{ margin-left:12px; }
+.search input{ width:100%; padding:9px 14px 9px 36px; border-radius:10px; border:1px solid var(--line);
+  background:var(--bg2); color:var(--text); font:inherit; font-size:15px; }
+.search input:focus{ outline:2px solid var(--accent); border-color:transparent; }
+.search svg{ position:absolute; left:11px; top:50%; transform:translateY(-50%); opacity:.55; }
+#results{ position:absolute; top:44px; left:0; right:0; background:var(--bg); border:1px solid var(--line);
+  border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.15); max-height:60vh; overflow:auto; display:none; }
+#results a{ display:block; padding:9px 14px; color:var(--text); text-decoration:none; border-bottom:1px solid var(--line); }
+#results a:hover,#results a.on{ background:var(--accent-soft); }
+#results a b{ display:block; font-size:14px; }
+#results a span{ font-size:13px; color:var(--dim); }
+#menu-btn{ display:none; background:none; border:0; color:var(--text); font-size:24px; cursor:pointer; }
+nav.side{ position:fixed; top:60px; bottom:0; left:0; width:290px; overflow-y:auto; background:var(--side);
+  border-right:1px solid var(--line); padding:18px 10px 40px; }
+nav.side .grp{ font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); font-weight:700;
+  margin:18px 12px 6px; }
+nav.side a{ display:block; padding:6px 12px; border-radius:8px; color:var(--text); text-decoration:none; font-size:15px; }
+nav.side a.sub{ padding-left:26px; font-size:14px; color:var(--dim); }
+nav.side a:hover{ background:var(--accent-soft); }
+nav.side a.active{ background:var(--accent-soft); color:var(--accent); font-weight:600; }
+main{ margin-left:290px; padding:84px 48px 80px; }
+article{ max-width:860px; margin:0 auto; }
+section.chap{ display:none; }
+section.chap.show{ display:block; }
+body.all section.chap{ display:block; border-bottom:1px solid var(--line); padding-bottom:30px; margin-bottom:30px; }
+.crumb{ color:var(--dim); font-size:14px; margin-bottom:4px; }
+h1{ font-size:34px; line-height:1.2; margin:4px 0 14px; letter-spacing:-.01em; }
+h2{ font-size:24px; margin:40px 0 10px; padding-top:6px; border-top:1px solid var(--line); }
+h1 + p.lead + h2, h1 + h2{ border-top:0; }
+h3{ font-size:19px; margin:28px 0 8px; }
+p.lead{ font-size:18px; color:var(--dim); margin-top:0; }
+a{ color:var(--accent); }
+kbd{ font:600 13px/1 "Segoe UI", system-ui, sans-serif; background:var(--kbd); border:1px solid var(--line);
+  border-bottom-width:2px; border-radius:6px; padding:3px 6px; white-space:nowrap; }
+code{ background:var(--code); border-radius:5px; padding:1px 5px; font-size:14px; }
+pre{ background:var(--code); border-radius:10px; padding:12px 16px; overflow:auto; font-size:14px; }
+.menu{ font-weight:600; }
+figure{ margin:22px 0; }
+figure img{ width:100%; border-radius:12px; border:1px solid var(--line); box-shadow:0 6px 22px rgba(0,0,0,.08); cursor:zoom-in; }
+figcaption{ font-size:14px; color:var(--dim); margin-top:8px; text-align:center; }
+.callout{ border-left:4px solid; border-radius:10px; padding:12px 16px; margin:18px 0; }
+.callout b.t{ display:block; margin-bottom:2px; }
+.tip{ background:var(--tip); border-color:var(--tip-b); }
+.warn{ background:var(--warn); border-color:var(--warn-b); }
+.note{ background:var(--note); border-color:var(--note-b); }
+table{ border-collapse:collapse; width:100%; margin:16px 0; font-size:15px; }
+th,td{ text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+th{ background:var(--bg2); font-weight:600; }
+.steps{ counter-reset:s; list-style:none; padding-left:0; }
+.steps > li{ counter-increment:s; position:relative; padding-left:44px; margin:12px 0; }
+.steps > li::before{ content:counter(s); position:absolute; left:0; top:0; width:30px; height:30px; border-radius:50%;
+  background:var(--accent); color:#fff; font-weight:700; display:grid; place-items:center; font-size:15px; }
+.cards{ display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:14px; margin:20px 0; }
+.card{ border:1px solid var(--line); border-radius:14px; padding:16px; background:var(--bg2); text-decoration:none; color:var(--text); }
+.card:hover{ border-color:var(--accent); }
+.card .n{ font-size:13px; color:var(--accent); font-weight:700; }
+.card b{ display:block; font-size:17px; margin:2px 0 4px; }
+.card span{ color:var(--dim); font-size:14px; }
+.pager{ display:flex; justify-content:space-between; gap:16px; margin-top:50px; }
+.pager a{ flex:1; border:1px solid var(--line); border-radius:12px; padding:12px 16px; text-decoration:none; color:var(--text); }
+.pager a:hover{ border-color:var(--accent); }
+.pager a small{ display:block; color:var(--dim); }
+.pager a.next{ text-align:right; }
+.toc-local{ background:var(--bg2); border-radius:12px; padding:12px 18px; margin:18px 0; font-size:15px; }
+.toc-local b{ display:block; margin-bottom:4px; }
+.toc-local a{ display:inline-block; margin:2px 14px 2px 0; }
+mark{ background:#ffe58a; color:inherit; border-radius:3px; }
+#lightbox{ position:fixed; inset:0; background:rgba(0,0,0,.85); display:none; align-items:center; justify-content:center;
+  z-index:50; cursor:zoom-out; }
+#lightbox img{ max-width:96vw; max-height:94vh; border-radius:8px; }
+.foot{ color:var(--dim); font-size:13px; text-align:center; margin-top:60px; }
+.toggle-all{ font-size:13px; color:var(--dim); margin:24px 12px 0; display:block; }
+@media (max-width: 900px){
+  #menu-btn{ display:block; }
+  nav.side{ transform:translateX(-100%); transition:transform .2s; z-index:15; width:280px; }
+  body.nav-open nav.side{ transform:none; box-shadow:0 0 40px rgba(0,0,0,.3); }
+  main{ margin-left:0; padding:80px 20px 60px; }
+  header.top .brand small{ display:none; }
+}
+@media print{
+  header.top, nav.side, .pager, .search{ display:none !important; }
+  main{ margin:0; padding:0; }
+  section.chap{ display:block !important; page-break-after:always; }
+  figure img{ box-shadow:none; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <button id="menu-btn" aria-label="Menu">☰</button>
+  <div class="brand"><div class="logo">♪</div>PartiScan <small>User manual</small></div>
+  <nav class="langs"><a href="index.html">FR</a> <a href="index.en.html" class="on">EN</a> <a href="index.de.html">DE</a> <a href="index.es.html">ES</a></nav>
+  <div class="search">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="Search the manual (e.g. triplet, key signature, HOMR)" autocomplete="off">
+    <div id="results"></div>
+  </div>
+</header>
+
+<nav class="side" id="side"></nav>
+
+<main><article id="doc">
+
+<!-- ===================================================================== -->
+<section class="chap" id="accueil" data-group="Introduction" data-title="Welcome">
+<h1>Welcome to PartiScan</h1>
+<p class="lead">PartiScan reads a printed score (PDF, scan, photo or screenshot) and turns it into an editable score.
+You correct it with the original in front of you, then send it to your notation software.</p>
+
+<figure><img src="images/accueil.jpg" alt="PartiScan home screen"><figcaption>The Home screen: creating a project, recent projects.</figcaption></figure>
+
+<p>PartiScan is designed first of all for <b>full scores</b>: it finds the instruments of each system, even when the
+engraver hides empty staves or combines players, and it applies musical rules (ranges, consistency between parts)
+to catch reading errors. It also reads separate parts very well.</p>
+
+<h2>Where PartiScan comes from</h2>
+<p>I am an arranger and conductor, and I produce a great many scores and arrangements. For years I transcribed my full scores with PhotoScore. But it has hardly evolved, and its limits ended up slowing my work down. The other solutions on the market did not meet my need: transcribing complete full scores and, above all, having an editor that makes proofreading and correction easy, with the original page in front of you, as PhotoScore did.</p>
+<p>At first, I simply wanted to create an equivalent through “vibe coding”, on the model of <a href="https://getartcraft.com/">ArtCraft</a>. Very quickly, I was able to add everything I had never had:</p>
+<ul>
+<li><b>more musical objects recognised</b>: tremolos, percussion notation, grace notes, voltas, lyrics…;</li>
+<li><b>recognition guided by musical rules</b>: ranges, instrumental techniques, repeated patterns, accidentals…;</li>
+<li><b>real handling of variable staff layouts</b> for symphonic full scores (hidden staves, combined players);</li>
+<li><b>a modern music editor</b>, inspired by today's notation programs, with <b>customisable keyboard shortcuts</b> to find those of your own program;</li>
+<li><b>automatic improvement of poor-quality scans</b>, with neural-network restoration;</li>
+<li><b>cleaner MusicXML export</b>, which imports better into Dorico (often fussy with this format), MuseScore or Sibelius;</li>
+<li><b>use of the separate parts</b>: read with the full score, they improve its recognition; read on their own, they make it possible to build the orchestral full score;</li>
+<li><b>direct separation of staves shared by several instruments</b>, and extraction of only what you need.</li>
+</ul>
+<p>I first developed my own optical music recognition engine. To my surprise, on my test scores it gave better results than some tools on the market. I finally chose to integrate HOMR, a neural-network staff reader (AGPL licence), which reads notes better, especially on old or lower-quality scores. PartiScan combines the two: its internal engine analyses the page (systems, staves, instruments, measures, clefs, dynamics, text) and handles the specifics of orchestral full scores; HOMR re-reads the notes of each staff; PartiScan then corrects the result with musical rules. The recognised score is displayed with Verovio (LGPL licence).</p>
+
+<h2>Four steps</h2>
+<p>As in an engraving program, the work follows <b>modes</b>, shown as tabs at the top of the window.
+You go from left to right:</p>
+<div class="cards">
+  <a class="card" href="#source"><div class="n">1</div><b>Source</b><span>Prepare the pages: add, straighten, clean, split.</span></a>
+  <a class="card" href="#reconnaissance"><div class="n">2</div><b>Recognition</b><span>Check staves and instruments, then read the score.</span></a>
+  <a class="card" href="#corrections"><div class="n">3</div><b>Corrections</b><span>Fix what was misread, with the original beside it.</span></a>
+  <a class="card" href="#export"><div class="n">4</div><b>Export</b><span>MusicXML, MIDI or direct sending to your software.</span></a>
+</div>
+<p><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> to <kbd>4</kbd> switch between modes; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> goes
+to the next step. A greyed-out tab is not useful yet (Corrections opens once the score has been read).</p>
+
+<h2>How to use this manual</h2>
+<ul>
+<li>The menu on the left follows the order of the work. Each chapter ends with links to the previous and next ones.</li>
+<li>This manual opens from <span class="menu">Help ▸ User manual</span> (<kbd>Ctrl</kbd>+<kbd>F1</kbd>).</li>
+<li>The <b>search</b> box at the top finds a word anywhere in the manual (<kbd>Ctrl</kbd>+<kbd>K</kbd> or <kbd>/</kbd> to jump to it).</li>
+<li>Menu names are written <span class="menu">Menu ▸ Command</span>. The shortcuts shown are those of the
+<b>MuseScore</b> preset (the default); the other presets are chosen in the <a href="#preferences">Preferences</a>.</li>
+</ul>
+<div class="callout tip"><b class="t">Guided tours</b>The first time you open each mode, PartiScan offers a short
+tour of its commands. To see them again: <span class="menu">Help ▸ Guided tour</span>, or
+<span class="menu">Preferences ▸ General ▸ Guided tours</span>.</div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="installation" data-group="Getting started" data-title="Installation">
+<h1>Installation</h1>
+<h2>Windows</h2>
+<ol class="steps">
+<li>Install <b>Python 3.10 or later</b> from python.org, ticking “Add Python to PATH”.</li>
+<li>Double-click <code>lancer_partiscan.bat</code>. On the first launch, the script creates a Python environment in the
+folder and installs the required components (a few minutes, Internet connection required). Later launches are immediate.</li>
+</ol>
+<p>On macOS or Linux, use <code>./lancer_partiscan.sh</code>.</p>
+<div class="callout note"><b class="t">Reading text</b>Instrument names, tempos and lyrics on a scan are read by
+character recognition (the <i>rapidocr</i> module, installed by <code>lancer_partiscan.bat</code>). If it is missing,
+PartiScan says so when reading: simply run the script again.</div>
+<h2>Graphics card</h2>
+<p>The neural networks run on the processor. On Windows they can use the graphics card
+(<span class="menu">Preferences ▸ General ▸ Performance</span>), which makes reading with HOMR much faster.</p>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="projet" data-group="Getting started" data-title="Creating a project">
+<h1>Creating a project</h1>
+<p class="lead">A project gathers the original pages, their settings and the score that was read. It is saved in a
+<code>.psproj</code> file.</p>
+<h2>From the Home screen</h2>
+<p>The <b>Home</b> tab (also <span class="menu">File ▸ New project</span>) offers two ways to start:</p>
+<table>
+<tr><th>Quick project</th><td>For a simple, clean score. PartiScan prepares the pages, reads the music and takes you straight to Corrections mode.</td></tr>
+<tr><th>Full project</th><td>For a full score, several parts, or a difficult scan. You go through each mode and confirm the project type.</td></tr>
+</table>
+<p>You can open PDFs or images there, or <b>paste a screenshot</b>: press <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>,
+select the score, then <span class="menu">File ▸ Paste a screenshot</span> (or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> to add it to the project's pages).
+The image is enlarged automatically before reading. Dragging and dropping files onto the window also works.</p>
+<p>The notes are read by <b>HOMR</b>; PartiScan provides the structure and everything else (see <a href="#moteurs">The engines</a>).
+<b>Recent projects</b> reopen with one click, where you left them.</p>
+
+<h2>Project types</h2>
+<table>
+<tr><th>Type</th><th>When to use it</th></tr>
+<tr><td>One part</td><td>A single instrument, one or more staves per system (flute, piano, harp).</td></tr>
+<tr><td>Several parts in sequence</td><td>A PDF that contains separate parts. PartiScan finds the page where each part starts and reads its name.</td></tr>
+<tr><td>Full score</td><td>An orchestral, wind band or choral score, with several instruments per system.</td></tr>
+<tr><td>Full score + parts</td><td>The full score and the separate parts in the same document: the parts are used to check the full score.</td></tr>
+</table>
+<p>The type is detected automatically. It can be corrected in the <b>score information</b>
+(<span class="menu">File ▸ Score information…</span>, <kbd>Ctrl</kbd>+<kbd>I</kbd>) and in the instruments window.</p>
+
+<h2>Saving</h2>
+<p><span class="menu">File ▸ Save project</span> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes the <code>.psproj</code> file,
+which contains the page images and the corrected score. You can close PartiScan and carry on later.</p>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="interface" data-group="Getting started" data-title="The interface">
+<h1>The interface</h1>
+<h2>Common elements</h2>
+<ul>
+<li><b>The mode tabs</b>, at the top: Home, 1. Source, 2. Recognition, 3. Corrections, 4. Export.</li>
+<li><b>The Pages panel</b>, on the left: the pages as thumbnails. The selection (<kbd>Ctrl</kbd>+click, <kbd>Shift</kbd>+click)
+sets the pages the tools act on. Drag a thumbnail to reorder the pages. While reading, progress is shown on each
+thumbnail; a badge shows the number of measures to check.</li>
+<li><b>The mode bar</b>: undo / redo, the mode's actions, the counter of items to check, and a button to the next step.</li>
+<li><b>Search</b> (top right): type a measure number, a page, a part or the name of a command to go straight to it.</li>
+<li><b>Notifications</b>: bubbles at the bottom right of the window; the <b>Details</b> button opens the full report (recognition remarks, comparison with the separate parts, conformance of the exported file).</li>
+</ul>
+<h2>Theme and language</h2>
+<p><span class="menu">Preferences ▸ General ▸ Interface</span>: light or dark theme, accent colour, language
+(French, English, German, Spanish), Windows title bar or menus built into the title bar. This manual opens in the
+language of the application.</p>
+<h2>Advanced mode</h2>
+<p>The <b>Learning</b> menu and a few technical settings only appear in <b>advanced mode</b>
+(<span class="menu">Preferences ▸ General ▸ Advanced mode</span>).</p>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="source" data-group="The four modes" data-title="1. Source">
+<div class="crumb">The four modes</div>
+<h1>1. Source: preparing the pages</h1>
+<p class="lead">The pages as they will be read. Good settings here save a lot of corrections later.</p>
+<figure><img src="images/source.jpg" alt="Source mode"><figcaption>Source mode: the page, the retouching tools and the image settings panel.</figcaption></figure>
+
+<h2>Managing pages</h2>
+<ul>
+<li><b>Add</b> pages: another document, images or a screenshot.</li>
+<li><b>Rotate</b>, <b>delete</b>, <b>reorder</b> (drag the thumbnails).</li>
+<li><b>Split</b> a sheet that carries two or four pages side by side. Splitting can be automatic on import
+(<span class="menu">Preferences ▸ General ▸ Opening a PDF</span>).</li>
+</ul>
+
+<h2>Automatic optimisation</h2>
+<p>On opening, each scanned page is <b>optimised automatically</b>: resolution, straightening, cropping, contrast,
+spot removal, restoration if needed. A ✦ mark on the thumbnail shows an optimised page; the details are in the notifications.</p>
+<p>The <b>image settings panel</b> lists each treatment, automatic or manual, for the page,
+the selection or all pages:</p>
+<table>
+<tr><th>Setting</th><th>Effect</th></tr>
+<tr><td>Resolution</td><td>A PDF is rendered at 300 dpi, more (up to 600) when the staves are small, as in a full score.</td></tr>
+<tr><td>Straightening</td><td>Fixes a tilted page. The “straighten” tool also lets you draw a line that should be horizontal.</td></tr>
+<tr><td>Cropping</td><td>Removes the margins and whatever is not music.</td></tr>
+<tr><td>Contrast</td><td>Strengthens the pale strokes of a scan.</td></tr>
+<tr><td>Cleaning</td><td>Removes spots and noise.</td></tr>
+<tr><td>Restoration</td><td>A neural network joins pale or broken strokes (see <a href="#restauration">Scan restoration</a>).</td></tr>
+</table>
+
+<h2>Retouching tools</h2>
+<p>To the left of the page: <b>hand</b> (move the view), <b>crop</b>, <b>straighten</b> along a line, <b>eraser</b>
+(remove a spot or a pencil marking), <b>line</b> (redraw a broken line).
+<kbd>Ctrl</kbd>+wheel to zoom.</p>
+<div class="callout tip"><b class="t">Nothing is lost</b>The <b>Before / After</b> button compares with the original image, which is
+always kept. Right-click a thumbnail ▸ <b>Restore the original image</b> undoes all retouching.</div>
+
+<h2>Parts in sequence</h2>
+<p>For a PDF that contains separate parts, each part has its own colour in the Pages panel and a banner
+“Part 2 · Flute” on its first page. Right-click ▸ <b>Parts in sequence</b>: new part from this page,
+attach to the previous part, rename, detect again.</p>
+
+<h2>Page read, then retouched</h2>
+<p>A page that was recognised and then changed in this mode carries an orange mark: PartiScan offers to read it again when you leave the mode.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="reconnaissance" data-group="The four modes" data-title="2. Recognition">
+<div class="crumb">The four modes</div>
+<h1>2. Recognition: staves, instruments, reading</h1>
+<p class="lead">PartiScan detects the staves and instruments of each page. Check them before starting the reading:
+for a full score, this is the main source of errors.</p>
+<figure><img src="images/reconnaissance.jpg" alt="Recognition mode"><figcaption>Each detected staff is linked to its instrument, from the name written on the page.</figcaption></figure>
+
+<h2>Separate part</h2>
+<p>You confirm the <b>instrument</b> (read on the page) and the <b>number of staves per system</b>: 1 for a flute,
+2 for a piano or a harp. The staves of each page are grouped by that number, even if a sign joins two of them.
+At the start, PartiScan also offers the <b>objects to recognise</b> for this instrument (lyrics, tremolos, cross noteheads…).</p>
+
+<h2>Full score: the instruments</h2>
+<p>The first time, a window offers the instruments read to the left of the staves of the first system, with their name,
+part number and transposition (B♭, F, E♭…). Correct them if needed: this list becomes the list of parts
+of the score. It can still be changed in Recognition mode (“Full score” header of the instruments panel).</p>
+<p>Then, on each system, the staves are assigned to the parts <b>from their abbreviated names</b>
+(“Fl.”, “Cl. 1.2”, “Vni. II”…), compared with the instrument dictionary. This is what lets PartiScan follow an engraver who
+hides empty staves, or who splits and then combines players.</p>
+<ul>
+<li>Two violin staves one above the other are always violin 1 then violin 2.</li>
+<li>The same group of instruments written twice (solo quintet then orchestral quintet, concertino then ripieno):
+the first group is named “solo”.</li>
+<li>A staff without a readable name is placed from its neighbours and its clef; it is then flagged “to check”.</li>
+</ul>
+<figure><img src="images/vue_ensemble.jpg" alt="Full score overview"><figcaption>The overview: the staves of each instrument, system by system, and the anomalies to check.</figcaption></figure>
+
+<h3>Correcting an assignment</h3>
+<ul>
+<li>Right-click the name of a staff ▸ <b>Reassign</b>: choose the right instrument. PartiScan remembers the name read in front of
+this staff for the following pages (for example “Vons” → Violin).</li>
+<li>A missed staff can be added (<span class="menu">Recognition ▸ Add an undetected staff</span>); a staff detected by mistake is removed by right-clicking.</li>
+<li>The <b>To check</b> area lists the points to confirm (uncertain instrument, doubtful staff);
+<kbd>F8</kbd> and <kbd>Shift</kbd>+<kbd>F8</kbd> go from one to the next.</li>
+<li>When a page looks right, mark it <b>checked</b>: the purple “?” disappears.</li>
+</ul>
+
+<h2>Starting the reading</h2>
+<p>The <b>Read</b> button in the mode bar reads the selected pages; its arrow offers the other choices (read from the selected page,
+re-read all pages, read everything again from the start, including staves and instruments).
+<span class="menu">Recognition ▸ Read unread pages</span> (<kbd>Ctrl</kbd>+<kbd>R</kbd>) reads everything not yet read. For a document of
+several pages, PartiScan first asks which ones to process. Reading runs <b>in the background</b>: progress is shown
+on the thumbnails and you can already correct the pages that have been read. <b>Stop</b> interrupts it.</p>
+<p>At the end, a notification sums up the reading: measures re-read by HOMR, measures corrected automatically, systems to check.</p>
+<div class="callout note"><b class="t">Time signature and pickup</b>If the time signature of the first measure was not read, PartiScan
+asks for it; if the first measure is incomplete, it asks whether it is a pickup (numbered 0).
+<span class="menu">Notation ▸ Initial time signature and pickup…</span> comes back to it at any time.</div>
+<div class="callout warn"><b class="t">Re-reading a page</b>Right-click a thumbnail ▸ <b>Reread</b> replaces the reading of the page,
+corrections included. Use it after retouching the image or changing the staff assignment.</div>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="corrections" data-group="The four modes" data-title="3. Corrections">
+<div class="crumb">The four modes</div>
+<h1>3. Corrections: proofreading and correcting</h1>
+<p class="lead">The original and the score that was read, side by side or one above the other. Clicking a note selects it
+in both views.</p>
+<figure><img src="images/corrections.jpg" alt="Corrections mode"><figcaption>The original on the left, the score read on the right. Doubtful measures are shown in red, with the excess or missing value.</figcaption></figure>
+<div class="toc-local"><b>In this chapter</b>
+<a href="#c-erreurs">Measures to check</a><a href="#c-selection">Selecting</a><a href="#c-saisie">Insert mode</a>
+<a href="#c-notes">Editing notes</a><a href="#c-objets">Other objects</a><a href="#c-paroles">Lyrics</a>
+<a href="#c-mesures">Measures and barlines</a><a href="#c-ecoute">Playback</a></div>
+
+<h2 id="c-erreurs">Measures to check</h2>
+<p>PartiScan checks each measure and flags those with a problem: wrong rhythm, missing time signature, notes out of
+range, accidentals that differ between parts, chords on a monophonic instrument, key signature at the start of a line…
+The counter in the bar shows the number of measures to check and the rate of correct measures.</p>
+<ul>
+<li><kbd>F8</kbd> / <kbd>Shift</kbd>+<kbd>F8</kbd>: next / previous measure. Clicking the counter opens the list, with a filter by type.</li>
+<li>On the score, a wrong measure has a red background; the <b>excess or missing value</b> is shown above it
+(for example “−♩”: a quarter note is missing).</li>
+<li>A corrected measure stays in the list, ticked.</li>
+<li>The error types flagged are chosen in <span class="menu">Preferences ▸ Measures to check</span>.</li>
+</ul>
+<div class="callout tip"><b class="t">Where to start?</b>The measures to check contain most of the reading errors.
+Deal with them first with <kbd>F8</kbd>, then go through the score by ear (<kbd>Space</kbd>).</div>
+<p><b>Reset</b> discards the corrections of the selected pages and goes back to the original reading (can be undone with <kbd>Ctrl</kbd>+<kbd>Z</kbd>).</p>
+
+<h2 id="c-selection">Selecting</h2>
+<table>
+<tr><th>Gesture</th><th>Effect</th></tr>
+<tr><td>Click</td><td>A note or a rest (a click just beside a notehead also selects it).</td></tr>
+<tr><td><kbd>Ctrl</kbd>+click</td><td>Add an item to the selection or remove it.</td></tr>
+<tr><td><kbd>Shift</kbd>+click, <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>Extend the selection in the same voice. On another staff: the range of measures between the two.</td></tr>
+<tr><td>Double-click</td><td>The measure. <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> adds the neighbouring measures.</td></tr>
+<tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Previous / next item.</td></tr>
+<tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Next / previous note in the chord.</td></tr>
+<tr><td><kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Staff above / below.</td></tr>
+<tr><td>Right-click</td><td>All the commands for the item.</td></tr>
+</table>
+<p>Clefs, key signatures, time signatures, text, dynamics, slurs, tuplets (number or bracket), barlines, fermatas,
+trills, breath marks and instrument names can also be selected with a click. Double-click or <kbd>Enter</kbd> to edit,
+<kbd>Del</kbd> to delete.</p>
+<p><b>Filter</b> (<span class="menu">Edit ▸ Selection filter…</span>, or right-click a selection): keep only the notes or the
+rests, remove dynamics, text, slurs, tuplets or articulations from the selection, replace all dynamics.</p>
+
+<h2 id="c-saisie">Insert mode</h2>
+<p>Key <kbd>N</kbd> (depending on the shortcut preset), or the pencil button.</p>
+<ul>
+<li>A greyed <b>shadow note</b> follows the mouse; a click places the note at that pitch, with the input duration.</li>
+<li>Duration: numeric keypad (<kbd>5</kbd> = quarter note, <kbd>4</kbd> = eighth note…), <kbd>.</kbd> for the dot.</li>
+<li><kbd>A</kbd> to <kbd>G</kbd> inserts the note after the cursor; <kbd>Shift</kbd>+letter adds it to the chord; <kbd>Backspace</kbd> deletes.</li>
+<li><kbd>0</kbd>: rest input.</li>
+<li><kbd>:</kbd>: acciaccaturas (the button next to it: appoggiaturas). They do not count in the length of the measure.</li>
+<li><kbd>Esc</kbd>: leave insert mode.</li>
+</ul>
+<div class="callout note"><b class="t">Nothing selected?</b>Clicking a duration switches straight to insert mode. For another
+object (clef, dynamic, text…), choose it and then click the note or measure where it goes.</div>
+
+<h2 id="c-notes">Editing notes</h2>
+<table>
+<tr><th>Action</th><th>Keyboard</th></tr>
+<tr><td>Up / down a step</td><td><kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
+<tr><td>Up / down an octave</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
+<tr><td>Up / down a semitone</td><td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
+<tr><td>Duration</td><td>Numeric keypad: <kbd>7</kbd> whole note … <kbd>2</kbd> 32nd note</td></tr>
+<tr><td>Dot</td><td><kbd>.</kbd></td></tr>
+<tr><td>Note ↔ rest</td><td><kbd>0</kbd></td></tr>
+<tr><td>Add an interval above / below</td><td><kbd>2</kbd> … <kbd>8</kbd> / <kbd>Shift</kbd>+<kbd>2</kbd> … <kbd>8</kbd> (top row)</td></tr>
+<tr><td>Tuplet</td><td><kbd>Ctrl</kbd>+<kbd>3</kbd> (triplet), <kbd>Ctrl</kbd>+<kbd>2</kbd>, <kbd>Ctrl</kbd>+<kbd>5</kbd>…</td></tr>
+<tr><td>Tie / slur</td><td><kbd>+</kbd> / <kbd>S</kbd></td></tr>
+<tr><td>Repeat the note or chord</td><td><kbd>R</kbd></td></tr>
+<tr><td>Change voice</td><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> … <kbd>4</kbd></td></tr>
+<tr><td>Delete (the note becomes a rest)</td><td><kbd>Del</kbd></td></tr>
+<tr><td>Copy / paste</td><td><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd></td></tr>
+<tr><td>Copy to the clicked place</td><td><kbd>Alt</kbd>+click (the pitch follows the click)</td></tr>
+</table>
+<p>The left-hand bar repeats these commands: durations, dot, rest, accidentals, tuplets, ties and slurs, grace notes,
+notehead shape, glissando, lyrics, articulations, intervals, voices. Each button shows its shortcut;
+right-click a button to change it.</p>
+
+<h2 id="c-objets">Other objects</h2>
+<p>The right-hand bar opens the <b>palettes</b>: clefs, key signatures, time signatures, tempos, dynamics and hairpins, ornaments, tremolos,
+fermata, barlines and repeats, voltas, text, measures. A palette can be pinned to stay open.</p>
+<ul>
+<li><kbd>&lt;</kbd> / <kbd>&gt;</kbd>: crescendo / diminuendo hairpin on the selection.</li>
+<li>A selected slur or hairpin shows two <b>handles</b> to drag;
+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> lengthens or shortens it by one note.</li>
+<li>Clef, key signature, time signature: double-click to edit; <kbd>Del</kbd> removes a change in the middle of the piece.</li>
+<li>Rehearsal mark (boxed letter or number): in a full score, it is placed on the top staff only.</li>
+<li>Notehead shape (cross, diamond…) and glissando: right-click the note.</li>
+</ul>
+
+<h2 id="c-paroles">Lyrics</h2>
+<p><kbd>Ctrl</kbd>+<kbd>L</kbd> opens a strip above the score for the selected
+note. Type the syllable, then <kbd>Space</kbd> to move to the next note, <kbd>-</kbd> for a hyphen,
+<kbd>_</kbd> for an extender line, <kbd>Enter</kbd> or <kbd>Esc</kbd> to finish. The verse (1 to 9) is chosen in the strip.</p>
+
+<h2 id="c-mesures">Measures and barlines</h2>
+<ul>
+<li>Clicking a barline selects it; <kbd>Del</kbd> deletes it. <kbd>Ctrl</kbd>+<kbd>B</kbd> adds a barline after
+the selected note, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> removes the one at the end of the measure. In a full score, adding and
+removing apply to all staves, so that the measures stay aligned.</li>
+<li>Selected measures (double-click): <kbd>Del</kbd> removes them from all staves; right-click: copy, paste,
+transpose, time signature, clear, measure repeat.</li>
+<li><kbd>Ctrl</kbd>+<kbd>M</kbd>: multimeasure rest.</li>
+<li>The <b>Notation</b> menu groups clef, key signature, time signature, rehearsal marks, repeats and voltas; right-clicking a measure gives inserting and deleting measures.</li>
+</ul>
+
+<h2 id="c-ecoute">Playback</h2>
+<p><kbd>Space</kbd> starts or stops playback from the selection (Windows MIDI synthesizer). Listening quickly reveals
+a forgotten accidental or a wrong octave.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="export" data-group="The four modes" data-title="4. Export">
+<div class="crumb">The four modes</div>
+<h1>4. Export: sending the score</h1>
+<figure><img src="images/export.jpg" alt="Export mode"><figcaption>Export mode: destination, exported parts, file options.</figcaption></figure>
+<h2>Destinations</h2>
+<table>
+<tr><th>Destination</th><th>What happens</th></tr>
+<tr><td>MusicXML</td><td>A <code>.musicxml</code> file that notation software can read (MuseScore, Sibelius…) (<kbd>Ctrl</kbd>+<kbd>E</kbd>).</td></tr>
+<tr><td>MIDI</td><td>A <code>.mid</code> file, for listening or a sequencer.</td></tr>
+<tr><td>MuseScore, Sibelius…</td><td>The score is saved in <code>Documents\PartiScan\&lt;program&gt;</code> and opened directly in the chosen program.</td></tr>
+<tr><td>Copy for MuseScore</td><td>The score goes to the clipboard in MuseScore's format: in a MuseScore score with the same instruments, select the first measure and press <kbd>Ctrl</kbd>+<kbd>V</kbd>.</td></tr>
+</table>
+<p>At the top, a card recalls the title, the number of correct measures and those still to check (a click takes you back to the corrections).</p>
+<h2>Exported parts</h2>
+<p>For a full score: the whole score, a selection of parts, or one file per part.</p>
+<h2>File options</h2>
+<ul>
+<li><b>Complete incomplete measures</b> with rests.</li>
+<li><b>Cut whatever overflows</b> the end of the measure.</li>
+<li><b>Piano, harp, organ…</b>: a single instrument with several staves.</li>
+<li><b>Full score: hide the staves that are absent</b> from a system of the original, as in the original engraving.</li>
+</ul>
+<p>These options are kept for the next exports (<span class="menu">Preferences ▸ Export</span>).</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="moteurs" data-group="How it works" data-title="The recognition engines">
+<div class="crumb">How it works</div>
+<h1>The recognition engines</h1>
+<p class="lead">PartiScan combines two engines that do different jobs. That is what makes them strong together.</p>
+<table>
+<tr><th>PartiScan engine</th><td><b>Understands the page</b>: systems and staves, instrument names, assignment of each staff to its
+part (even when staves are hidden), division into measures. It also recognises everything HOMR ignores: dynamics,
+hairpins, articulations, slurs, tremolos, percussion, text, lyrics.</td></tr>
+<tr><th>HOMR</th><td>A free engine (a <i>transformer</i> neural network) that <b>reads a staff like a sentence</b>:
+it writes the sequence of notes, durations and accidentals, taking into account what it has already read. Excellent on old
+or damaged engravings, HOMR is not optimized for reading orchestral full scores.</td></tr>
+</table>
+<p>PartiScan therefore always keeps the structure of the score and can hand the reading of the notes to HOMR, staff by staff.</p>
+
+<h2>Reading, step by step</h2>
+<figure><img src="images/engines_homr_ps.png" alt="HOMR/PS mode diagram"><figcaption>Reading: PartiScan on the left, HOMR on the right.</figcaption></figure>
+<ol class="steps">
+<li><b>Structure</b> (PartiScan): systems, staves, instruments, measures.</li>
+<li><b>Symbols other than notes</b> (PartiScan): dynamics, articulations, slurs, tremolos, percussion, text.</li>
+<li><b>Reading the notes</b> (HOMR): every staff line is read. If HOMR finds the <b>same number of measures</b>
+as PartiScan on the line, its notes are kept for the whole line. Otherwise PartiScan checks whether <b>the whole system</b>
+agrees with HOMR (same measures on all staves, each of the right length): if so, HOMR's division and notes are
+adopted (a barline missed by PartiScan is caught this way); if not, PartiScan's reading is kept and the
+system is marked “to check”.</li>
+<li><b>Assembly and musical rules</b>: notes and symbols combined, then ranges, repeated patterns, accidentals; measures
+that are still doubtful are flagged for proofreading.</li>
+</ol>
+
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="lecture" data-group="How it works" data-title="How a page is read">
+<div class="crumb">How it works</div>
+<h1>How a page is read</h1>
+<p class="lead">Recognition chains simple, checkable steps, each one building on the one before.</p>
+<ol class="steps">
+<li><b>Page image.</b> A digital PDF is rendered at 300 dpi (more for small staves). A scan is straightened,
+binarised, and can first be restored by a neural network.</li>
+<li><b>Staves.</b> The line thickness and the <b>staff space</b> are measured: all later thresholds are expressed in
+staff spaces, so tight or airy engraving is treated the same way. The staves are grouped into systems, then erased.</li>
+<li><b>Text.</b> In a digital PDF, title, composer, instrument names, dynamics, tempos and lyrics are read from the
+text layer; on a scan, by character recognition.</li>
+<li><b>Objects.</b> Structural rules find stems, noteheads, beams, barlines and slurs; isolated symbols (clefs,
+accidentals, rests, numbers, dynamics…) are recognised by classifiers and a symbol network.</li>
+<li><b>Assembly.</b> Pitches, durations, accidentals, articulations, dynamics, slurs, tuplets, repeats, then measures and
+voices. Barlines are shared by the whole system: a barline missed on one staff is restored from the others.</li>
+<li><b>Reading of the notes by HOMR</b>.</li>
+<li><b>Check.</b> The rhythm of each measure is checked. A wrong measure is corrected when a single simple explanation
+makes it right; in a full score, a <b>rhythm solver</b> relies on the aligned attacks of the other staves.
+Otherwise, the measure is flagged.</li>
+<li><b>Musical rules</b> (see below), then the list of measures to check.</li>
+</ol>
+
+<h2 id="regles">The musical rules</h2>
+<p>Right after reading, automatic corrections use the music itself to catch the most frequent
+errors. Each one can be turned off in <span class="menu">Preferences ▸ Full-score recognition rules</span> (a rule that is turned off no longer acts on
+later readings; pages already read do not change).</p>
+<h3>All scores</h3>
+<table>
+<tr><td>Range</td><td>A note the instrument cannot play is almost always an error: extra chord note removed, measure shifted by an octave (missed 8va, misread clef) brought back, isolated note moved closer to its neighbours.</td></tr>
+<tr><td>Acciaccaturas</td><td>Brought back to an eighth or a sixteenth note.</td></tr>
+<tr><td>Dynamic under a rest</td><td>Moved to the following note.</td></tr>
+<tr><td>Voice of rests</td><td>An extra voice made only of rests, with a wrong length, is deleted.</td></tr>
+<tr><td>Slurs above empty measures</td><td>Deleted (stroke assigned to the wrong staff).</td></tr>
+<tr><td>Consecutive whole notes</td><td>Merged into a chord.</td></tr>
+<tr><td>Beams</td><td>The most frequent grouping of the same rhythm is applied everywhere.</td></tr>
+<tr><td>Cues</td><td>Separate part: a measure in small noteheads is marked as a cue.</td></tr>
+</table>
+<h3>Full scores</h3>
+<table>
+<tr><td>Impossible clefs</td><td>A clef that does not exist for the instrument is replaced by its usual clef; the notes keep their place on the staff.</td></tr>
+<tr><td>Key signature read as rests</td><td>The first signs stuck to the start of the measure are removed if the measure then becomes correct.</td></tr>
+<tr><td>Rhythm of an instrument playing the same thing</td><td>A wrong measure takes the values of another instrument that attacks at the same places.</td></tr>
+<tr><td>“a 2” / “unis.”</td><td>The two identical voices are merged into one.</td></tr>
+<tr><td>Articulations</td><td>Completed within the same family when the rhythm is the same.</td></tr>
+<tr><td>Key change</td><td>Applied to the whole orchestra when it is read on most staves.</td></tr>
+<tr><td>Accidentals</td><td>The same note played at the same moment by several parts gets the majority accidental.</td></tr>
+<tr><td>Dynamics</td><td>Copied between parts that play the same rhythm.</td></tr>
+</table>
+
+<h2 id="restauration">Scan restoration</h2>
+<p>A small neural network repairs the image of poor scans before reading. In general it only fills the gaps
+between two pieces of ink (pale stem, broken barline or staff line) and removes spots: it adds nothing in empty areas.
+When no staff is found (lines too pale), the restored image is used as the basis.</p>
+<p><span class="menu">Recognition ▸ Neural scan restoration</span> (general setting): low-quality scans only (default),
+all scans, or never. Page by page: Source mode, <b>Restoration</b> setting.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="preferences" data-group="Settings" data-title="Preferences">
+<div class="crumb">Settings</div>
+<h1>Preferences</h1>
+<p class="lead"><span class="menu">File ▸ Preferences…</span> (<kbd>Ctrl</kbd>+<kbd>,</kbd>).
+The pages are listed on the left of the window.</p>
+
+<h2>General</h2>
+<table>
+<tr><th>Opening a PDF</th><td>Start recognition automatically; split sheets that carry several pages; full score: always show the instruments window before reading.</td></tr>
+<tr><th>Performance</th><td>Number of pages read at the same time (depending on the processor cores); network computation on the graphics card; HOMR reading on the graphics card (experimental).</td></tr>
+<tr><th>Score rendering</th><td>Graphics card (fast), Mixed (recommended) or Software (safest). Applied at the next start.</td></tr>
+<tr><th>Interface</th><td>Theme, accent colour, language, Windows title bar.</td></tr>
+<tr><th>Guided tours</th><td>Offer the tours; see them again.</td></tr>
+<tr><th>Advanced mode</th><td>Learning menu and technical settings.</td></tr>
+</table>
+
+<h2>Input and shortcuts</h2>
+<p>Choose a <b>preset</b> (MuseScore, Dorico or Sibelius), then “Apply preset”; every shortcut can still be changed
+in the list. The letters A to G, the arrows and Esc stay fixed. A shortcut can also be changed by right-clicking a
+menu command or a palette button. See <a href="#raccourcis">Keyboard shortcuts</a>.</p>
+
+<h2>Recognition</h2>
+<p>Networks used to read the pages (built-in symbol network or a file of your choice). A network chosen here is used for
+later readings: re-read the pages to try it.</p>
+
+<h2>Objects to recognise</h2>
+<p>Click an object to keep or ignore it in the next readings: slurs, dynamics and hairpins, text,
+tempos, trills, tremolos, grace notes, lyrics, cross and diamond noteheads, glissandos, breath marks and caesuras.
+Notes, rests, clefs, key signatures and time signatures are always read.</p>
+<p><b>Objects recognised per instrument…</b>: some objects only make sense for some instruments. By default, lyrics are
+only looked for in voices, tremolos in strings and percussion, cross noteheads in percussion,
+glissandos in harp and percussion.</p>
+
+<h2>Full-score recognition rules</h2>
+<p>The musical rules described in <a href="#regles">How a page is read</a>, one checkbox per rule, with its explanation.</p>
+
+<h2>Measures to check</h2>
+<p>Error types flagged by default: wrong rhythm, missing time signature, different part lengths, notes out of range,
+accidentals that differ between parts, accidental repeated within the measure, chords on a monophonic instrument, key signature at
+the start of a line. Option: show on the score the excess or missing value and the notes involved.</p>
+
+<h2>Score display</h2>
+<p>Text font (Academico by default) and music font (Bravura, Leland, Leipzig, Petaluma, Gootville); space between two
+systems and between two staves of a system.</p>
+
+<h2>Export</h2>
+<p>MusicXML file options (see <a href="#export">Export</a>).</p>
+
+<h2>Applications</h2>
+<p>Installed notation programs (found automatically; otherwise point to them) and installed version of MuseScore,
+for copying to the clipboard.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="dictionnaires" data-group="Settings" data-title="Dictionaries">
+<div class="crumb">Settings</div>
+<h1>Dictionaries</h1>
+<p><span class="menu">Recognition ▸ Recognition dictionaries…</span> opens the lists used to recognise text,
+all of which can be edited:</p>
+<ul>
+<li><b>Dynamics</b> (signs and words);</li>
+<li><b>Tempos</b>, with their language, type and an indicative tempo;</li>
+<li><b>Playing techniques</b> (pizz., arco, con sord.…);</li>
+<li><b>Free text</b> (Solo, Tutti, a 2…);</li>
+<li><b>Instruments</b>: name, abbreviations, transposition, octave and clef, for symphony orchestra, wind band, keyboards and voices.</li>
+</ul>
+<p>An instrument name that PartiScan does not recognise on your scores can be added as an <b>abbreviation</b> of the instrument
+(for example “Vlni.” for Violin). Indications are only recognised if they appear in these lists: this is what
+prevents a spot from being turned into a dynamic.</p>
+<p>Your changes are saved in <code>%APPDATA%\PartiScan\dictionnaires.json</code>.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="apprentissage" data-group="Settings" data-title="Learning">
+<div class="crumb">Settings</div>
+<h1>Learning</h1>
+<p class="lead">PartiScan improves with use. The <b>Learning</b> menu appears in advanced mode.</p>
+<h2>Profiles</h2>
+<p>What it learns is stored by <b>profile</b>: score type (part or full score) × engraving (modern or old) ×
+quality (digital PDF, good, average or poor scan). A modern full score in PDF therefore does not influence the reading of an old scan.
+Quality is measured automatically; the style is confirmed in <span class="menu">Learning ▸ Score profile (type, engraving, quality)…</span>.</p>
+<h2>Two sources of learning</h2>
+<ol class="steps">
+<li><b>Your corrections.</b> Safe replacements (accidental, rest duration, dynamic) are remembered;
+<span class="menu">Learning ▸ Learn from the corrections of this score</span> adds them to the profile. Reassigned instrument names are also remembered.</li>
+<li><b>Reference scores</b>: a PDF and its exact MusicXML (<span class="menu">Learning ▸ Learn from a reference score
+(PDF + MusicXML)…</span>). PartiScan compares its reading with the MusicXML, draws examples from it and adjusts its thresholds. A setting is only kept
+if it improves the result without making any reference of the profile worse.</li>
+</ol>
+<p>The base model is never changed. <span class="menu">Learning ▸ Manage, export, import learning…</span> lets you share
+learning between computers (<code>.pslearn</code> file), reset or delete a profile.</p>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="raccourcis" data-group="Reference" data-title="Keyboard shortcuts">
+<div class="crumb">Reference</div>
+<h1>Keyboard shortcuts</h1>
+<p>The shortcut preset is chosen in <span class="menu">Preferences ▸ Input and shortcuts</span>; here are <b>MuseScore</b> (default) and <b>Sibelius</b>. <kbd>F1</kbd> shows the list of your shortcuts at any time.</p>
+<h2>Depending on the preset</h2>
+<table>
+<tr><th>Action</th><th>MuseScore</th><th>Sibelius</th></tr>
+<tr><td>Insert mode</td><td><kbd>N</kbd></td><td><kbd>N</kbd></td></tr>
+<tr><td>Whole note … 32nd note (numeric keypad)</td><td>7 … 2</td><td>6 … 1</td></tr>
+<tr><td>Dot</td><td>.</td><td>.</td></tr>
+<tr><td>Rest</td><td>0</td><td>0</td></tr>
+<tr><td>Sharp / flat / natural</td><td>(toolbar)</td><td>8 / 9 / 7</td></tr>
+<tr><td>Tie</td><td>+</td><td>Keypad Enter</td></tr>
+<tr><td>Slur</td><td>S</td><td>S</td></tr>
+<tr><td>Tuplets</td><td>Ctrl+2, Ctrl+3…</td><td>Ctrl+2, Ctrl+3…</td></tr>
+<tr><td>Accent / staccato</td><td>Shift+V / Shift+S</td><td>/ / *</td></tr>
+<tr><td>Voices 1 to 4</td><td>Ctrl+Alt+1…4</td><td>Alt+1…4</td></tr>
+<tr><td>Lyrics</td><td>Ctrl+L</td><td>Ctrl+L</td></tr>
+</table>
+<h2>Common to all presets</h2>
+<table>
+<tr><th>Key</th><th>Action</th></tr>
+<tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Previous / next item</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Pitch ± 1 step (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>: ± 1 octave)</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Pitch ± 1 semitone</td></tr>
+<tr><td><kbd>A</kbd> … <kbd>G</kbd> / <kbd>Shift</kbd>+<kbd>A</kbd> … <kbd>G</kbd></td><td>Insert a note / add it to the chord</td></tr>
+<tr><td><kbd>2</kbd> … <kbd>8</kbd> (top row)</td><td>Add an interval above (<kbd>Shift</kbd>: below)</td></tr>
+<tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd></td><td>Crescendo / diminuendo hairpin</td></tr>
+<tr><td><kbd>R</kbd></td><td>Repeat the note or chord</td></tr>
+<tr><td><kbd>Del</kbd></td><td>Delete</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd></td><td>Add / delete a barline</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>M</kbd></td><td>Multimeasure rest</td></tr>
+<tr><td><kbd>F8</kbd> / <kbd>Shift</kbd>+<kbd>F8</kbd></td><td>Next / previous measure to check</td></tr>
+<tr><td><kbd>Space</kbd></td><td>Play / stop</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>Undo / redo</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>R</kbd></td><td>Read unread pages</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>E</kbd></td><td>Export to MusicXML</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>4</kbd></td><td>Change mode</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>Next step</td></tr>
+<tr><td><kbd>F1</kbd></td><td>List of shortcuts</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>F1</kbd></td><td>This manual</td></tr>
+</table>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="conseils" data-group="Reference" data-title="Tips and limitations">
+<div class="crumb">Reference</div>
+<h1>Tips and limitations</h1>
+<h2>For better results</h2>
+<ul>
+<li>Prefer the original PDF to a scan, and a 300–400 dpi greyscale scan.</li>
+<li>Full score: check the staff assignment in Recognition mode <b>before</b> reading all the pages.</li>
+<li>Start the corrections with the measures to check (<kbd>F8</kbd>), then listen.</li>
+<li>A poor-quality page often benefits from retouching in Source mode (contrast, restoration) and reading again.</li>
+</ul>
+<h2>Current limitations</h2>
+<ul>
+<li>No handwriting recognition.</li>
+<li>On a scan, lyrics are read by character recognition and need proofreading.</li>
+<li>About three grace notes in ten are not found.</li>
+<li>Two players written on the same staff with different rhythms are sometimes not separated properly into two voices.</li>
+<li>At most two voices per staff are detected automatically; the third and fourth are set by hand.</li>
+<li>Low-resolution scans give mediocre results, even after restoration.</li>
+</ul>
+<div class="pager"></div>
+</section>
+
+<!-- ===================================================================== -->
+<section class="chap" id="depannage" data-group="Reference" data-title="Troubleshooting">
+<div class="crumb">Reference</div>
+<h1>Troubleshooting</h1>
+<h2>Crashes</h2>
+<p>When an error occurs, PartiScan writes a report in the <code>logs</code> folder: the call stack, the software versions and the
+last actions (clicks, keys, commands; no score content). An abrupt stop is detected at the next start.
+<span class="menu">Help ▸ Logs and crash reports…</span> opens the folder.</p>
+<h2>Frequently asked questions</h2>
+<h3>The instruments of a full score are mixed up</h3>
+<p>In Recognition mode, check the list of instruments of the full score, then the
+assignments of each system (right-click ▸ Reassign). Then re-read the pages concerned.</p>
+<h3>A barline is missing</h3>
+<p>Select the note before it and press <kbd>Ctrl</kbd>+<kbd>B</kbd>: in a full score, the barline is added on all staves.</p>
+<h3>The notes are a third off on a whole staff</h3>
+<p>The clef was misread. Select the clef and change it: the notes keep their place on the staff, their pitch is recalculated.</p>
+<h3>Text (names, tempos) is not read on a scan</h3>
+<p>The character recognition module is missing: run <code>lancer_partiscan.bat</code> again.</p>
+<h2>Conversion without the interface</h2>
+<pre>python -m partiscan score.pdf -o score.musicxml</pre>
+<div class="pager"></div>
+<p class="foot">PartiScan — free software. HOMR is a free project by Christian Liebhardt (AGPL-3.0).<br>Dorico is a registered trademark of Steinberg Media Technologies GmbH, Sibelius a registered trademark of Avid Technology, Inc., MuseScore a registered trademark of MuseScore BVBA (Muse Group). Other product names mentioned belong to their respective owners. PartiScan is not affiliated with, endorsed or sponsored by these companies.</p>
+</section>
+
+</article></main>
+<div id="lightbox"><img alt=""></div>
+
+<script>
+(function(){
+  const chaps=[...document.querySelectorAll('section.chap')];
+  const side=document.getElementById('side');
+  // ---- ids for headings without id
+  chaps.forEach(s=>s.querySelectorAll('h2:not([id]),h3:not([id])').forEach((h,i)=>{ h.id=s.id+'-'+i; }));
+  // ---- sidebar
+  let grp=null;
+  chaps.forEach(s=>{
+    if(s.dataset.group!==grp){ grp=s.dataset.group; const g=document.createElement('div'); g.className='grp'; g.textContent=grp; side.appendChild(g); }
+    const a=document.createElement('a'); a.href='#'+s.id; a.textContent=s.dataset.title; a.dataset.chap=s.id; side.appendChild(a);
+    s.querySelectorAll('h2[id]').forEach(h=>{ const b=document.createElement('a'); b.href='#'+h.id; b.className='sub';
+      b.textContent=h.textContent; b.dataset.chap=s.id; b.dataset.sub=1; b.style.display='none'; side.appendChild(b); });
+  });
+  const all=document.createElement('a'); all.href='#'; all.className='toggle-all'; all.textContent='Show the whole manual on one page';
+  all.onclick=e=>{ e.preventDefault(); document.body.classList.toggle('all');
+    all.textContent=document.body.classList.contains('all')?'Show chapter by chapter':'Show the whole manual on one page'; };
+  side.appendChild(all);
+  // ---- pager
+  chaps.forEach((s,i)=>{ let p=s.querySelector('.pager'); if(!p){ p=document.createElement('div'); p.className='pager'; s.appendChild(p); }
+    p.innerHTML='';
+    if(i>0){ const a=document.createElement('a'); a.href='#'+chaps[i-1].id; a.innerHTML='<small>← Previous</small>'+chaps[i-1].dataset.title; p.appendChild(a); } else p.appendChild(document.createElement('span'));
+    if(i<chaps.length-1){ const a=document.createElement('a'); a.className='next'; a.href='#'+chaps[i+1].id; a.innerHTML='<small>Next →</small>'+chaps[i+1].dataset.title; p.appendChild(a); }
+  });
+  // ---- routing
+  function show(hash, keepScroll){
+    const id=(hash||'').replace('#','')||chaps[0].id;
+    let target=document.getElementById(id);
+    let chap=target? target.closest('section.chap'):null; if(!chap){ chap=chaps[0]; target=null; }
+    chaps.forEach(s=>s.classList.toggle('show', s===chap));
+    side.querySelectorAll('a[data-chap]').forEach(a=>{
+      a.classList.toggle('active', !a.dataset.sub && a.dataset.chap===chap.id);
+      if(a.dataset.sub) a.style.display=(a.dataset.chap===chap.id)?'block':'none';
+    });
+    document.title=chap.dataset.title+' — PartiScan manual';
+    if(!keepScroll){ if(target && target!==chap) target.scrollIntoView(); else window.scrollTo(0,0); }
+    document.body.classList.remove('nav-open');
+  }
+  window.addEventListener('hashchange',()=>show(location.hash));
+  show(location.hash);
+  document.getElementById('menu-btn').onclick=()=>document.body.classList.toggle('nav-open');
+  // ---- search
+  const q=document.getElementById('q'), res=document.getElementById('results');
+  const index=[];
+  chaps.forEach(s=>{
+    let cur={id:s.id, title:s.dataset.title, chap:s.dataset.title, text:''};
+    index.push(cur);
+    [...s.children].forEach(el=>{
+      if(el.tagName==='H2'||el.tagName==='H3'){ cur={id:el.id, title:el.textContent, chap:s.dataset.title, text:''}; index.push(cur); }
+      else cur.text+=' '+el.textContent;
+    });
+  });
+  const norm=t=>t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+  index.forEach(e=>{ e.n=norm(e.title+' '+e.text); });
+  let sel=-1;
+  function search(){
+    const v=norm(q.value.trim()); res.innerHTML=''; sel=-1;
+    if(v.length<2){ res.style.display='none'; return; }
+    const words=v.split(/\s+/);
+    const hits=index.map(e=>{ let sc=0; for(const w of words){ const k=e.n.indexOf(w); if(k<0) return null; sc+= norm(e.title).includes(w)?10:1; } return [sc,e]; })
+      .filter(Boolean).sort((a,b)=>b[0]-a[0]).slice(0,12);
+    if(!hits.length){ res.innerHTML='<a><span>No results</span></a>'; res.style.display='block'; return; }
+    hits.forEach(([_,e])=>{
+      const t=e.text.replace(/\s+/g,' '); const k=norm(t).indexOf(words[0]);
+      const snip=k>=0? (k>40?'…':'')+t.substr(Math.max(0,k-40),130)+'…' : '';
+      const a=document.createElement('a'); a.href='#'+e.id;
+      a.innerHTML='<b></b><span></span>'; a.querySelector('b').textContent=e.title+(e.title!==e.chap?' · '+e.chap:'');
+      a.querySelector('span').textContent=snip;
+      a.onclick=()=>{ res.style.display='none'; q.blur(); };
+      res.appendChild(a);
+    });
+    res.style.display='block';
+  }
+  q.addEventListener('input',search);
+  q.addEventListener('focus',search);
+  q.addEventListener('keydown',e=>{
+    const items=[...res.querySelectorAll('a[href]')];
+    if(e.key==='ArrowDown'||e.key==='ArrowUp'){ e.preventDefault(); if(!items.length) return;
+      sel=(sel+(e.key==='ArrowDown'?1:-1)+items.length)%items.length; items.forEach((a,i)=>a.classList.toggle('on',i===sel)); }
+    else if(e.key==='Enter' && items.length){ location.hash=items[Math.max(0,sel)].getAttribute('href'); res.style.display='none'; q.blur(); }
+    else if(e.key==='Escape'){ res.style.display='none'; q.blur(); }
+  });
+  document.addEventListener('click',e=>{ if(!e.target.closest('.search')) res.style.display='none'; });
+  document.addEventListener('keydown',e=>{
+    if((e.key==='k'&&(e.ctrlKey||e.metaKey))||(e.key==='/'&&document.activeElement!==q)){ e.preventDefault(); q.focus(); q.select(); }
+  });
+  // ---- lightbox
+  const lb=document.getElementById('lightbox');
+  document.querySelectorAll('figure img').forEach(img=>img.onclick=()=>{ lb.querySelector('img').src=img.src; lb.style.display='flex'; });
+  lb.onclick=()=>lb.style.display='none';
+  // ---- language links keep the current chapter
+  document.querySelectorAll('.langs a').forEach(a=>a.addEventListener('click',()=>{ a.href=a.getAttribute('href').split('#')[0]+location.hash; }));
+})();
+</script>
+</body>
+</html>

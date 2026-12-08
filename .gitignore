@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Builds (PyInstaller, MSIX)
+build/
+dist/
+build_msix/
+partiscan/third_party_bundle.json
+
+# Local data
+logs/
+*.lnk
+
+# Working copies and experiments (not part of the source)
+*.avant_*
+sauvegarde_autre_session/
+versions/
+reseaux_test/
+
+# Internal working notes
+docs/plan_allegement_interface.md
+*.pfx
+*.cer
+*.dmp

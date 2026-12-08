@@ -1,0 +1,9 @@
+PySide6>=6.6
+PyMuPDF>=1.23
+verovio>=4.3
+numpy>=1.24
+opencv-python-headless>=4.8
+onnxruntime>=1.16; sys_platform != "win32"
+onnxruntime-directml>=1.20; sys_platform == "win32"
+rapidocr>=3.4
+lxml>=5.0

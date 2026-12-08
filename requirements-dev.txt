@@ -1,0 +1,5 @@
+-r requirements.txt
+cairosvg>=2.7
+pytest>=7
+pyinstaller>=6
+torch>=2.2  # entraînement du réseau de restauration (tools/train_restore.py)
