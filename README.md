@@ -36,7 +36,7 @@ So PartiScan always keeps the structure of the full score and lets HOMR read the
 
 Recognition runs in **HOMR/PS** mode: HOMR reads all the notes, and PartiScan provides the structure and keeps its own reading on the lines where HOMR does not find the same number of measures.
 
-![HOMR/PS recognition](docs/images/moteurs_homr_ps.png)
+![HOMR/PS recognition](docs/images/engines_homr_ps.png)
 
 ## In pictures
 
