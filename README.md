@@ -440,4 +440,4 @@ PartiScan runs entirely locally and sends no data: see [PRIVACY.md](PRIVACY.md).
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) (in French).
+See [CHANGELOG.md](CHANGELOG.md).
