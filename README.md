@@ -6,7 +6,7 @@
 
 [![Download PartiScan](https://img.shields.io/github/v/release/flog426369/partiscan?label=Download&style=for-the-badge)](https://github.com/flog426369/partiscan/releases/latest)
 
-**⬇️ [Download the latest release](https://github.com/flog426369/partiscan/releases/latest)** for Windows or Linux: free, no installation needed (unzip, then run `PartiScan`).
+**⬇️ [Download the latest release](https://github.com/flog426369/partiscan/releases/latest)** for Windows, macOS or Linux: free, no installation needed.
 
 ![PartiScan home screen](docs/images/accueil.png)
 
@@ -83,6 +83,7 @@ It works like PhotoScore, without handwriting recognition, in three steps: **ope
 **Ready-to-use version (recommended)**: download the [latest release](https://github.com/flog426369/partiscan/releases/latest).
 
 - **Windows 10/11 (64-bit)**: unzip `PartiScan-…-portable-win64.zip` anywhere, then run `PartiScan.exe`. On first launch Windows may show "Windows protected your PC" (unknown publisher): click "More info", then "Run anyway". A Microsoft Store version is on its way.
+- **macOS 12 or later**: open `PartiScan-…-macos-arm64.dmg` (Apple M1, M2, M3… chips) or `PartiScan-…-macos-intel.dmg` (Intel processors), then drag PartiScan into Applications. PartiScan is not signed by Apple, so the first launch is blocked: open System Settings > Privacy & Security and click "Open Anyway" next to "PartiScan was blocked".
 - **Linux (x86_64, glibc 2.39 or later: Ubuntu 24.04+, Debian 13, Fedora 40+…)**: `tar -xzf PartiScan-…-linux-x86_64.tar.gz`, then run `PartiScan`. `installer-raccourci.sh` adds it to the applications menu.
 
 **From the source code**: install **Python 3.10 or later** (on Windows, tick "Add Python to PATH"), then run **`lancer_partiscan.bat`** (Windows) or `./lancer_partiscan.sh` (macOS, Linux). On first launch the script creates a Python environment in the folder and installs the dependencies (PySide6, PyMuPDF, Verovio, OpenCV, NumPy, ONNX Runtime): allow a few minutes, with an Internet connection. Later launches are immediate.

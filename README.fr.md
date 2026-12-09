@@ -6,7 +6,7 @@
 
 [![Télécharger PartiScan](https://img.shields.io/github/v/release/flog426369/partiscan?label=T%C3%A9l%C3%A9charger&style=for-the-badge)](https://github.com/flog426369/partiscan/releases/latest)
 
-**⬇️ [Télécharger la dernière version](https://github.com/flog426369/partiscan/releases/latest)** pour Windows ou Linux : gratuit, sans installation (décompresser, puis lancer `PartiScan`).
+**⬇️ [Télécharger la dernière version](https://github.com/flog426369/partiscan/releases/latest)** pour Windows, macOS ou Linux : gratuit, sans installation.
 
 ![Accueil de PartiScan](docs/images/accueil.png)
 
@@ -88,6 +88,10 @@ Le fonctionnement reprend celui de PhotoScore, sans la reconnaissance manuscrite
 Pour fabriquer un exécutable autonome à distribuer, lancez `construire_exe.bat` (PyInstaller). Le résultat se trouve dans `dist\PartiScan\`.
 
 Sous macOS ou Linux, utilisez `./lancer_partiscan.sh`.
+
+## Installation (macOS)
+
+Téléchargez la [dernière version](https://github.com/flog426369/partiscan/releases/latest) : `PartiScan-…-macos-arm64.dmg` pour les puces Apple (M1, M2, M3…), `PartiScan-…-macos-intel.dmg` pour les processeurs Intel (macOS 12 ou plus récent). Ouvrez l'image disque et faites glisser PartiScan dans Applications. PartiScan n'est pas signé par Apple : le premier lancement est bloqué. Ouvrez alors Réglages Système ▸ Confidentialité et sécurité et cliquez sur « Ouvrir quand même » en face de « PartiScan a été bloqué ».
 
 ## Utilisation
 

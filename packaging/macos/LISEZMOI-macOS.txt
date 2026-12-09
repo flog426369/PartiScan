@@ -1,0 +1,52 @@
+PartiScan pour macOS
+====================
+
+Installation
+  Faites glisser PartiScan dans le dossier Applications.
+
+Premier lancement
+  PartiScan est gratuit et n'est pas signé par Apple : au premier lancement, macOS
+  affiche « PartiScan ne peut pas être ouvert » (ou « Apple n'a pas pu vérifier… »).
+  1. Cliquez sur « OK » (ou « Terminé »).
+  2. Ouvrez Réglages Système > Confidentialité et sécurité.
+  3. En bas, en face de « PartiScan a été bloqué », cliquez sur « Ouvrir quand même »,
+     puis confirmez avec votre mot de passe.
+  Les lancements suivants sont normaux.
+
+  Autre méthode (Terminal) :
+     xattr -dr com.apple.quarantine /Applications/PartiScan.app
+
+Version
+  Choisissez l'image qui correspond à votre Mac (menu Pomme > À propos de ce Mac) :
+  - « arm64 » : puces Apple M1, M2, M3, M4… ;
+  - « intel » : processeurs Intel.
+  macOS 12 (Monterey) ou plus récent.
+
+Code source, aide, signaler un problème : https://github.com/flog426369/partiscan
+
+
+PartiScan for macOS
+===================
+
+Installation
+  Drag PartiScan into the Applications folder.
+
+First launch
+  PartiScan is free and not signed by Apple: on first launch macOS says
+  "PartiScan cannot be opened" (or "Apple could not verify…").
+  1. Click "OK" (or "Done").
+  2. Open System Settings > Privacy & Security.
+  3. At the bottom, next to "PartiScan was blocked", click "Open Anyway",
+     then confirm with your password.
+  Later launches are normal.
+
+  Other way (Terminal):
+     xattr -dr com.apple.quarantine /Applications/PartiScan.app
+
+Which image
+  Pick the image that matches your Mac (Apple menu > About This Mac):
+  - "arm64": Apple M1, M2, M3, M4… chips;
+  - "intel": Intel processors.
+  macOS 12 (Monterey) or later.
+
+Source code, help, bug reports: https://github.com/flog426369/partiscan

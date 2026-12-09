@@ -33,8 +33,14 @@ def log_dir() -> str:
         return _state["dir"]
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cands = [os.path.join(root, "logs")]
-    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
-    cands.append(os.path.join(base, "PartiScan", "logs"))
+    if sys.platform == "darwin":
+        # never write inside PartiScan.app (it would break its signature): ~/Library/Logs/PartiScan
+        if getattr(sys, "frozen", False):
+            cands = []
+        cands.append(os.path.join(os.path.expanduser("~"), "Library", "Logs", "PartiScan"))
+    else:
+        base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
+        cands.append(os.path.join(base, "PartiScan", "logs"))
     for d in cands:
         try:
             os.makedirs(d, exist_ok=True)

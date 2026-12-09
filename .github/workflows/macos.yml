@@ -1,0 +1,62 @@
+# Builds the macOS disk images of PartiScan (Apple silicon and Intel) on GitHub's Mac machines.
+# - Actions tab > "macOS build" > Run workflow: builds the .dmg files (downloadable from the run page);
+#   fill in "release" with a tag (e.g. v0.51.99) to also attach them to that GitHub release.
+# - Pushing a tag v*: builds them and attaches them to the release of that tag (created as a draft if missing).
+name: macOS build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Tag of the release to attach the .dmg files to (empty: none)"
+        required: false
+        default: ""
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15         # Apple silicon (arm64)
+          - runner: macos-15-intel   # Intel (x86_64)
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dependencies
+        # wheels only: on Intel Macs pip then picks the last versions still built for x86_64
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --only-binary=:all: -r requirements.txt pyinstaller
+          python -m pip list
+
+      - name: Build PartiScan.app and the .dmg
+        run: bash packaging/macos/build_macos.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PartiScan-macos-${{ runner.arch }}
+          path: |
+            build_mac/*.dmg
+            build_mac/*.dmg.sha256
+          if-no-files-found: error
+
+      - name: Attach to the GitHub release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.release || github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "PartiScan ${TAG#v}" --notes "" || true
+          gh release upload "$TAG" build_mac/*.dmg build_mac/*.dmg.sha256 --clobber

@@ -9,6 +9,7 @@ __pycache__/
 build/
 dist/
 build_msix/
+build_mac/
 partiscan/third_party_bundle.json
 
 # Local data
