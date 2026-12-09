@@ -45,6 +45,24 @@ jobs:
       - name: Build PartiScan.app and the .dmg
         run: bash packaging/macos/build_macos.sh
 
+      - name: Interface check (opens a page, screenshot)
+        continue-on-error: true
+        run: |
+          python -c "import sys; sys.path.insert(0, 'packaging/macos'); import smoke_test; smoke_test.make_page('build_mac/page.png')"
+          dist/PartiScan.app/Contents/MacOS/PartiScan build_mac/page.png > build_mac/gui.log 2>&1 &
+          sleep 90
+          screencapture -x build_mac/screen-${{ runner.arch }}.png || true
+          pgrep -fl QtWebEngineProcess || echo "no QtWebEngineProcess"
+          pgrep -f "PartiScan.app/Contents/MacOS/PartiScan" && echo "PartiScan still running" || { echo "PartiScan stopped"; cat build_mac/gui.log; exit 1; }
+          pkill -f "PartiScan.app/Contents/MacOS/PartiScan" || true
+          tail -30 build_mac/gui.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen-macos-${{ runner.arch }}
+          path: build_mac/screen-*.png
+
       - uses: actions/upload-artifact@v4
         with:
           name: PartiScan-macos-${{ runner.arch }}
