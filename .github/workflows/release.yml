@@ -52,6 +52,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller
+          if [ "${{ matrix.os }}" = windows ]; then
+            # PyMuPDF pulls in plain onnxruntime, which shares the "onnxruntime" folder with the DirectML
+            # build: keep the DirectML build only (graphics-card acceleration)
+            v=$(python -c "from importlib.metadata import version; print(version('onnxruntime-directml'))")
+            python -m pip uninstall -y onnxruntime onnxruntime-directml
+            python -m pip install --no-deps "onnxruntime-directml==$v"
+            python -c "import onnxruntime as o; p = o.get_available_providers(); print(p); assert 'DmlExecutionProvider' in p"
+          fi
           python -m pip list
 
       - name: Windows file properties (version)
