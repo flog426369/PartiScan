@@ -1,0 +1,92 @@
+# Builds PartiScan.app for macOS (Apple Silicon and Intel) with packaging/macos/build_app.sh.
+# - push of a tag v* (e.g. v0.51.99): builds both, then publishes the .dmg files in the GitHub Release
+#   of that tag (created if needed)
+# - "Run workflow" (Actions tab): builds both; the .dmg files are kept as workflow artifacts only
+# The app is not notarized: on first launch, macOS asks to allow it in
+# System Settings > Privacy & Security (or: xattr -dr com.apple.quarantine PartiScan.app).
+name: macOS release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x86_64
+            runner: macos-15-intel   # last Intel image offered by GitHub
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      # 3.12: onnxruntime has no Intel macOS wheel for Python 3.14
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Python environment
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --upgrade pip
+          .venv/bin/python -m pip install --only-binary=:all: -r requirements.txt
+
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          .venv/bin/python -m pip install "pytest>=7"
+          .venv/bin/python -m pytest -q -p no:cacheprovider tests
+
+      - name: Build PartiScan.app and .dmg
+        run: packaging/macos/build_app.sh
+
+      - name: Check the bundle
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          codesign --verify --deep --strict dist/PartiScan.app
+          # the score view needs this helper at its standard place
+          test -x dist/PartiScan.app/Contents/Frameworks/PySide6/Qt/lib/QtWebEngineCore.framework/Helpers/QtWebEngineProcess.app/Contents/MacOS/QtWebEngineProcess
+          ls -lh dist/*.dmg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PartiScan-macos-${{ matrix.arch }}
+          path: dist/*.dmg
+          if-no-files-found: error
+          compression-level: 0   # a .dmg is already compressed
+
+  release:
+    name: Publish in the release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: PartiScan-macos-*
+          path: dmg
+          merge-multiple: true
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -lh dmg
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --title "PartiScan ${TAG#v}" --generate-notes --verify-tag
+          gh release upload "$TAG" dmg/*.dmg --clobber
