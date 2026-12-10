@@ -76,5 +76,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.inputs.release || github.ref_name }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "PartiScan ${TAG#v}" --notes "" || true
+          # the release is created by release.yml (Windows and Linux build): wait for it (two creations at
+          # the same time would make two releases)
+          for i in $(seq 1 90); do gh release view "$TAG" >/dev/null 2>&1 && break; sleep 20; done
           gh release upload "$TAG" build_mac/*.dmg build_mac/*.dmg.sha256 --clobber
