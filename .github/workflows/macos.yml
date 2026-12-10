@@ -1,4 +1,4 @@
-# Builds the macOS disk images of PartiScan (Apple silicon and Intel) on GitHub's Mac machines.
+# Builds the macOS disk images of PartiScan (Windows and Linux: release.yml) (Apple silicon and Intel) on GitHub's Mac machines.
 # - Actions tab > "macOS build" > Run workflow: builds the .dmg files (downloadable from the run page);
 #   fill in "release" with a tag (e.g. v0.51.99) to also attach them to that GitHub release.
 # - Pushing a tag v*: builds them and attaches them to the release of that tag (created as a draft if missing).

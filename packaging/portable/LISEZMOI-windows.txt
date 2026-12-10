@@ -1,0 +1,25 @@
+PartiScan {VERSION} - version portable pour Windows 10/11 (64 bits)
+=================================================================
+
+Installation : aucune. Decompressez ce dossier ou vous voulez (par exemple
+dans Documents), puis lancez PartiScan.exe.
+
+Au premier lancement, Windows peut afficher " Windows a protege votre
+ordinateur " (editeur inconnu) : cliquez sur " Informations complementaires "
+puis " Executer quand meme ". PartiScan n'est pas encore signe numeriquement.
+
+Pour desinstaller : supprimez le dossier.
+
+Aucune donnee n'est envoyee : tout se fait sur votre ordinateur.
+Logiciel libre, licence AGPL-3.0 (LICENSE.txt). Composants tiers : dossier licences.
+Code source : https://github.com/flog426369/partiscan
+
+-----------------------------------------------------------------
+
+PartiScan {VERSION} - portable version for Windows 10/11 (64-bit)
+
+No installation: unzip this folder anywhere and run PartiScan.exe.
+On first launch Windows may show "Windows protected your PC" (unknown
+publisher): click "More info", then "Run anyway". PartiScan is not yet
+code-signed. To uninstall, delete the folder. No data is sent anywhere.
+Free software, AGPL-3.0 licence. Source code: https://github.com/flog426369/partiscan

@@ -27,3 +27,5 @@ docs/plan_allegement_interface.md
 *.pfx
 *.cer
 *.dmp
+build_portable/
+build_ci/

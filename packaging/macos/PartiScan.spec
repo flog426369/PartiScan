@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 # macOS build of PartiScan: PartiScan.app (then put in a .dmg by build_macos.sh).
+# Also used for the Linux build (release.yml): there BUNDLE is skipped, dist/PartiScan is the program.
 #   pyinstaller packaging/macos/PartiScan.spec --noconfirm
 # Same contents and component check as the Windows build (packaging/windows/PartiScan.spec):
 # each embedded Python package must be listed in partiscan/third_party.py (list shown in "About").
