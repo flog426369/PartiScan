@@ -421,12 +421,29 @@ def _connected(binary: np.ndarray, a: Staff, b: Staff) -> bool:
     if y1 - y0 > 14 * d:
         # large gap (percussion staves, groups of a full score): only a continuous system line connects the
         # two staves
-        return bool(cols.max() >= 0.97 * (y1 - y0))
+        return bool(cols.max() >= 0.97 * (y1 - y0)) or _late_system_line(binary, a, b, y0, y1, xb)
     rows = band.any(axis=1)
     if rows.mean() < 0.97:
-        return False
+        return _late_system_line(binary, a, b, y0, y1, xb)
     # a continuous column (or a brace): vertical continuity is checked
-    return bool(cols.max() >= 0.6 * (y1 - y0)) or rows.all()
+    return bool(cols.max() >= 0.6 * (y1 - y0)) or rows.all() or _late_system_line(binary, a, b, y0, y1, xb)
+
+
+def _late_system_line(binary: np.ndarray, a: Staff, b: Staff, y0: int, y1: int, xb: int) -> bool:
+    """System line to the right of where the staves seem to start: the lines of a staff were
+    extended to the left past the system line (brace, bracket, ink in the margin), so the line
+    falls after the searched band. Only an unbroken column over the whole gap, close to the start
+    of the staves, counts (a clef or a note never crosses the gap between two staves)."""
+    if os.environ.get("PS_NOLATESYSLINE") or y1 - y0 < 2:
+        return False
+    d = a.space
+    xe = int(min(binary.shape[1] - 1, max(a.x0, b.x0) + 2.5 * d))
+    if xe <= xb:
+        return False
+    band = binary[y0:y1, xb:xe + 1].copy()
+    band[:, 1:] |= binary[y0:y1, xb:xe]
+    band[:, :-1] |= binary[y0:y1, xb + 1:xe + 1]
+    return bool(band.sum(axis=0).max() >= 0.97 * (y1 - y0))
 
 
 def _barline_columns(binary: np.ndarray, a: Staff, b: Staff) -> bool:

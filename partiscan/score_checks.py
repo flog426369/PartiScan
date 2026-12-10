@@ -605,6 +605,22 @@ def missed_time_change(score) -> list:
     return out
 
 
+def system_shift(score) -> list:
+    """Full score: measures of one column read on different systems (parts shifted against
+    each other). Reported at the first measure of each run."""
+    from . import system_align
+    bad = system_align.misaligned_columns(score)
+    out = []
+    prev = None
+    for mi in bad:
+        if prev is None or mi != prev + 1:
+            out.append(SuspectIssue(0, mi, kind="length", text=(
+                "Parties décalées : cette mesure mêle des mesures de systèmes différents selon les parties. "
+                "Édition ▸ Réaligner les parties sur les systèmes pour les remettre en place.")))
+        prev = mi
+    return out
+
+
 def suspects(score) -> list:
     """"To check" controls for the error list."""
     if os.environ.get("PS_NOSUSPECTS"):
@@ -615,7 +631,7 @@ def suspects(score) -> list:
     # other staves, is the right one; PS_LINEKEYS=1 restores the warning)
     with attributes_memo():   # read-only controls: clefs / key signatures computed once
         for fn in (repeated_accidentals, monophonic, *((line_keys,) if os.environ.get("PS_LINEKEYS") else ()),
-                   accidental_conflicts, out_of_range, part_lengths, missed_time_change):
+                   accidental_conflicts, out_of_range, part_lengths, missed_time_change, system_shift):
             try:
                 out += fn(score)
             except Exception:  # noqa: BLE001

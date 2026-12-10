@@ -2013,6 +2013,21 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
     if _os_env("PS_NOCLEFNEVER"):
         never = [set() for _ in order]
     full_sys = N >= sum(1 for j in range(M) if not is_extra_staff(specs[j].name))
+    # keyboard joined by a brace (2 or 3 staves) in a system that hides other instruments (choir with
+    # organ, voice and piano): the staves of the brace are the keyboard's, in order; the clef alone took
+    # them for the alto and the bass (organ separated by an empty tenor staff)
+    kb_rank: dict = {}
+    if not _os_env("PS_NOKBBRACE"):
+        for g in groups or []:
+            a_, b_, sign_ = g[0], g[1], g[2]
+            if sign_ == "brace" and 0 <= a_ < b_ < len(sys_) and 2 <= b_ - a_ + 1 <= 3:
+                for r_, i_ in enumerate(sys_[a_:b_ + 1]):
+                    kb_rank[i_] = r_
+    from ..layout import is_grand_staff_extra as _gse
+    kb_part = [(0 if multi[p] and not is_extra_staff(specs[order[p]].name) else
+                (extra_staff_root(specs[order[p]].name)[1] - 1 if _gse(specs[order[p]].name) else None))
+               for p in range(M)]
+    has_kb = any(k is not None for k in kb_part)
     pv = [pos_of[j] for j in (prev_vis or []) if j in pos_of]
     same_n = prev_vis is not None and len(pv) == N
     prev_set = set(pv)
@@ -2099,6 +2114,12 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
                 sc += 2.0
             elif j in prev_set:
                 sc += 0.5
+            if has_kb and idx in kb_rank and not named:
+                sc += 3.0 if kb_part[j] == kb_rank[idx] else (-1.5 if kb_part[j] is None else 0.0)
+            if has_kb and not named and not _os_env("PS_NOTIEFIRST"):
+                # exact tie between parts of the same clef (soprano or tenor for a lone treble staff above the
+                # organ): the first one in the score
+                sc -= 0.01 * j
             o.append((j, j, [(order[j], "direct", 0)], sc, named and j in tg_set))
             if use_div and s > 0 and not extra_next[j]:
                 # (an extra staff already exists under this part: that is the one taken); extra staff of the

@@ -1816,6 +1816,7 @@ class Project:
 
     def _after_reread_rules(self, page_indices) -> None:
         self.score.__dict__.pop("_homr_removed", None)
+        self.realign_systems()
         try:
             from .omr import homr_reader as _HRP
             pure = _HRP.pure_for(self.score)
@@ -2671,6 +2672,27 @@ class Project:
                     respell_measure(sc, part, mi)
                     done.append(m.number)
         return done
+
+    def realign_systems(self) -> int:
+        """Guard (full score): the parts are realigned on the systems of the pages when some
+        measure columns mix measures of different systems (a re-cut system whose measure count
+        changed only in the parts present on it shifted the other parts). Returns the number of
+        misaligned columns found."""
+        try:
+            from . import system_align
+            n = system_align.realign(self.score, list(self.pages))
+        except Exception:  # noqa: BLE001 — never blocking
+            import traceback
+            traceback.print_exc()
+            return 0
+        if n:
+            self.modified = True
+            try:
+                from .crashlog import log as _log
+                _log(f"parties réalignées sur les systèmes ({n} colonne(s) de mesures décalée(s))")
+            except Exception:  # noqa: BLE001
+                pass
+        return n
 
     def _normalize_attributes(self) -> None:
         """Removes repetitions of clef/key signature/time signature identical to the current state

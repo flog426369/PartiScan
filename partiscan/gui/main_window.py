@@ -723,6 +723,7 @@ class MainWindow(QMainWindow):
         k(nb, "move_prev", "Déplacer sur l'instrument précédent", lambda: self.to_neighbour(-1, True))
         self._act(e, "Transposer…", self.transpose_any)
         self._act(e, "Décaler les mesures…", self.shift_measures)
+        self._act(e, "Réaligner les parties sur les systèmes", self.realign_on_systems)
         self._act(e, "Réaligner les parties sur les notes sélectionnées…", self.align_parts_on_selection)
         self._act(e, "Aligner les parties sur les repères…", self.align_on_rehearsals)
         e.addSeparator()
@@ -7218,6 +7219,25 @@ class MainWindow(QMainWindow):
         page.manual_staves = man
         page.removed_staves = list(getattr(page, "removed_staves", None) or []) + keep_rem
         pr.modified = True
+
+    def realign_on_systems(self):
+        """Edit ▸ Realign the parts on the systems: the measures of each column come back to the
+        same system of the page in every part (parts shifted by a re-cut system)."""
+        pr = self.project
+        if pr is None or not pr.score.parts:
+            return
+        from .. import system_align
+        if not system_align.applies(pr.score):
+            self.statusBar().showMessage("Réalignement sur les systèmes : conducteur seulement.", 5000)
+            return
+        if not system_align.misaligned_columns(pr.score, list(pr.pages)):
+            self.statusBar().showMessage("Les parties sont déjà alignées sur les systèmes.", 5000)
+            return
+        self.editor._snapshot("Réaligner les parties sur les systèmes")
+        n = pr.realign_systems()
+        self._after_edit()
+        self.statusBar().showMessage(f"Parties réalignées sur les systèmes ({n} mesure(s) décalée(s) remises en "
+                                     "place).", 8000)
 
     def shift_measures(self):
         """Edit ▸ Shift measures: the content of the selected parts (notes or measures of one or
