@@ -22,8 +22,9 @@ Au départ, je voulais simplement en créer un équivalent en « vibe coding »,
 - **un éditeur musical moderne**, inspiré des logiciels de notation actuels, avec des **raccourcis clavier personnalisables** pour retrouver ceux de son propre logiciel ;
 - **l'amélioration automatique des scans de mauvaise qualité**, avec restauration par réseau de neurones ;
 - **un export MusicXML plus propre**, qui passe mieux dans Dorico (souvent capricieux avec ce format), MuseScore ou Sibelius ;
-- **l'exploitation des parties séparées** : lues avec le conducteur, elles améliorent sa reconnaissance ; lues seules, elles permettent de constituer le conducteur d'orchestre ;
-- **la séparation directe des portées à plusieurs instruments**, et l'extraction de seulement ce dont on a besoin.
+- **la reconstitution d'un conducteur à partir des parties séparées** : lues seules, les parties permettent de reconstruire le conducteur d'orchestre ;
+- **une meilleure lecture du conducteur grâce aux parties individuelles** : lues avec le conducteur, elles servent à vérifier et corriger sa reconnaissance ;
+- **la séparation automatique des instruments notés sur une même portée** (deux flûtes, cors 1-2…), et l'extraction de seulement ce dont on a besoin.
 
 ## Deux moteurs de reconnaissance combinés
 

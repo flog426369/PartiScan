@@ -22,8 +22,9 @@ At first I simply wanted to build an equivalent through "vibe coding", in the sp
 - **a modern music editor**, inspired by today's notation software, with **customisable keyboard shortcuts** so you can keep those of your own software;
 - **automatic enhancement of poor-quality scans**, with neural-network restoration;
 - **a cleaner MusicXML export**, which imports better into Dorico (often fussy with this format), MuseScore or Sibelius;
-- **use of separate parts**: read together with the full score, they improve its recognition; read on their own, they let you build the full score;
-- **direct splitting of staves shared by several instruments**, and extraction of only what you need.
+- **rebuilding a full score from the separate parts**: read on their own, the parts are assembled into the orchestral full score;
+- **better full-score recognition thanks to the individual parts**: read together with the full score, they are used to check and correct its reading;
+- **automatic splitting of instruments written on a single staff** (two flutes, horns 1-2…), and extraction of only what you need.
 
 ## Two recognition engines combined
 

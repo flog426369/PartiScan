@@ -155,8 +155,9 @@ to catch reading errors. It also reads separate parts very well.</p>
 <li><b>a modern music editor</b>, inspired by today's notation programs, with <b>customisable keyboard shortcuts</b> to find those of your own program;</li>
 <li><b>automatic improvement of poor-quality scans</b>, with neural-network restoration;</li>
 <li><b>cleaner MusicXML export</b>, which imports better into Dorico (often fussy with this format), MuseScore or Sibelius;</li>
-<li><b>use of the separate parts</b>: read with the full score, they improve its recognition; read on their own, they make it possible to build the orchestral full score;</li>
-<li><b>direct separation of staves shared by several instruments</b>, and extraction of only what you need.</li>
+<li><b>rebuilding a full score from the separate parts</b>: read on their own, the parts are assembled into the orchestral full score;</li>
+<li><b>better full-score recognition thanks to the individual parts</b>: read together with the full score, they are used to check and correct its reading;</li>
+<li><b>automatic splitting of instruments written on a single staff</b> (two flutes, horns 1-2…), and extraction of only what you need.</li>
 </ul>
 <p>I first developed my own optical music recognition engine. To my surprise, on my test scores it gave better results than some tools on the market. I finally chose to integrate HOMR, a neural-network staff reader (AGPL licence), which reads notes better, especially on old or lower-quality scores. PartiScan combines the two: its internal engine analyses the page (systems, staves, instruments, measures, clefs, dynamics, text) and handles the specifics of orchestral full scores; HOMR re-reads the notes of each staff; PartiScan then corrects the result with musical rules. The recognised score is displayed with Verovio (LGPL licence).</p>
 

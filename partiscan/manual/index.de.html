@@ -155,8 +155,9 @@ Stimmigkeit zwischen den Stimmen), um Lesefehler abzufangen. Auch Einzelstimmen 
 <li><b>ein moderner Noteneditor</b>, angelehnt an heutige Notationsprogramme, mit <b>anpassbaren Tastenkürzeln</b>, um die des eigenen Programms wiederzufinden;</li>
 <li><b>die automatische Verbesserung schlechter Scans</b>, mit Restaurierung durch ein neuronales Netz;</li>
 <li><b>ein saubererer MusicXML-Export</b>, der besser in Dorico (bei diesem Format oft eigenwillig), MuseScore oder Sibelius ankommt;</li>
-<li><b>die Nutzung der Einzelstimmen</b>: zusammen mit der Partitur gelesen, verbessern sie deren Erkennung; allein gelesen, ermöglichen sie den Aufbau der Orchesterpartitur;</li>
-<li><b>die direkte Trennung von Notenzeilen mit mehreren Instrumenten</b> und das Herauslösen genau dessen, was man braucht.</li>
+<li><b>die Rekonstruktion einer Partitur aus den Einzelstimmen</b>: allein gelesen, werden die Stimmen zur Orchesterpartitur zusammengesetzt;</li>
+<li><b>eine bessere Erkennung der Partitur dank der Einzelstimmen</b>: zusammen mit der Partitur gelesen, dienen sie dazu, deren Erkennung zu prüfen und zu korrigieren;</li>
+<li><b>die automatische Trennung von Instrumenten, die auf einer Notenzeile notiert sind</b> (zwei Flöten, Hörner 1-2…), und das Herauslösen genau dessen, was man braucht.</li>
 </ul>
 <p>Ich habe zunächst meine eigene Notenerkennung entwickelt. Zu meiner Überraschung lieferte sie bei meinen Testpartituren bessere Ergebnisse als manche Programme auf dem Markt. Schließlich habe ich HOMR integriert, einen Notensystem-Leser auf Basis eines neuronalen Netzes (AGPL-Lizenz), der Noten besser liest, besonders bei alten oder qualitativ schwächeren Vorlagen. PartiScan verbindet beides: Die eigene Erkennung analysiert die Seite (Systeme, Notenzeilen, Instrumente, Takte, Schlüssel, Dynamik, Texte) und berücksichtigt die Besonderheiten von Orchesterpartituren; HOMR liest die Noten jeder Notenzeile neu; danach korrigiert PartiScan das Ergebnis mit musikalischen Regeln. Die erkannte Partitur wird mit Verovio dargestellt (LGPL-Lizenz).</p>
 

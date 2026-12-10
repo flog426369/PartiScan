@@ -155,8 +155,9 @@ coherencia entre las partes) para corregir los errores de lectura. También lee 
 <li><b>un editor musical moderno</b>, inspirado en los programas de notación actuales, con <b>atajos de teclado personalizables</b> para encontrar los de su propio programa;</li>
 <li><b>la mejora automática de los escaneos de mala calidad</b>, con restauración mediante red neuronal;</li>
 <li><b>una exportación MusicXML más limpia</b>, que se importa mejor en Dorico (a menudo caprichoso con este formato), MuseScore o Sibelius;</li>
-<li><b>el aprovechamiento de las partes separadas</b>: leídas junto con la partitura general, mejoran su reconocimiento; leídas solas, permiten constituir la partitura general de orquesta;</li>
-<li><b>la separación directa de los pentagramas con varios instrumentos</b>, y la extracción solo de lo que se necesita.</li>
+<li><b>la reconstrucción de una partitura general a partir de las partes separadas</b>: leídas solas, las partes se ensamblan en la partitura general de orquesta;</li>
+<li><b>un mejor reconocimiento de la partitura general gracias a las partes individuales</b>: leídas junto con la partitura general, sirven para comprobar y corregir su lectura;</li>
+<li><b>la separación automática de los instrumentos escritos en un mismo pentagrama</b> (dos flautas, trompas 1-2…), y la extracción solo de lo que se necesita.</li>
 </ul>
 <p>Primero desarrollé mi propio motor de reconocimiento musical. Me sorprendió obtener, con mis partituras de prueba, mejores resultados que con algunas herramientas del mercado. Finalmente decidí integrar HOMR, un lector de pentagramas basado en una red neuronal (licencia AGPL), que lee mejor las notas, sobre todo en partituras antiguas o de menor calidad. PartiScan combina ambos: su motor interno analiza la página (sistemas, pentagramas, instrumentos, compases, claves, matices, textos) y gestiona las particularidades de las partituras de orquesta; HOMR relee las notas de cada pentagrama; después PartiScan corrige el resultado con reglas musicales. La partitura reconocida se muestra gracias a Verovio (licencia LGPL).</p>
 

@@ -155,8 +155,9 @@ cohérence entre les parties) pour rattraper les erreurs de lecture. Il lit auss
 <li><b>un éditeur musical moderne</b>, inspiré des logiciels de notation actuels, avec des <b>raccourcis clavier personnalisables</b> pour retrouver ceux de son propre logiciel ;</li>
 <li><b>l'amélioration automatique des scans de mauvaise qualité</b>, avec restauration par réseau de neurones ;</li>
 <li><b>un export MusicXML plus propre</b>, qui passe mieux dans Dorico (souvent capricieux avec ce format), MuseScore ou Sibelius ;</li>
-<li><b>l'exploitation des parties séparées</b> : lues avec le conducteur, elles améliorent sa reconnaissance ; lues seules, elles permettent de constituer le conducteur d'orchestre ;</li>
-<li><b>la séparation directe des portées à plusieurs instruments</b>, et l'extraction de seulement ce dont on a besoin.</li>
+<li><b>la reconstitution d'un conducteur à partir des parties séparées</b> : lues seules, les parties permettent de reconstruire le conducteur d'orchestre ;</li>
+<li><b>une meilleure lecture du conducteur grâce aux parties individuelles</b> : lues avec le conducteur, elles servent à vérifier et corriger sa reconnaissance ;</li>
+<li><b>la séparation automatique des instruments notés sur une même portée</b> (deux flûtes, cors 1-2…), et l'extraction de seulement ce dont on a besoin.</li>
 </ul>
 <p>J'ai d'abord développé mon propre moteur de reconnaissance musicale. J'ai eu la surprise d'obtenir, sur mes partitions de test, de meilleurs résultats qu'avec certains outils du marché. J'ai finalement choisi d'y intégrer HOMR, un lecteur de portées à réseau de neurones (licence AGPL), qui lit mieux les notes, en particulier sur les partitions anciennes ou de moindre qualité. PartiScan associe les deux : son moteur interne analyse la page (systèmes, portées, instruments, mesures, clés, nuances, textes) et gère les spécificités des conducteurs d'orchestre ; HOMR relit les notes de chaque portée ; PartiScan corrige ensuite le résultat avec des règles musicales. La partition reconnue est affichée grâce à Verovio (licence LGPL).</p>
 
