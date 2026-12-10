@@ -2,6 +2,10 @@
 
 Changes are listed from the most recent version. Overview and user guide: [README.md](README.md).
 
+## 0.51.100 — 10 December 2026
+
+- **Interface language**: on macOS the system language is now taken from the user's preferred interface languages (it used to follow the region setting). English remains the default for any language other than French, German or Spanish. The theme and the language are applied independently at start-up, so a theme problem can no longer leave the interface in French. The `PS_LANG` environment variable (`en`, `en_GB`, `fr`, `de`, `es`) forces a language. The language chosen at start-up and any error are written to `logs/demarrage.txt`.
+
 ## 0.51.99 — 8 December 2026 — first public release
 
 First release published on GitHub, with ready-to-use downloads for **Windows** (portable .zip) and **Linux** (.tar.gz). A Microsoft Store version is in certification.

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import traceback
 import sys
 
 
@@ -70,13 +71,21 @@ def main(argv=None):
     app.setOrganizationName("PartiScan")
     app.setStyle("Fusion")
     _st = QSettings("PartiScan", "PartiScan")
+    # theme and language are applied separately: a failure of the theme (other system) must not leave the
+    # interface in French; any failure is written to logs/demarrage.txt
+    startup_errors = []
     try:
         from . import theme as _theme
         _theme.apply(app, str(_st.value("theme", "system") or "system"), str(_st.value("accent", "") or "") or None)
+    except Exception:  # noqa: BLE001 — the theme is optional
+        startup_errors.append(("thème", traceback.format_exc()))
+    lang_setting = str(_st.value("language", "auto") or "auto")
+    try:
         from . import i18n
-        i18n.install(app, str(_st.value("language", "auto") or "auto"))
-    except Exception:  # noqa: BLE001 — theme and language are optional
-        pass
+        i18n.install(app, lang_setting)
+    except Exception:  # noqa: BLE001
+        startup_errors.append(("langue", traceback.format_exc()))
+    _note_startup(lang_setting, startup_errors)
     splash = None
     try:
         from . import __version__
@@ -145,6 +154,28 @@ def _stop_executors() -> None:
                 pr.terminate()
         except Exception:  # noqa: BLE001
             pass
+
+
+def _note_startup(lang_setting: str, errors: list) -> None:
+    """logs/demarrage.txt: language chosen at start-up (setting, system languages) and errors of the theme
+    or of the language, for a report from another system (macOS, Linux)."""
+    try:
+        import datetime
+        import platform
+        from PySide6.QtCore import QLocale
+        from . import crashlog, i18n
+        d = crashlog.log_dir()
+        os.makedirs(d, exist_ok=True)
+        loc = QLocale.system()
+        lines = [f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} — {platform.platform()} — Python {platform.python_version()}",
+                 f"langue : réglage={lang_setting!r} PS_LANG={os.environ.get('PS_LANG', '')!r} "
+                 f"système={loc.name()} {list(loc.uiLanguages())} → {i18n.LANG[0]}{' (GB)' if i18n.GB[0] else ''}"]
+        for what, tb in errors:
+            lines.append(f"ERREUR ({what}) :\n{tb}")
+        with open(os.path.join(d, "demarrage.txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _finish(code: int, w, crashlog) -> None:

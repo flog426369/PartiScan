@@ -23,17 +23,36 @@ _cache: dict = {}
 
 
 def system_language() -> str:
+    """Language of the system interface. On macOS (and Windows), the first of the user's preferred
+    languages (uiLanguages) is the interface language; QLocale.system().name() follows the region
+    setting, which may differ (English interface, region France). Unknown or unsupported: English."""
     from PySide6.QtCore import QLocale
-    name = QLocale.system().name()   # "fr_FR", "en_GB"…
-    code = name[:2].lower()
-    if code == "en" and name[3:5].upper() in _GB_REGIONS:
-        return "en_GB"
-    return code if code in dict(LANGS) else "en"
+    loc = QLocale.system()
+    names = []
+    try:
+        names = [str(n).replace("-", "_") for n in loc.uiLanguages()]
+    except Exception:  # noqa: BLE001
+        names = []
+    names.append(loc.name())   # "fr_FR", "en_GB"…
+    for name in names:
+        code = name[:2].lower()
+        if code not in dict(LANGS):
+            continue
+        if code == "en":
+            region = name.split("_")[-1].upper() if "_" in name else loc.name()[3:5].upper()
+            return "en_GB" if region in _GB_REGIONS else "en"
+        return code
+    return "en"
 
 
 def resolve(setting: str | None) -> str:
-    s = (setting or "auto").strip()
+    """Interface language: PS_LANG (environment) first, then the setting, else the system language."""
+    import os
     codes = {c.lower(): c for c in dict(LANGS)}
+    env = (os.environ.get("PS_LANG") or "").strip().replace("-", "_").lower()
+    if env in codes:
+        return codes[env]
+    s = (setting or "auto").strip()
     return codes.get(s.lower()) or system_language()
 
 
