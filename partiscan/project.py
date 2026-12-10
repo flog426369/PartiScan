@@ -155,7 +155,8 @@ def _quick_key(page, gray):
     import hashlib
     h = hashlib.md5(np.ascontiguousarray(gray[::7, ::7]).tobytes()).hexdigest()
     return (page.index, gray.shape, h, tuple(map(tuple, getattr(page, "manual_staves", None) or [])),
-            tuple(map(tuple, getattr(page, "removed_staves", None) or [])))
+            tuple(map(tuple, getattr(page, "removed_staves", None) or [])),
+            tuple(map(tuple, getattr(page, "manual_systems", None) or [])))
 
 
 def has_staff_lines(gray) -> bool:
@@ -247,13 +248,33 @@ def quick_page(project, page) -> dict:
             with _ST_LOCK:
                 _ST.FORCED[0] = list(getattr(page, "manual_staves", None) or [])
                 _ST.REMOVED[0] = list(getattr(page, "removed_staves", None) or [])
+                _ST.MANUAL_SYSTEMS[0] = list(getattr(page, "manual_systems", None) or [])
                 try:
                     g, b, angle, ps = prepare_with_staves(gray, True)
                 finally:
                     _ST.FORCED[0] = []
                     _ST.REMOVED[0] = []
+                    _ST.MANUAL_SYSTEMS[0] = []
             ent.update(g=g, binary=b, angle=angle, ps=ps)
     return ent
+
+
+def page_staves_auto(project, page):
+    """(image, staves, systems) of the page as the detection finds them, without the systems
+    set by hand (staves added / deleted by hand included): the systems window shows them."""
+    from .omr import staves as _ST
+    from .omr.image import prepare_with_staves
+    gray = project.load_page_gray(page)
+    with _ST_LOCK:
+        _ST.FORCED[0] = list(getattr(page, "manual_staves", None) or [])
+        _ST.REMOVED[0] = list(getattr(page, "removed_staves", None) or [])
+        _ST.MANUAL_SYSTEMS[0] = []
+        try:
+            g, _b, _angle, ps = prepare_with_staves(gray, True)
+        finally:
+            _ST.FORCED[0] = []
+            _ST.REMOVED[0] = []
+    return g, list(ps.staves), [list(s) for s in ps.systems]
 
 
 def quick_ocr(ent) -> list:

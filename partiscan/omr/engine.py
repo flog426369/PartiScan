@@ -45,6 +45,7 @@ def read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
     finally:
         _ST.FORCED[0] = []   # staves added by hand: this page only
         _ST.REMOVED[0] = []
+        _ST.MANUAL_SYSTEMS[0] = []
 
 
 def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
@@ -86,6 +87,7 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
     from . import staves as _ST
     _ST.FORCED[0] = list(getattr(page, "manual_staves", None) or [])
     _ST.REMOVED[0] = list(getattr(page, "removed_staves", None) or [])
+    _ST.MANUAL_SYSTEMS[0] = list(getattr(page, "manual_systems", None) or [])
     ps = detect_staves(binary)
     if one and not ps.staves and not _os_env("PS_NOPALELINES"):
         # no staff: pale lines (low resolution), threshold raised in steps

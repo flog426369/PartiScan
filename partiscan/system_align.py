@@ -68,18 +68,26 @@ def misaligned_columns(score, pages=None) -> list:
     pages = pages if pages is not None else getattr(score, "pages", None)
     if not pages:
         return []
-    out = []
+    out = set()
     n = max(len(p.measures) for p in score.parts)
+    first: dict = {}   # system → {part: first column}
     for mi in range(n):
         keys = set()
-        for p in score.parts:
+        for pi, p in enumerate(score.parts):
             if mi < len(p.measures):
                 k = _system_of(pages, p.measures[mi])
                 if k is not None:
                     keys.add(k)
+                    first.setdefault(k, {}).setdefault(pi, mi)
         if len(keys) > 1:
-            out.append(mi)
-    return out
+            out.add(mi)
+    # a system starts at the same column in every part that has a staff on it (a part may end it with empty
+    # measures: staff where a barline was missed)
+    for k, starts in first.items():
+        cols = set(starts.values())
+        if len(cols) > 1:
+            out.update(range(min(cols), max(cols) + 1))
+    return sorted(out)
 
 
 def _pad(ref):

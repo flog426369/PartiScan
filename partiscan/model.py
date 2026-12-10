@@ -330,6 +330,9 @@ class PageImage:
     uncertain_systems: list = field(default_factory=list)  # full score: systems whose staff assignment is uncertain
     manual_staves: list = field(default_factory=list)  # staves added by hand [x0, y0, x1, y1] (not detected)
     removed_staves: list = field(default_factory=list)  # staves detected by mistake, deleted by hand [x0, y0, x1, y1]
+    # systems set by hand [[y0, y1], …]: the staves whose middle falls in a band form one system, the staves
+    # outside every band are not read (empty: systems detected automatically)
+    manual_systems: list = field(default_factory=list)
     # full score, assignment set before reading: [[system, [part of each staff]]] (full part name; "+name":
     # extra staff of this part)
     forced_systems: list = field(default_factory=list)
