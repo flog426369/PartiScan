@@ -39,7 +39,8 @@ for mod in ("verovio", "pymupdf", "rapidocr"):
     datas += d
     binaries += b
     hidden += h
-hidden += ["partiscan.omr.homr_reader", "partiscan.omr.homr.transformer.staff2score",
+hidden += ["partiscan.i18n_runtime", "partiscan.i18n_complements", "partiscan.i18n_extra",
+           "partiscan.omr.homr_reader", "partiscan.omr.homr.transformer.staff2score",
            "partiscan.omr.homr.music_xml_generator"]
 
 EXCLUDES = ["torch", "torchvision", "tkinter", "_tkinter", "matplotlib", "IPython", "pytest", "cairosvg",

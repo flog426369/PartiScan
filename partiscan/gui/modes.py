@@ -612,7 +612,10 @@ class SourcePane(QWidget):
                                  lambda: (self.panel.eraser.value(), self.panel.pen.value()))
         self.strip.tool_changed.connect(self._tool_changed)
         self.panel.changed.connect(self._panel_changed)
+        self.panel.applied.connect(self._panel_applied)
         self.panel.action.connect(self._panel_action)
+        # pages already read: settings held until "Appliquer" (no question at each setting)
+        self.panel.hold_check = lambda: any(getattr(p, "read", False) for p in self._scope_pages())
         self._space_cache = {}
 
     def _size_menu(self, btn, spin, label):
@@ -822,25 +825,38 @@ class SourcePane(QWidget):
             self.win.statusBar().showMessage(hints[tool], 8000)
 
     def _panel_changed(self, op, val):
-        def upd(_p, prep, op=op, val=val):
-            if op == "levels":
-                if val:
-                    prep["levels"] = dict(val)
+        self._panel_applied({op: val})
+
+    def _panel_applied(self, ops: dict):
+        """Settings of the panel applied to the pages (one setting, or several held by "Appliquer")."""
+        if not ops:
+            return
+
+        def upd(_p, prep, ops=dict(ops)):
+            for op, val in ops.items():
+                if op == "levels":
+                    if val:
+                        prep["levels"] = dict(val)
+                    else:
+                        prep.pop("levels", None)
                 else:
-                    prep.pop("levels", None)
-            else:
-                prep[op] = val
-            prep["auto"] = [k for k in prep.get("auto", []) if k != op]
+                    prep[op] = val
+            prep["auto"] = [k for k in prep.get("auto", []) if k not in ops]
             return prep
-        label = {"scale": "Résolution", "deskew": "Redressement", "levels": "Couleurs et contraste",
-                 "clean": "Nettoyage", "restore": "Restauration"}.get(op, "Préparation")
-        self.win.prep_pages(self._scope_pages(), upd, label)
+        names = {"scale": "Résolution", "deskew": "Redressement", "levels": "Couleurs et contraste",
+                 "clean": "Nettoyage", "restore": "Restauration"}
+        label = names.get(next(iter(ops)), "Préparation") if len(ops) == 1 else "Réglages avancés"
+        if not self.win.prep_pages(self._scope_pages(), upd, label):
+            self._sync_panel(self._page())   # refused or nothing changed: values of the page shown again
 
     def _panel_action(self, key):
         w = self.win
         pages = self._scope_pages()
         from .. import source_prep as SP
         pr = w.project
+        if key == "revert":
+            self._sync_panel(self._page())
+            return
         if key == "auto":
             w.auto_prep_now(pages)
         elif key == "orig":
@@ -1124,6 +1140,11 @@ class StructurePane(QWidget):
             bl.addWidget(b)
             self.proxies[key] = b
         self.proxies["add_staff"].setCheckable(True)
+        # systems of the displayed page: add an undetected system, select one to resize or delete it
+        self.systems_b = _tool_button("Systèmes", None, "Systèmes de la page affichée : ajouter un système non "
+                                      "détecté, sélectionner un système pour le redimensionner ou le supprimer")
+        self.systems_b.clicked.connect(lambda: win.edit_page_systems())
+        bl.addWidget(self.systems_b)
         c_ = _colors()
         self.proxies["add_staff"].setStyleSheet(self.proxies["add_staff"].styleSheet() +
                                                 f"QToolButton:checked{{background:{_accent()};color:#ffffff;}}")

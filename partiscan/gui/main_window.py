@@ -723,6 +723,7 @@ class MainWindow(QMainWindow):
         k(nb, "move_prev", "Déplacer sur l'instrument précédent", lambda: self.to_neighbour(-1, True))
         self._act(e, "Transposer…", self.transpose_any)
         self._act(e, "Décaler les mesures…", self.shift_measures)
+        self._act(e, "Réaligner les parties sur les systèmes", self.realign_on_systems)
         self._act(e, "Réaligner les parties sur les notes sélectionnées…", self.align_parts_on_selection)
         self._act(e, "Aligner les parties sur les repères…", self.align_on_rehearsals)
         e.addSeparator()
@@ -1034,6 +1035,8 @@ class MainWindow(QMainWindow):
                                        checkable=True)
         self.add_staff_act.setToolTip("Tracer sur la page une portée que la détection a manquée")
         r.aboutToShow.connect(self._sync_add_staff_act)
+        self.systems_act = self._act(r, "Systèmes de la page…", self.edit_page_systems)
+        self.systems_act.setToolTip("Ajouter, supprimer ou redimensionner les systèmes de la page affichée")
         self.reread_all_act = QAction("Relire toutes les pages", self)   # (Recognition mode bar)
         self.reread_all_act.triggered.connect(self.reread_all)
         self.rules_now_act = self._act(r, "Appliquer les règles de cohérence à la partition", self.apply_rules_now)
@@ -4111,6 +4114,8 @@ class MainWindow(QMainWindow):
                 a_ = menu.addAction("Portées et instruments de cette page",
                                     lambda p_=pages[0]: self.show_page(p_))
                 a_.setEnabled(one and pages[0].read and not busy)
+            a_ = menu.addAction("Systèmes de la page…", lambda p_=pages[0]: self.edit_page_systems(p_))
+            a_.setEnabled(one and not busy)
         elif mode == "edition":
             a_ = menu.addAction(self.reset_label(pages) + "…", lambda: self.reset_corrections(pages))
             a_.setEnabled(self.bg is None and any(p.read for p in pages))
@@ -7218,6 +7223,74 @@ class MainWindow(QMainWindow):
         page.manual_staves = man
         page.removed_staves = list(getattr(page, "removed_staves", None) or []) + keep_rem
         pr.modified = True
+
+    def edit_page_systems(self, page=None):
+        """Recognition ▸ Systems of the page: add, delete, resize the systems of a page by hand (two
+        systems detected as one, a system cut in two, an ossia not to read). Applied at the next
+        reading of the page (proposed at once for a page already read)."""
+        pr = self.project
+        page = page or self.current_page
+        if pr is None or page is None:
+            self.statusBar().showMessage("Ouvrez d'abord une partition.", 4000)
+            return
+        if self.bg is not None:
+            self.statusBar().showMessage("Lecture en cours : modifiez les systèmes à la fin de la lecture.", 5000)
+            return
+        from ..project import page_staves_auto
+        from .page_viewer import gray_to_qimage
+        from .systems_dialog import SystemsDialog
+        try:
+            g, staves, systems = self.run_waiting(lambda: page_staves_auto(pr, page), "Détection des portées…")
+        except Exception as ex:  # noqa: BLE001
+            traceback.print_exc()
+            QMessageBox.warning(self, "Systèmes de la page", f"Détection des portées impossible : {ex}")
+            return
+        if not staves:
+            QMessageBox.information(self, "Systèmes de la page", "Aucune portée détectée sur cette page.")
+            return
+        dlg = SystemsDialog(self, gray_to_qimage(g), staves, systems,
+                            list(getattr(page, "manual_systems", None) or []), page.index + 1)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        new = dlg.result_bands()
+        old = list(getattr(page, "manual_systems", None) or [])
+        if new == old:
+            return
+        page.manual_systems = new
+        pr.modified = True
+        self._update_title()
+        if not page.read:
+            self.statusBar().showMessage("Systèmes enregistrés : ils seront utilisés à la lecture de la page.", 6000)
+            return
+        if QMessageBox.question(
+                self, "Systèmes de la page",
+                f"La page {page.index + 1} a déjà été lue. La relire avec ces systèmes remplace les corrections "
+                "faites sur cette page (Ctrl+Z pour revenir en arrière).\n\nRelire la page maintenant ?",
+                QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
+            self.read_pages([page])
+            self._update_launch()
+        else:
+            self.statusBar().showMessage("Systèmes enregistrés : ils seront utilisés à la prochaine lecture de la page.",
+                                         6000)
+
+    def realign_on_systems(self):
+        """Edit ▸ Realign the parts on the systems: the measures of each column come back to the
+        same system of the page in every part (parts shifted by a re-cut system)."""
+        pr = self.project
+        if pr is None or not pr.score.parts:
+            return
+        from .. import system_align
+        if not system_align.applies(pr.score):
+            self.statusBar().showMessage("Réalignement sur les systèmes : conducteur seulement.", 5000)
+            return
+        if not system_align.misaligned_columns(pr.score, list(pr.pages)):
+            self.statusBar().showMessage("Les parties sont déjà alignées sur les systèmes.", 5000)
+            return
+        self.editor._snapshot("Réaligner les parties sur les systèmes")
+        n = pr.realign_systems()
+        self._after_edit()
+        self.statusBar().showMessage(f"Parties réalignées sur les systèmes ({n} mesure(s) décalée(s) remises en "
+                                     "place).", 8000)
 
     def shift_measures(self):
         """Edit ▸ Shift measures: the content of the selected parts (notes or measures of one or

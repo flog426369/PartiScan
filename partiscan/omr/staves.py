@@ -421,12 +421,29 @@ def _connected(binary: np.ndarray, a: Staff, b: Staff) -> bool:
     if y1 - y0 > 14 * d:
         # large gap (percussion staves, groups of a full score): only a continuous system line connects the
         # two staves
-        return bool(cols.max() >= 0.97 * (y1 - y0))
+        return bool(cols.max() >= 0.97 * (y1 - y0)) or _late_system_line(binary, a, b, y0, y1, xb)
     rows = band.any(axis=1)
     if rows.mean() < 0.97:
-        return False
+        return _late_system_line(binary, a, b, y0, y1, xb)
     # a continuous column (or a brace): vertical continuity is checked
-    return bool(cols.max() >= 0.6 * (y1 - y0)) or rows.all()
+    return bool(cols.max() >= 0.6 * (y1 - y0)) or rows.all() or _late_system_line(binary, a, b, y0, y1, xb)
+
+
+def _late_system_line(binary: np.ndarray, a: Staff, b: Staff, y0: int, y1: int, xb: int) -> bool:
+    """System line to the right of where the staves seem to start: the lines of a staff were
+    extended to the left past the system line (brace, bracket, ink in the margin), so the line
+    falls after the searched band. Only an unbroken column over the whole gap, close to the start
+    of the staves, counts (a clef or a note never crosses the gap between two staves)."""
+    if os.environ.get("PS_NOLATESYSLINE") or y1 - y0 < 2:
+        return False
+    d = a.space
+    xe = int(min(binary.shape[1] - 1, max(a.x0, b.x0) + 2.5 * d))
+    if xe <= xb:
+        return False
+    band = binary[y0:y1, xb:xe + 1].copy()
+    band[:, 1:] |= binary[y0:y1, xb:xe]
+    band[:, :-1] |= binary[y0:y1, xb + 1:xe + 1]
+    return bool(band.sum(axis=0).max() >= 0.97 * (y1 - y0))
 
 
 def _barline_columns(binary: np.ndarray, a: Staff, b: Staff) -> bool:
@@ -1369,6 +1386,38 @@ FORCED: list = [[]]
 # staves detected by mistake, deleted by hand on the read page ([x0, y0, x1, y1]): a staff whose middle falls
 # in one of these frames is ignored
 REMOVED: list = [[]]
+# systems set by hand on the page ([y0, y1] bands): replace the detected grouping of the staves into systems
+MANUAL_SYSTEMS: list = [[]]
+
+
+def manual_grouping(staves, bands):
+    """Systems set by hand: the staves whose middle falls in a band [y0, y1] form one system
+    (bands in page order); a staff outside every band is dropped. Returns (kept staves,
+    systems as lists of indices into the kept staves), or None when no band holds a staff."""
+    clean = []
+    for b in bands or []:
+        try:
+            y0, y1 = sorted((float(b[0]), float(b[1])))
+        except (TypeError, ValueError, IndexError):
+            continue
+        if y1 > y0:
+            clean.append((y0, y1))
+    clean.sort()
+    if not clean:
+        return None
+    groups = [[] for _ in clean]
+    for k, st in enumerate(staves):
+        xm = (st.x0 + st.x1) / 2
+        cy = (float(st.top(xm)) + float(st.bottom(xm))) / 2
+        for g, (y0, y1) in zip(groups, clean):
+            if y0 <= cy <= y1:
+                g.append(k)
+                break
+    if not any(groups):
+        return None
+    keep = sorted(k for g in groups for k in g)
+    new_of = {k: j for j, k in enumerate(keep)}
+    return [staves[k] for k in keep], [[new_of[k] for k in g] for g in groups if g]
 
 
 def _drop_removed(staves) -> list:
@@ -1506,6 +1555,12 @@ def _detect_staves_once(binary: np.ndarray) -> PageStaves:
                 continue
             k += 1
         systems = out_
+    if MANUAL_SYSTEMS[0] and not os.environ.get("PS_NOMANUALSYS"):
+        got = manual_grouping(staves, MANUAL_SYSTEMS[0])
+        if got is not None:
+            staves, systems = got
+            for k, st in enumerate(staves):
+                st.index = k
     for si, sys_ in enumerate(systems):
         for k in sys_:
             staves[k].system = si

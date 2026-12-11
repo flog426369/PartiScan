@@ -72,15 +72,15 @@ def _load(lang: str) -> None:
         return
     from .i18n_catalog import CATALOG
     col = _COL[lang]
-    for mod, name in ((".i18n_runtime", "RUNTIME"), (".i18n_complements", "COMPLEMENTS"), (".i18n_extra", "EXTRA")):
-        try:
-            import importlib
-            extra = getattr(importlib.import_module(mod, __package__), name)
-            for fr, tr_ in extra.items():
-                if tr_[col - 1]:
-                    _table[fr] = tr_[col - 1]
-        except Exception:  # noqa: BLE001
-            pass
+    # plain imports (not importlib): PyInstaller only bundles the modules it sees imported, so the
+    # application builds (macOS, Windows, Linux) were missing these tables and stayed largely in French
+    from .i18n_complements import COMPLEMENTS
+    from .i18n_extra import EXTRA
+    from .i18n_runtime import RUNTIME
+    for extra in (RUNTIME, COMPLEMENTS, EXTRA):
+        for fr, tr_ in extra.items():
+            if tr_[col - 1]:
+                _table[fr] = tr_[col - 1]
     for line in CATALOG.strip().splitlines():
         parts = line.split("|")
         if len(parts) == 4 and parts[col]:

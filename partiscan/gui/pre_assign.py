@@ -14,7 +14,8 @@ def _info_key(page):
     return (page.index, page.image_file, tuple(page.crop or ()), str(page.adjust or {}),
             repr(getattr(page, "prep", None) or {}),
             tuple(map(tuple, getattr(page, "manual_staves", None) or [])),
-            tuple(map(tuple, getattr(page, "removed_staves", None) or [])))
+            tuple(map(tuple, getattr(page, "removed_staves", None) or [])),
+            tuple(map(tuple, getattr(page, "manual_systems", None) or [])))
 
 
 def _staff_key(page):
@@ -22,7 +23,7 @@ def _staff_key(page):
     return (page.index, page.image_file, tuple(page.crop or ()), str(page.adjust or {}))
 
 
-def analyze_job(gray, manual, removed, spans) -> dict:
+def analyze_job(gray, manual, removed, spans, systems=None) -> dict:
     """Staves, names (margin, quick OCR) and clefs of a page image — in an analysis process (or
     a thread, failing that). spans: text of the digital PDF, otherwise None (OCR)."""
     from ..omr import staves as _ST
@@ -31,11 +32,13 @@ def analyze_job(gray, manual, removed, spans) -> dict:
     from .. import dictionaries as dic
     _ST.FORCED[0] = list(manual or [])
     _ST.REMOVED[0] = list(removed or [])
+    _ST.MANUAL_SYSTEMS[0] = list(systems or [])
     try:
         g, binary, angle, ps = prepare_with_staves(gray, True)
     finally:
         _ST.FORCED[0] = []
         _ST.REMOVED[0] = []
+        _ST.MANUAL_SYSTEMS[0] = []
     boxes = []
     for st in ps.staves:
         xm = (st.x0 + st.x1) / 2
@@ -96,7 +99,8 @@ def page_info_job(win, page) -> dict:
     except Exception:  # noqa: BLE001
         spans = None
     args = (gray, list(getattr(page, "manual_staves", None) or []),
-            list(getattr(page, "removed_staves", None) or []), spans)
+            list(getattr(page, "removed_staves", None) or []), spans,
+            list(getattr(page, "manual_systems", None) or []))
     ex = None
     try:
         ex = win.analysis_procs()

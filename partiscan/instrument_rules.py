@@ -92,10 +92,57 @@ def entry_for_part(part, instruments=None):
     return entry
 
 
-def strip_objects(part, allowed: set) -> int:
-    """Removes the objects not allowed from the part; returns the number removed."""
+def is_voice(entry) -> bool:
+    return bool(entry) and (entry.get("family") or "").lower() == "voices"
+
+
+_FILL_TYPES = ("eighth", "quarter", "16th", "half")
+
+
+def _unpair_voice_measure(m, expected) -> int:
+    """Two-note tremolo on a voice (impossible: a singer does not alternate two notes): it is
+    a beam read as tremolo strokes. The pair is removed; when the measure no longer adds up and
+    its notes are all of a uniform value that fills it, they get that value and one beam."""
+    import os
+    from fractions import Fraction
+    paired = [e for e in m.events if e.tremolo_pair]
+    if not paired:
+        return 0
+    for e in paired:
+        e.tremolo, e.tremolo_pair = 0, ""
+        if e.tuplet == (2, 1):
+            e.tuplet = None
+    if expected and not os.environ.get("PS_NOVOICEUNPAIR"):
+        for v in sorted({e.voice for e in m.events}):
+            seq = [e for e in m.events if e.voice == v and not e.grace]
+            if not any(e in paired for e in seq):
+                continue
+            total = sum((e.quarters() for e in seq), Fraction(0))
+            if total == expected or any(e.tuplet or e.dots for e in seq):
+                continue
+            from .model import TYPE_QUARTERS
+            for t in _FILL_TYPES:
+                if TYPE_QUARTERS.get(t) and TYPE_QUARTERS[t] * len(seq) == expected:
+                    run = [e for e in seq if e in paired]
+                    for e in seq:
+                        e.duration_type = t
+                    if t in ("eighth", "16th") and len(run) >= 2:
+                        g = "bv" + (run[0].id or "x")
+                        for e in run:
+                            if not e.is_rest:
+                                e.beam_group = g
+                    break
+    return len(paired)
+
+
+def strip_objects(part, allowed: set, voice: bool = False, expected=None) -> int:
+    """Removes the objects not allowed from the part; returns the number removed.
+    voice: the part is a voice, where two-note tremolos are removed too (expected(mi) gives
+    the expected length of measure mi of part.measures, to repair the values)."""
     n = 0
-    for m in part.measures:
+    for mi, m in enumerate(part.measures):
+        if voice and "tremolos" not in allowed:
+            n += _unpair_voice_measure(m, expected(mi) if expected else None)
         for e in m.events:
             if "lyrics" not in allowed and e.lyrics:
                 n += len(e.lyrics)
@@ -127,4 +174,12 @@ def apply_rules(score, rules: Rules, override: set | None = None) -> None:
             allowed = set(override)
         else:
             allowed = (rules or Rules()).allowed(entry_for_part(part))
-        strip_objects(part, allowed)
+        strip_objects(part, allowed, voice=is_voice(entry_for_part(part)),
+                      expected=lambda i, _p=part: _safe_expected(score, _p, i))
+
+
+def _safe_expected(score, part, mi):
+    try:
+        return score.expected_quarters(part, mi)
+    except Exception:  # noqa: BLE001
+        return None

@@ -225,8 +225,11 @@ def _section(title, fold: bool = False):
 
 
 class PrepPanel(QScrollArea):
-    """Image settings: each change calls changed(op, value)."""
+    """Image settings: each change calls changed(op, value). Pages already read (hold_check() true):
+    the changes are held and applied together by the "Appliquer" button (applied(dict)), so that the
+    user is not asked about re-reading at each setting."""
     changed = Signal(str, object)
+    applied = Signal(dict)        # held changes {op: value}, applied together
     action = Signal(str)          # "auto", "orig", "crop_auto", "crop_none", "deskew_auto"…
 
     def __init__(self, parent=None):
@@ -261,6 +264,34 @@ class PrepPanel(QScrollArea):
         self.summary.setWordWrap(True)
         self.summary.setStyleSheet(f"color:{c['dim']};font-size:12px;")
         lay.addWidget(self.summary)
+        # held changes (pages already read): applied together
+        self.hold_check = None
+        self._held = {}
+        self.apply_box = QFrame()
+        self.apply_box.setObjectName("applybox")
+        self.apply_box.setStyleSheet(f"QFrame#applybox{{border:1px solid {_acc()};border-radius:6px;}}")
+        al = QVBoxLayout(self.apply_box)
+        al.setContentsMargins(8, 6, 8, 8)
+        al.setSpacing(6)
+        self.apply_lbl = QLabel("")
+        self.apply_lbl.setWordWrap(True)
+        self.apply_lbl.setStyleSheet("font-size:12px;")
+        al.addWidget(self.apply_lbl)
+        ar = QHBoxLayout()
+        self.apply_b = QPushButton("Appliquer")
+        self.apply_b.setStyleSheet(f"QPushButton{{background:{_acc()};color:white;border:0;border-radius:5px;"
+                                   "padding:5px 12px;font-weight:600;}")
+        self.apply_b.setToolTip("Applique en une fois les réglages modifiés aux pages choisies")
+        self.apply_b.clicked.connect(self._apply_held)
+        ar.addWidget(self.apply_b)
+        cb_ = QPushButton("Annuler")
+        cb_.setToolTip("Abandonne les réglages modifiés : retour aux réglages de la page")
+        cb_.clicked.connect(self._drop_held)
+        ar.addWidget(cb_)
+        ar.addStretch(1)
+        al.addLayout(ar)
+        self.apply_box.setVisible(False)
+        lay.addWidget(self.apply_box)
         # automatique
         box, bl = _section("Automatique")
         b = QPushButton("Optimiser automatiquement")
@@ -462,8 +493,62 @@ class PrepPanel(QScrollArea):
     def _flush(self):
         self._timer.stop()
         pend, self._pending = self._pending, {}
+        if not pend:
+            return
+        held = bool(self._held)
+        if not held:
+            try:
+                held = bool(self.hold_check is not None and self.hold_check())
+            except Exception:  # noqa: BLE001
+                held = False
+        if held:
+            self._held.update(pend)
+            self._show_held()
+            return
         for op, val in pend.items():
             self.changed.emit(op, val)
+
+    # -------------------------------------------------- held changes ("Appliquer" button)
+    def _show_held(self):
+        if not self._held:
+            self.apply_box.setVisible(False)
+            return
+        self.apply_lbl.setText("Réglages modifiés, pas encore appliqués. Les pages déjà lues seront à relire.")
+        self.apply_box.setVisible(True)
+
+    def has_held(self) -> bool:
+        return bool(self._held)
+
+    def _apply_held(self):
+        self._flush()
+        held, self._held = dict(self._held), {}
+        self.apply_box.setVisible(False)
+        if held:
+            self.applied.emit(held)
+
+    def _drop_held(self):
+        self._timer.stop()
+        self._pending = {}
+        self._held = {}
+        self.apply_box.setVisible(False)
+        self.action.emit("revert")
+
+    def _set_widgets(self, op, val):
+        """Widget of a setting set to this value (quietly)."""
+        if op == "scale":
+            self.scale.setValue(float(val))
+        elif op == "deskew":
+            self.angle.setValue(float(val))
+        elif op == "clean":
+            self.clean.setValue(int(val))
+        elif op == "restore":
+            self.restore.setCurrentIndex(max(0, self.restore.findData(val or "")))
+        elif op == "levels":
+            lv = val or {}
+            self.levels.setCurrentIndex(0 if not lv else (1 if lv.get("auto") else 2))
+            if lv and not lv.get("auto"):
+                self.contrast.setValue(int(round(float(lv.get("contrast", 1.0)) * 100)))
+                self.brightness.setValue(int(lv.get("brightness", 0)))
 
     def show_prep(self, prep: dict, summary: str = "", space: float = 0.0):
         """Values of the displayed page, without triggering a change."""
@@ -479,6 +564,8 @@ class PrepPanel(QScrollArea):
             self.brightness.setValue(int(lv.get("brightness", 0)) if lv and not lv.get("auto") else 0)
             self.clean.setValue(int(p.get("clean", 0) or 0))
             self.restore.setCurrentIndex(max(0, self.restore.findData(p.get("restore") or "")))
+            for op_, val_ in self._held.items():   # changes not yet applied stay shown
+                self._set_widgets(op_, val_)
             self._clean_text()
             man = self.levels.currentData() == "manual"
             self.contrast.setEnabled(man)

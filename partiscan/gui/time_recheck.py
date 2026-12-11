@@ -1,7 +1,7 @@
 """Time signature changed by the user after the reading: the measures of the pages already read and
 checked by HOMR were measured with the old time signature (PartiScan filled them for it, HOMR's
 measures of the right length were refused). The wrong measures that the user has not corrected are
-checked again by HOMR with the new time signature.
+checked again by HOMR with the new time signature, if the user agrees (question asked each time).
 
 The time signatures in force are noted after each refresh (time_map); an edit compares them with the
 current ones (check_edit) before the refresh that follows it."""
@@ -121,6 +121,31 @@ def apply(project, checked, todo: set, before=None) -> int:
     return len(take)
 
 
+def _where(pages) -> str:
+    return f"page {pages[0] + 1}" if len(pages) == 1 else f"pages {pages[0] + 1} à {pages[-1] + 1}"
+
+
+def _ask(win, n: int, pages) -> bool:
+    """The re-check by HOMR is optional: the user is asked first (PS_TIMERECHECK=1: without asking)."""
+    if os.environ.get("PS_TIMERECHECK"):
+        return True
+    from PySide6.QtWidgets import QMessageBox
+    box = QMessageBox(win)
+    box.setWindowTitle("Changement de chiffrage")
+    box.setIcon(QMessageBox.Question)
+    box.setText(f"Chiffrage modifié : {n} mesure(s) ne correspondent plus au nouveau chiffrage ({_where(pages)}).")
+    box.setInformativeText("Relancer la vérification de ces mesures par HOMR ? Les mesures que vous avez "
+                           "corrigées ne sont pas touchées (Ctrl+Z pour revenir en arrière).")
+    yes = box.addButton("Vérifier les mesures", QMessageBox.AcceptRole)
+    box.addButton("Pas maintenant", QMessageBox.RejectRole)
+    box.setDefaultButton(yes)
+    box.exec()
+    if box.clickedButton() is yes:
+        return True
+    win.statusBar().showMessage("Chiffrage modifié : vérification des mesures par HOMR non lancée.", 6000)
+    return False
+
+
 def recheck(win, pages) -> None:
     """Re-check by HOMR of the wrong measures of these pages (new time signature)."""
     from ..omr import homr_reader as HR
@@ -133,6 +158,8 @@ def recheck(win, pages) -> None:
         return
     todo = candidates(pr, pages)
     if not todo:
+        return
+    if not _ask(win, len(todo), pages):
         return
     proxy = pr.homr_prepare()
     res: dict = {}
@@ -165,7 +192,7 @@ def recheck(win, pages) -> None:
             win._update_title()
         except Exception:  # noqa: BLE001
             pass
-    where = (f"page {pages[0] + 1}" if len(pages) == 1 else f"pages {pages[0] + 1} à {pages[-1] + 1}")
+    where = _where(pages)
     win.statusBar().showMessage(
         f"Chiffrage modifié : {n} mesure(s) corrigée(s) par HOMR sur {len(todo)} mesure(s) fausse(s) ({where}).",
         8000)

@@ -155,7 +155,8 @@ def _quick_key(page, gray):
     import hashlib
     h = hashlib.md5(np.ascontiguousarray(gray[::7, ::7]).tobytes()).hexdigest()
     return (page.index, gray.shape, h, tuple(map(tuple, getattr(page, "manual_staves", None) or [])),
-            tuple(map(tuple, getattr(page, "removed_staves", None) or [])))
+            tuple(map(tuple, getattr(page, "removed_staves", None) or [])),
+            tuple(map(tuple, getattr(page, "manual_systems", None) or [])))
 
 
 def has_staff_lines(gray) -> bool:
@@ -247,13 +248,33 @@ def quick_page(project, page) -> dict:
             with _ST_LOCK:
                 _ST.FORCED[0] = list(getattr(page, "manual_staves", None) or [])
                 _ST.REMOVED[0] = list(getattr(page, "removed_staves", None) or [])
+                _ST.MANUAL_SYSTEMS[0] = list(getattr(page, "manual_systems", None) or [])
                 try:
                     g, b, angle, ps = prepare_with_staves(gray, True)
                 finally:
                     _ST.FORCED[0] = []
                     _ST.REMOVED[0] = []
+                    _ST.MANUAL_SYSTEMS[0] = []
             ent.update(g=g, binary=b, angle=angle, ps=ps)
     return ent
+
+
+def page_staves_auto(project, page):
+    """(image, staves, systems) of the page as the detection finds them, without the systems
+    set by hand (staves added / deleted by hand included): the systems window shows them."""
+    from .omr import staves as _ST
+    from .omr.image import prepare_with_staves
+    gray = project.load_page_gray(page)
+    with _ST_LOCK:
+        _ST.FORCED[0] = list(getattr(page, "manual_staves", None) or [])
+        _ST.REMOVED[0] = list(getattr(page, "removed_staves", None) or [])
+        _ST.MANUAL_SYSTEMS[0] = []
+        try:
+            g, _b, _angle, ps = prepare_with_staves(gray, True)
+        finally:
+            _ST.FORCED[0] = []
+            _ST.REMOVED[0] = []
+    return g, list(ps.staves), [list(s) for s in ps.systems]
 
 
 def quick_ocr(ent) -> list:
@@ -1816,6 +1837,46 @@ class Project:
 
     def _after_reread_rules(self, page_indices) -> None:
         self.score.__dict__.pop("_homr_removed", None)
+        self.realign_systems()
+        try:
+            self._after_reread_rules_inner(page_indices)
+        finally:
+            self._strip_objects_again(page_indices)
+
+    def _strip_objects_again(self, page_indices) -> None:
+        """Objects recognised per instrument (Recognition ▸ Objects recognised per instrument):
+        applied again to the read pages once HOMR's check and the rules are done. They were only
+        applied at the assembly: a measure re-read by HOMR, or a rule (tremolos read on held notes),
+        brought back a tremolo on a voice."""
+        if os.environ.get("PS_NOSTRIPAFTER"):
+            return
+        try:
+            from .instrument_rules import Rules, entry_for_part, is_voice, strip_objects
+            from .model import Part
+            rules = getattr(self, "instrument_rules", None) or Rules()
+            override = getattr(self, "objects_override", None)
+            pages_ = set(page_indices or [])
+            sc = self.score
+            for part in sc.parts:
+                entry = entry_for_part(part)
+                if override is not None and len(sc.parts) == 1:
+                    allowed = set(override)
+                else:
+                    allowed = rules.allowed(entry)
+                idx = [i for i, m in enumerate(part.measures) if m.bbox is not None and m.bbox.page in pages_]
+                if idx:
+                    def _exp(k, _p=part, _idx=idx):
+                        try:
+                            return sc.expected_quarters(_p, _idx[k])
+                        except Exception:  # noqa: BLE001
+                            return None
+                    strip_objects(Part(name=part.name, measures=[part.measures[i] for i in idx]),
+                                  allowed, voice=is_voice(entry), expected=_exp)
+        except Exception:  # noqa: BLE001 — never blocking
+            import traceback
+            traceback.print_exc()
+
+    def _after_reread_rules_inner(self, page_indices) -> None:
         try:
             from .omr import homr_reader as _HRP
             pure = _HRP.pure_for(self.score)
@@ -2671,6 +2732,27 @@ class Project:
                     respell_measure(sc, part, mi)
                     done.append(m.number)
         return done
+
+    def realign_systems(self) -> int:
+        """Guard (full score): the parts are realigned on the systems of the pages when some
+        measure columns mix measures of different systems (a re-cut system whose measure count
+        changed only in the parts present on it shifted the other parts). Returns the number of
+        misaligned columns found."""
+        try:
+            from . import system_align
+            n = system_align.realign(self.score, list(self.pages))
+        except Exception:  # noqa: BLE001 — never blocking
+            import traceback
+            traceback.print_exc()
+            return 0
+        if n:
+            self.modified = True
+            try:
+                from .crashlog import log as _log
+                _log(f"parties réalignées sur les systèmes ({n} colonne(s) de mesures décalée(s))")
+            except Exception:  # noqa: BLE001
+                pass
+        return n
 
     def _normalize_attributes(self) -> None:
         """Removes repetitions of clef/key signature/time signature identical to the current state

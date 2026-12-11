@@ -45,6 +45,7 @@ def read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
     finally:
         _ST.FORCED[0] = []   # staves added by hand: this page only
         _ST.REMOVED[0] = []
+        _ST.MANUAL_SYSTEMS[0] = []
 
 
 def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
@@ -86,6 +87,7 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
     from . import staves as _ST
     _ST.FORCED[0] = list(getattr(page, "manual_staves", None) or [])
     _ST.REMOVED[0] = list(getattr(page, "removed_staves", None) or [])
+    _ST.MANUAL_SYSTEMS[0] = list(getattr(page, "manual_systems", None) or [])
     ps = detect_staves(binary)
     if one and not ps.staves and not _os_env("PS_NOPALELINES"):
         # no staff: pale lines (low resolution), threshold raised in steps
@@ -1621,6 +1623,14 @@ def _assemble_system_by_name(score, parts, specs, state, pr, si, sys_, res_by_id
             used_direct.add(targets[0][0])
         key = (targets[0][0], targets[0][1], targets[0][2], len(targets))
         st_ = state.setdefault(key, {"clef": None, "key": None, "time": None})
+        if not _os_env("PS_NOCLEFSYNC"):
+            # the state is kept per assignment (part, mode, number of targets): a staff assigned another way on
+            # the previous system kept the clef of an older page (carried from the previous batch), more recent
+            # than nothing but older than the clef the part has just read. Organ left hand read in treble clef
+            # for a whole line (bass clef read on the previous line of the same page, batch reading only)
+            lc = _last_clef(parts[targets[0][0]])
+            if lc is not None:
+                st_["clef"] = lc
         if not _os_env("PS_NOCLEFVOTE"):
             try:
                 _vote_start_clef(r, specs[targets[0][0]], st_.get("clef") or _last_clef(parts[targets[0][0]]), pr)
@@ -1843,6 +1853,13 @@ def _dict_clef(spec) -> str:
     ins = getattr(spec, "instrument", "") or ""
     if not ins or _os_env("PS_NODICTCLEF"):
         return ""
+    if ins in MULTI_STAFF and is_grand_staff_extra(getattr(spec, "name", "") or "") \
+            and not _os_env("PS_NOLOWERSTAFFCLEF"):
+        # lower staff of a keyboard (left hand, pedals) or of a harp: bass clef. The dictionary's clef
+        # (treble) is that of the upper staff; with the clef carried from a treble passage at the end of the
+        # previous page, it outvoted the bass clef read at the start of the line (organ left hand an octave
+        # and a third too high for a whole line)
+        return "F"
     try:
         from .. import dictionaries as _dic
         ent = next((x for x in _dic.load().get("instruments", []) if x.get("name") == ins), None)
@@ -1851,7 +1868,7 @@ def _dict_clef(spec) -> str:
         return ""
 
 
-from ..layout import MULTI_STAFF, extra_staff_name, extra_staff_root, is_extra_staff  # noqa: E402
+from ..layout import MULTI_STAFF, extra_staff_name, extra_staff_root, is_extra_staff, is_grand_staff_extra  # noqa: E402
 
 # instruments that divide over several staves (strings) or occupy several
 DIVISI_SECTIONS = {"Violin", "Viola", "Cello", "Double Bass"} | MULTI_STAFF
@@ -2013,6 +2030,21 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
     if _os_env("PS_NOCLEFNEVER"):
         never = [set() for _ in order]
     full_sys = N >= sum(1 for j in range(M) if not is_extra_staff(specs[j].name))
+    # keyboard joined by a brace (2 or 3 staves) in a system that hides other instruments (choir with
+    # organ, voice and piano): the staves of the brace are the keyboard's, in order; the clef alone took
+    # them for the alto and the bass (organ separated by an empty tenor staff)
+    kb_rank: dict = {}
+    if not _os_env("PS_NOKBBRACE"):
+        for g in groups or []:
+            a_, b_, sign_ = g[0], g[1], g[2]
+            if sign_ == "brace" and 0 <= a_ < b_ < len(sys_) and 2 <= b_ - a_ + 1 <= 3:
+                for r_, i_ in enumerate(sys_[a_:b_ + 1]):
+                    kb_rank[i_] = r_
+    from ..layout import is_grand_staff_extra as _gse
+    kb_part = [(0 if multi[p] and not is_extra_staff(specs[order[p]].name) else
+                (extra_staff_root(specs[order[p]].name)[1] - 1 if _gse(specs[order[p]].name) else None))
+               for p in range(M)]
+    has_kb = any(k is not None for k in kb_part)
     pv = [pos_of[j] for j in (prev_vis or []) if j in pos_of]
     same_n = prev_vis is not None and len(pv) == N
     prev_set = set(pv)
@@ -2099,6 +2131,12 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
                 sc += 2.0
             elif j in prev_set:
                 sc += 0.5
+            if has_kb and idx in kb_rank and not named:
+                sc += 3.0 if kb_part[j] == kb_rank[idx] else (-1.5 if kb_part[j] is None else 0.0)
+            if has_kb and not named and not _os_env("PS_NOTIEFIRST"):
+                # exact tie between parts of the same clef (soprano or tenor for a lone treble staff above the
+                # organ): the first one in the score
+                sc -= 0.01 * j
             o.append((j, j, [(order[j], "direct", 0)], sc, named and j in tg_set))
             if use_div and s > 0 and not extra_next[j]:
                 # (an extra staff already exists under this part: that is the one taken); extra staff of the

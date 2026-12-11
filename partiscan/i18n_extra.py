@@ -1431,4 +1431,15 @@ EXTRA = {
     # 0.51.96: About window, Verovio named
     "(AGPL-#) ; l'affichage de la partition,": ('(AGPL-#); score display,', '(AGPL-#); die Anzeige der Partitur,', '(AGPL-#); la visualización de la partitura,'),
     '(LGPL-#).': ('(LGPL-#).', '(LGPL-#).', '(LGPL-#).'),
+    # 0.51.101: optional HOMR re-check after a time signature change; "Appliquer" in the advanced settings
+    'Changement de chiffrage': ('Time signature change', 'Taktartwechsel', 'Cambio de compás'),
+    'Chiffrage modifié : # mesure(s) ne correspondent plus au nouveau chiffrage (page #).': ('Time signature changed: # measure(s) no longer match the new time signature (page #).', 'Taktart geändert: # Takt(e) passen nicht mehr zur neuen Taktart (Seite #).', 'Compás cambiado: # compás(es) ya no corresponden al nuevo compás (página #).'),
+    'Chiffrage modifié : # mesure(s) ne correspondent plus au nouveau chiffrage (pages # à #).': ('Time signature changed: # measure(s) no longer match the new time signature (pages # to #).', 'Taktart geändert: # Takt(e) passen nicht mehr zur neuen Taktart (Seiten # bis #).', 'Compás cambiado: # compás(es) ya no corresponden al nuevo compás (páginas # a #).'),
+    'Relancer la vérification de ces mesures par HOMR ? Les mesures que vous avez corrigées ne sont pas touchées (Ctrl+Z pour revenir en arrière).': ('Run the HOMR check of these measures again? Measures you have corrected are left untouched (Ctrl+Z to undo).', 'Diese Takte erneut mit HOMR prüfen? Von Ihnen korrigierte Takte bleiben unverändert (Strg+Z zum Rückgängigmachen).', '¿Volver a verificar estos compases con HOMR? Los compases que ha corregido no se modifican (Ctrl+Z para deshacer).'),
+    'Vérifier les mesures': ('Check the measures', 'Takte prüfen', 'Verificar los compases'),
+    'Pas maintenant': ('Not now', 'Nicht jetzt', 'Ahora no'),
+    'Chiffrage modifié : vérification des mesures par HOMR non lancée.': ('Time signature changed: HOMR check of the measures not run.', 'Taktart geändert: Prüfung der Takte durch HOMR nicht gestartet.', 'Compás cambiado: no se ha iniciado la verificación de los compases por HOMR.'),
+    'Applique en une fois les réglages modifiés aux pages choisies': ('Applies the changed settings to the chosen pages in one go', 'Wendet die geänderten Einstellungen auf einmal auf die gewählten Seiten an', 'Aplica de una vez los ajustes modificados a las páginas elegidas'),
+    'Abandonne les réglages modifiés : retour aux réglages de la page': ('Discards the changed settings: back to the settings of the page', 'Verwirft die geänderten Einstellungen: zurück zu den Einstellungen der Seite', 'Descarta los ajustes modificados: vuelta a los ajustes de la página'),
+    'Réglages modifiés, pas encore appliqués. Les pages déjà lues seront à relire.': ('Settings changed, not applied yet. Pages already read will have to be read again.', 'Einstellungen geändert, noch nicht angewendet. Bereits gelesene Seiten müssen erneut gelesen werden.', 'Ajustes modificados, aún no aplicados. Las páginas ya leídas deberán volver a leerse.'),
 }
