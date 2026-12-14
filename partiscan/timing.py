@@ -77,7 +77,7 @@ def check_measure(score: Score, pi: int, mi: int) -> list[TimingIssue]:
     if not m.events:
         if m.bbox is None and not m.directions and m.clef is None and m.key is None and not m.time \
                 and not os.environ.get("PS_EMPTYABSENT"):
-            # measure of a part with no staff on the page (projects read before 0.51.102 gave empty
+            # measure of a part with no staff on the page (projects read before 0.52.0 gave empty
             # measures, not rests, to an instrument absent from a batch of pages): nothing to show
             # in red on the page, so not an error
             return []

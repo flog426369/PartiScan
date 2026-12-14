@@ -2,7 +2,7 @@
 
 Changes are listed from the most recent version. Overview and user guide: [README.md](README.md).
 
-## 0.51.102 — 14 December 2026
+## 0.52.0 — 14 December 2026
 
 - **Errors reported on an instrument that is not on the page**: in a full score read in several batches, an instrument absent from the pages of a batch (no staff printed there) received empty measures, reported as rhythm errors although no measure appeared in red on the page. It now receives rests there, like the other absent instruments. Projects already read no longer count these empty measures of a staff absent from the page as errors.
 - **Instrument names with one letter misread by the OCR** ("Grosse calsse", "Flâte 1") are now recognised. The unrecognised name left a staff without an instrument, which a later page then named after another instrument (the bass drum of the first page became a triangle).
