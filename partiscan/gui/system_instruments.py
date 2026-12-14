@@ -89,6 +89,26 @@ def _ic(name: str, color: str | None = None):
     return flat_icon(name, color or theme.colors()["text"])
 
 
+
+def _ask_apply(parent, title: str, text: str) -> str:
+    """Modified system left: apply? "yes", "no" or "cancel". With « Don't ask again » ticked, the
+    changes are then applied without asking (setting "system_apply", restored in the Preferences)."""
+    from PySide6.QtCore import QSettings
+    st = QSettings("PartiScan", "PartiScan")
+    if str(st.value("system_apply", "") or "") == "always":
+        return "yes"
+    box = QMessageBox(QMessageBox.Question, title, text, QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
+                      parent)
+    box.setDefaultButton(QMessageBox.Yes)
+    cb = QCheckBox("Ne plus demander : toujours appliquer")
+    box.setCheckBox(cb)
+    r = box.exec()
+    if r == QMessageBox.Yes:
+        if cb.isChecked():
+            st.setValue("system_apply", "always")
+        return "yes"
+    return "no" if r == QMessageBox.No else "cancel"
+
 class _Slider(QSlider):
     """Slider ignores the wheel while it does not have focus (the list scrolls)."""
 
@@ -169,7 +189,9 @@ class _Card(QFrame):
 
     def set_name(self, name: str):
         self.name = name
-        self.name_l.setText(name + ("  · nouveau" if self.new else ""))
+        lbl = (getattr(getattr(self, "obj", None), "display_label", "") or "").strip()
+        shown = f"{lbl} ({name})" if lbl and lbl != name else name   # custom label (opera character…)
+        self.name_l.setText(shown + ("  · nouveau" if self.new else ""))
         sub = f"lu : {self.lu}" if self.lu else ("à créer en appliquant" if self.new else "")
         fm = QFontMetrics(self.sub_l.font())
         self.sub_l.setText(fm.elidedText(sub, Qt.ElideRight, max(40, self.sub_l.width())))
@@ -309,7 +331,7 @@ class _Map(QWidget):
     def set_cards(self, cards, n_staves):
         for c in self.cards:
             if c not in cards:
-                c.setParent(None)
+                c.hide()   # (not setParent(None): a detached card can flash as a small window)
                 c.deleteLater()
         self.cards = list(cards)
         self.n_staves = n_staves
@@ -841,6 +863,7 @@ class SystemInstrumentsDialog(QDialog):
         self.removed = []      # detected staves deleted by hand: (x, y, w, h)
         self._drag = None
         viewer.view.viewport().installEventFilter(self)
+        viewer.view.installEventFilter(self)   # Esc: end of the "add a staff" tool
         for b in (self.prev_sys, self.next_sys, self.apply_b, self.apply_next_b, close, self.add_staff):
             b.setMinimumHeight(38)
             b.setIconSize(QSize(18, 18))
@@ -971,6 +994,8 @@ class SystemInstrumentsDialog(QDialog):
         inst = (getattr(obj, "instrument", "") or getattr(obj, "name", "")) if obj is not None else name
         c = _Card(name, lu, count, obj is None, family_color(inst or name))
         c.obj = obj
+        if obj is not None and getattr(obj, "display_label", ""):
+            c.set_name(name)   # (custom label shown)
         c.drag.connect(self._card_drag)
         c.changed.connect(self._changed)
         c.hovered.connect(self.map.set_hover_card)
@@ -1003,12 +1028,11 @@ class SystemInstrumentsDialog(QDialog):
         if not (0 <= k < len(self.systems)):
             return
         if self.dirty:
-            r = QMessageBox.question(self, "Instruments des systèmes",
-                                     "Les réglages de ce système ont changé. Appliquer avant de changer de système ?",
-                                     QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.Yes)
-            if r == QMessageBox.Cancel:
+            r = _ask_apply(self, "Instruments des systèmes",
+                           "Les réglages de ce système ont changé. Appliquer avant de changer de système ?")
+            if r == "cancel":
                 return
-            if r == QMessageBox.Yes and not self._apply(False, reload=False):
+            if r == "yes" and not self._apply(False, reload=False):
                 return
         self.k = k
         self._load()
@@ -1137,6 +1161,13 @@ class SystemInstrumentsDialog(QDialog):
     def eventFilter(self, obj, ev):  # noqa: N802
         from PySide6.QtCore import QEvent
         from PySide6.QtWidgets import QGraphicsRectItem
+        if obj is self.viewer.view and ev.type() == QEvent.KeyPress and ev.key() == Qt.Key_Escape \
+                and self.add_staff.isChecked():
+            if self._drag is not None and self._drag[0] == "new":
+                self.viewer.scene.removeItem(self._drag[2])
+                self._drag = None
+            self.add_staff.setChecked(False)   # end of the staves drawn one after the other
+            return True
         if obj is not self.viewer.view.viewport() or not self._base:
             return False
         t = ev.type()
@@ -1215,7 +1246,7 @@ class SystemInstrumentsDialog(QDialog):
                     self.added.append(box)
                     self.dirty = True
                     new_k = [list(m[:4]) for m in self._all_staves()].index(box)
-                self.add_staff.setChecked(False)
+                # (the tool stays on to draw several staves: button again or Esc to finish)
                 self._compose()
                 if new_k is not None:
                     self._propose_for_new_staff(new_k, owners_old)
@@ -1424,6 +1455,10 @@ class _LayoutCard(QFrame):
         self.spec = spec
         self.custom_name = spec.name if not spec.instrument else ""
         self.octave = spec.octave
+        # options of the Instrument window (same window as after the reading)
+        self.display_label = getattr(spec, "display_label", "") or ""
+        self.tones = [dict(t) for t in (getattr(spec, "tones", None) or [])]
+        self.no_key = bool(getattr(spec, "no_key", False))
         self.instruments = {i["name"]: i for i in dic.load().get("instruments", [])}
         hl = QHBoxLayout(self)
         hl.setContentsMargins(10, 0, 4, 0)
@@ -1489,7 +1524,7 @@ class _LayoutCard(QFrame):
         self.edit_b.setIcon(_ic("edit", theme.colors()["dim"]))
         self.edit_b.setIconSize(QSize(16, 16))
         self.edit_b.setFixedSize(26, 26)
-        self.edit_b.setToolTip("Nom affiché et octave de transposition")
+        self.edit_b.setToolTip("Modifier l'instrument (nom, transposition)")
         self.edit_b.clicked.connect(lambda: self.edit.emit(self))
         hl.addWidget(self.edit_b)
         self.del_b = QToolButton()
@@ -1594,12 +1629,15 @@ class _LayoutCard(QFrame):
         ins = self.instruments.get(self.instrument) or {}
         base = PartSpec(name=self.name, number=self.num.text().strip(), instrument=self.instrument,
                         instrument_key=self.ton.currentData() or "C", octave=self.octave, clef=ins.get("clef", self.spec.clef or "G"),
-                        labels=list(self.spec.labels), lines=int(self.lines.currentData() or 0))
+                        labels=list(self.spec.labels), lines=int(self.lines.currentData() or 0),
+                        display_label=self.display_label, tones=[dict(t) for t in self.tones], no_key=self.no_key)
         out = [base]
         for n in range(2, self.count() + 1):
+            # divisi staves / extra staves: same keys of the instrument, same key signature option
             out.append(PartSpec(name=extra_staff_name(base.full_name(), n, self.instrument), number="",
                                 instrument=self.instrument, instrument_key=base.instrument_key, octave=base.octave,
-                                clef=base.clef, labels=list(self.spec.labels), lines=base.lines))
+                                clef=base.clef, labels=list(self.spec.labels), lines=base.lines,
+                                tones=[dict(t) for t in self.tones], no_key=self.no_key))
         return out
 
 
@@ -1888,12 +1926,11 @@ class ScoreInstrumentsDialog(SystemInstrumentsDialog):
         """When leaving the displayed system with a modified assignment: apply?"""
         if not getattr(self, "_pv_dirty", False):
             return True
-        r = QMessageBox.question(self, "Instruments du conducteur",
-                                 "L'attribution des portées de ce système a été modifiée. L'appliquer ?",
-                                 QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.Yes)
-        if r == QMessageBox.Cancel:
+        r = _ask_apply(self, "Instruments du conducteur",
+                       "L'attribution des portées de ce système a été modifiée. L'appliquer ?")
+        if r == "cancel":
             return False
-        if r == QMessageBox.Yes:
+        if r == "yes":
             return self.apply_preview()
         self._pv_dirty = False
         return True
@@ -1985,27 +2022,35 @@ class ScoreInstrumentsDialog(SystemInstrumentsDialog):
         self._changed()
 
     def _edit(self, card):
-        from PySide6.QtWidgets import QDialogButtonBox, QFormLayout, QLineEdit, QSpinBox
-        d = QDialog(self)
-        d.setWindowTitle("Instrument")
-        f = QFormLayout(d)
-        ed = QLineEdit(card.name)
-        f.addRow("Nom affiché :", ed)
-        oc = QSpinBox()
-        oc.setRange(-3, 3)
-        oc.setValue(card.octave)
-        oc.setToolTip("Décalage d'octave de la transposition (ex. : saxophone ténor : -1)")
-        f.addRow("Octave :", oc)
-        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        bb.accepted.connect(d.accept)
-        bb.rejected.connect(d.reject)
-        f.addRow(bb)
-        if d.exec() == QDialog.Accepted:
-            nm = ed.text().strip()
-            card.custom_name = "" if nm == (card.instrument or "") else nm
-            card.octave = oc.value()
-            card._update_kind()
-            self._changed()
+        """Same Instrument window as after the reading (name, transposition, label, keys of the
+        instrument, without a key signature)."""
+        from .. import dictionaries as dic
+        from .dialogs import ask_part
+        key = card.ton.currentData() or "C"
+        c0, d0 = dic.transposition_of(key, card.octave)
+        r = ask_part(self, card.name, c0, d0, card.display_label, card.tones or None, card.no_key)
+        if not r:
+            return
+        nm, c, d, label, tones, no_key = r
+        # instrument of the dictionary chosen in the window: the card follows it
+        try:
+            match = dic.match_instrument(nm)[0]
+        except Exception:  # noqa: BLE001
+            match = None
+        if match is not None and match.get("name") in card.instruments and match.get("name") != card.instrument:
+            card.combo.blockSignals(True)
+            card.combo.setCurrentIndex(max(0, card.combo.findData(match["name"])))
+            card.combo.blockSignals(False)
+        tk, to = next(((t, o) for t in dic.TRANSPOSING_KEYS for o in range(-3, 4)
+                       if dic.transposition_of(t, o) == (c, d)), (key, card.octave))
+        card.ton.blockSignals(True)
+        card.ton.setCurrentIndex(max(0, card.ton.findData(tk)))
+        card.ton.blockSignals(False)
+        card.octave = to
+        card.custom_name = "" if nm in (card.instrument or "", dic.display_name(card.instrument or "")) else nm
+        card.display_label, card.tones, card.no_key = label, [dict(t) for t in tones], bool(no_key)
+        card._update_kind()
+        self._changed()
 
     def _layout_apply(self, k, rows, allp):
         specs = []

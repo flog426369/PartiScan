@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from fractions import Fraction
 
 from .model import Measure, Score
@@ -74,6 +75,12 @@ def check_measure(score: Score, pi: int, mi: int) -> list[TimingIssue]:
         if not m.events or sig(m) == sig(src) or (n_rep == 2 and sig(m) == sig(part.measures[mi - 1])):
             return []
     if not m.events:
+        if m.bbox is None and not m.directions and m.clef is None and m.key is None and not m.time \
+                and not os.environ.get("PS_EMPTYABSENT"):
+            # measure of a part with no staff on the page (projects read before 0.51.102 gave empty
+            # measures, not rests, to an instrument absent from a batch of pages): nothing to show
+            # in red on the page, so not an error
+            return []
         return [TimingIssue(pi, mi, 1, Fraction(0), expected)]
     for v in m.voices():
         evs = m.voice_events(v)

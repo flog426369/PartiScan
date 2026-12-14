@@ -31,3 +31,18 @@ def test_octave_shortcuts():
     old = json.dumps({"preset": "Dorico", "version": 7,
                       "mapping": dict(PRESETS["Dorico"], staff_up="Ctrl+Alt+Up", staff_down="Ctrl+Alt+Down")})
     assert Keymap.from_json(old).action_for("ArrowUp", "ArrowUp", True, False, True) == "octave_up"
+
+
+def test_dorico_v8_settings_take_new_durations():
+    """Version 9: saved Dorico shortcuts still equal to the old defaults (durations on the keypad shifted by one)
+    take the Dorico ones; a shortcut changed by the user is kept."""
+    from partiscan.keymap import _DORICO_V8
+    mapping = dict(PRESETS["Dorico"], **_DORICO_V8, tenuto="Ctrl+Alt+E", lyrics="Ctrl+L")
+    old = json.dumps({"preset": "Dorico", "version": 8, "mapping": mapping})
+    k = Keymap.from_json(old)
+    assert k.shortcut("dur_quarter") == "6" and k.shortcut("int_up3") == "Alt+3" and k.shortcut("sharp") == "="
+    assert k.shortcut("lyrics") == "Ctrl+L"
+    assert not k.conflicts()
+    # other models are not touched
+    ms = json.dumps({"preset": "MuseScore", "version": 8, "mapping": dict(PRESETS["MuseScore"])})
+    assert Keymap.from_json(ms).shortcut("dur_quarter") == "Num+5"

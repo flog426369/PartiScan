@@ -249,7 +249,7 @@ bestimmt die Seiten, auf die die Werkzeuge wirken. Ziehen Sie eine Miniatur, um 
 wird der Fortschritt auf jeder Miniatur angezeigt; ein Abzeichen nennt die Zahl der zu prüfenden Takte.</li>
 <li><b>Die Modusleiste</b>: Rückgängig / Wiederherstellen, Aktionen des Modus, Zähler der zu prüfenden Stellen und eine Schaltfläche zum nächsten Schritt.</li>
 <li><b>Die Suche</b> (oben rechts): Geben Sie eine Taktnummer, eine Seite, eine Stimme oder einen Befehlsnamen ein, um direkt dorthin zu gelangen.</li>
-<li><b>Die Benachrichtigungen</b>: Blasen unten rechts im Fenster; die Schaltfläche <b>Details</b> öffnet den vollständigen Bericht (Hinweise der Erkennung, Vergleich mit den Einzelstimmen, Konformität der exportierten Datei).</li>
+<li><b>Die Benachrichtigungen</b>: Blasen unten links im Fenster; die Schaltfläche <b>Details</b> öffnet den vollständigen Bericht (Hinweise der Erkennung, Vergleich mit den Einzelstimmen, Konformität der exportierten Datei).</li>
 </ul>
 <h2>Design und Sprache</h2>
 <p><span class="menu">Einstellungen ▸ Allgemein ▸ Oberfläche</span>: helles oder dunkles Design, Akzentfarbe, Sprache
@@ -339,7 +339,7 @@ Die erste Gruppe erhält den Namen „solo“.</li>
 <ul>
 <li>Rechtsklick auf den Namen einer Notenzeile ▸ <b>Neu zuordnen</b>: Wählen Sie das richtige Instrument. PartiScan merkt sich den vor
 dieser Notenzeile gelesenen Namen für die folgenden Seiten (zum Beispiel „Vons“ → Violine).</li>
-<li>Eine übersehene Notenzeile lässt sich hinzufügen (<span class="menu">Erkennung ▸ Nicht erkannte Notenzeile hinzufügen</span>); eine fälschlich erkannte entfernen Sie per Rechtsklick.</li>
+<li>Eine übersehene Notenzeile lässt sich hinzufügen (<span class="menu">Erkennung ▸ Nicht erkannte Notenzeile hinzufügen</span>; das Werkzeug bleibt aktiv, um mehrere zu zeichnen, Esc zum Beenden); eine fälschlich erkannte entfernen Sie per Rechtsklick.</li>
 <li>Der Bereich <b>Zu prüfen</b> listet die zu bestätigenden Punkte auf (unsicheres Instrument, zweifelhafte Notenzeile);
 <kbd>F8</kbd> und <kbd>Umschalt</kbd>+<kbd>F8</kbd> springen von einem zum nächsten.</li>
 <li>Wenn eine Seite stimmt, markieren Sie sie als <b>geprüft</b>: Das violette „?“ verschwindet.</li>
@@ -448,6 +448,7 @@ Fermate, Taktstriche und Wiederholungen, Volten, Texte, Takte. Eine Palette läs
 <li>Ein ausgewählter Bogen oder eine Gabel zeigt zwei <b>Griffe</b> zum Ziehen;
 <kbd>Alt</kbd>+<kbd>Umschalt</kbd>+<kbd>←</kbd> <kbd>→</kbd> verlängert oder verkürzt um eine Note.</li>
 <li>Schlüssel, Tonartvorzeichnung, Taktart: Doppelklick zum Bearbeiten; <kbd>Entf</kbd> entfernt einen Wechsel mitten im Stück.</li>
+<li><b>Stimmungswechsel des Instruments</b> (Naturhörner und -trompeten: „in E“, dann „in F“): Palette der Vorzeichnungen ▸ <b>Stimmungswechsel des Instruments…</b> auf dem Takt, in dem er stattfindet. Die Stimmungen des Instruments werden im Fenster Instrument festgelegt (Rechtsklick auf seinen Namen), jede mit oder ohne Vorzeichnung. Die geschriebene Vorzeichnung folgt der Stimmung (gleiche klingende Tonart), die Angabe steht über dem System und der MusicXML-Export schreibt die neue Transposition. Für ein Instrument, das nie mit Vorzeichnung notiert wird (Blechbläser), im Fenster Instrument <b>Immer ohne Vorzeichnung notiert</b> ankreuzen: Die Tonart wird weiter berücksichtigt, alle Vorzeichen stehen vor den Noten.</li>
 <li>Studierzeichen (umrahmter Buchstabe oder Zahl): In einer Partitur steht es nur über der obersten Notenzeile.</li>
 <li>Notenkopfform (Kreuz, Raute…) und Glissando: Rechtsklick auf die Note.</li>
 </ul>
@@ -490,6 +491,8 @@ ein vergessenes Vorzeichen oder eine falsche Oktave schnell auf.</p>
 <p>Oben zeigt eine Karte den Titel, die Zahl der richtigen Takte und die noch zu prüfenden (ein Klick bringt Sie zu den Korrekturen zurück).</p>
 <h2>Exportierte Stimmen</h2>
 <p>Bei einer Partitur: die ganze Partitur, eine Auswahl von Stimmen oder eine Datei pro Stimme.</p>
+<h2>Sätze</h2>
+<p>Ein Werk mit mehreren Sätzen kann als eine Datei pro Satz oder als eine einzige Datei mit dem Titel jedes Satzes exportiert werden. Am einfachsten legt man sie in der Partitur fest: den Taktstrich vor dem Satz auswählen, dann <span class="menu">Notation ▸ Taktstrich ▸ Satzwechsel hier…</span> (oder Rechtsklick auf den Taktstrich, oder Schaltfläche Taktstriche der rechten Werkzeugleiste) und den Titel angeben. Ein Doppelstrich wird gesetzt und der Titel über der Partitur angezeigt; anklicken und <kbd>Entf</kbd> drücken, um ihn zu entfernen (der Takt wird wieder normal). Sobald ein Satzwechsel gesetzt ist, folgt die Liste der Sätze im Exportmodus der Partitur: die Takte werden nur noch dort geändert, die Titel lassen sich weiterhin per Doppelklick ändern.</p>
 <h2>Dateioptionen</h2>
 <ul>
 <li><b>Unvollständige Takte</b> mit Pausen auffüllen.</li>
@@ -610,7 +613,7 @@ Die Seiten sind links im Fenster aufgeführt.</p>
 </table>
 
 <h2>Eingabe und Tastenkürzel</h2>
-<p>Wählen Sie eine <b>Vorlage</b> (MuseScore, Dorico oder Sibelius) und dann „Vorlage anwenden“; jedes Tastenkürzel bleibt in der
+<p>Wählen Sie eine <b>Vorlage</b> (MuseScore, Dorico oder Sibelius) und dann „Kürzel der Vorlage wiederherstellen“ (dieselbe Schaltfläche stellt die ursprünglichen Kürzel wieder her); jedes Tastenkürzel bleibt in der
 Liste änderbar. Die Buchstaben A bis G, die Pfeiltasten und Esc sind fest. Ein Tastenkürzel lässt sich auch per Rechtsklick auf einen
 Menübefehl oder eine Paletten-Schaltfläche ändern. Siehe <a href="#raccourcis">Tastenkürzel</a>.</p>
 
@@ -707,6 +710,7 @@ das Gelernte zwischen Computern teilen (<code>.pslearn</code>-Datei), ein Profil
 <tr><td>N-tolen</td><td>Strg+2, Strg+3…</td><td>Strg+2, Strg+3…</td></tr>
 <tr><td>Akzent / Staccato</td><td>Umschalt+V / Umschalt+S</td><td>/ / *</td></tr>
 <tr><td>Stimmen 1 bis 4</td><td>Strg+Alt+1…4</td><td>Alt+1…4</td></tr>
+<tr><td>Einfügemodus: in Stimme 2 eingeben, unter der ausgewählten Note (gleiche Taste: zurück zu Stimme 1; Umschalt+V mit dem Modell Dorico)</td><td>Alt+Umschalt+V</td><td>Umschalt+V</td></tr>
 <tr><td>Liedtext</td><td>Strg+L</td><td>Strg+L</td></tr>
 </table>
 <h2>In allen Vorlagen</h2>

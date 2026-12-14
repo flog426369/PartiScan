@@ -1,6 +1,6 @@
 """Notifications that fade away (instead of the static messages of the status bar).
 
-A status-bar message (statusBar().showMessage) is shown at the bottom right of the window,
+A status-bar message (statusBar().showMessage) is shown at the bottom left of the window,
 in a bubble that fades away by itself; right after an undoable change, the bubble offers
 "Undo". Each message is kept in the bell's history (debug mode). A message can carry a detailed
 report ("Details" button: reading remarks, comparison with the parts, export conformance).
@@ -114,9 +114,10 @@ class Toast(QFrame):
         r = cw.geometry()
         sz = self.sizeHint()
         self.resize(min(sz.width(), 460), sz.height())
-        x = r.right() - self.width() - 18
+        # bottom left: on the right, the bubble covered the palettes and the buttons used while correcting
+        x = r.left() + 18
         y = r.bottom() - self.height() - 18
-        self.move(max(r.left() + 8, x), max(r.top() + 8, y))
+        self.move(x, max(r.top() + 8, y))
 
     def _undo(self):
         a = getattr(self.win, "undo_act", None)

@@ -2407,7 +2407,7 @@ class Project:
     def _align_parts_by_name(self, new: Score) -> bool:
         """Full score: each part of the new reading is stored with the part of the same name in the
         score; a new part (instrument that appeared, divisi staff) is inserted under the part
-        preceding it in the new reading; a part absent from the new reading receives empty
+        preceding it in the new reading; a part absent from the new reading receives rest
         measures there. Background readings, done in batches, do not always create their parts
         in the same order: alignment by index gave the content of one instrument to another."""
         import copy as _copy
@@ -2450,6 +2450,7 @@ class Project:
             if p is None:
                 aligned[j] = Part(id=sc.parts[j].id, name=sc.parts[j].name, number=sc.parts[j].number,
                                   measures=[])
+                aligned[j]._absent = True
         new.parts[:] = aligned
         return True
 
@@ -2536,7 +2537,15 @@ class Project:
             at = self._insert_position(pi)
             for k, part in enumerate(sc.parts):
                 src_part = new.parts[k] if k < len(new.parts) else None
-                ms = [src_part.measures[i] if src_part and i < len(src_part.measures) else Measure() for i in idxs]
+                if src_part is not None and not src_part.measures and getattr(src_part, "_absent", False):
+                    # part absent from these pages (staff not printed): measure rests, as the reading gives
+                    # to the instruments of the score absent from a system; empty measures were reported as
+                    # rhythm errors on a staff that is not even shown on the page
+                    ms = [Measure(events=[Event(kind="rest", duration_type="whole", measure_rest=True)])
+                          for _ in idxs]
+                else:
+                    ms = [src_part.measures[i] if src_part and i < len(src_part.measures) else Measure()
+                          for i in idxs]
                 part.measures[at:at] = ms
         if len(sc.parts) == 1:
             # measure split between the last staff of one page and the first of the next

@@ -47,7 +47,9 @@ class PreferencesDialog(QDialog):
         self.preset.addItems(list(PRESETS))
         self.preset.setCurrentText(keymap.preset)
         top.addWidget(self.preset)
-        b = QPushButton("Appliquer le modèle")
+        b = QPushButton("Rétablir les raccourcis du modèle")
+        b.setToolTip("Remet tous les raccourcis de la liste à ceux du modèle choisi (vos modifications sont "
+                     "effacées). Cliquez sur OK pour enregistrer.")
         b.clicked.connect(self._apply_preset)
         top.addWidget(b)
         top.addStretch(1)
@@ -220,19 +222,18 @@ class PreferencesDialog(QDialog):
             "MuseScore refuse le collage si la version choisie ici n'est pas exactement la sienne : vérifiez-la "
             "dans MuseScore, menu <i>Aide ▸ À propos de MuseScore</i>.<br><br>"
             "<b>Exporter vers Dorico, MuseScore ou Sibelius</b> (Ctrl+Alt+D, Ctrl+Maj+M, Ctrl+Maj+L) : la partition est enregistrée "
-            "en MusicXML (Documents\\PartiScan) et ouverte directement dans le logiciel, comme nouvelle partition. "
+            "en MusicXML (Documents/PartiScan) et ouverte directement dans le logiciel, comme nouvelle partition. "
             "Les programmes sont trouvés automatiquement ; indiquez-les ci-dessous s'ils ne le sont pas.")
         n3.setWordWrap(True)
         n3.setTextFormat(Qt.RichText)
         f3.addRow(n3)
         app_paths = dict(app_paths or {})
         self.app_edits = {}
-        for app, label, hint in (("dorico", "Dorico", "Steinberg\\Dorico…"),
-                                 ("musescore", "MuseScore", "MuseScore 4\\bin…"),
-                                 ("sibelius", "Sibelius", "Avid\\Sibelius…")):
+        from .. import app_locator
+        for app, label in (("dorico", "Dorico"), ("musescore", "MuseScore"), ("sibelius", "Sibelius")):
             row = QHBoxLayout()
             ed = QLineEdit(app_paths.get(app, ""))
-            ed.setPlaceholderText(f"recherche automatique (C:\\Program Files\\{hint})")
+            ed.setPlaceholderText(app_locator.placeholder(app))
             br = QPushButton("Parcourir…")
             br.clicked.connect(lambda _=False, e=ed, l=label: self._browse_app(e, l))
             row.addWidget(ed, 1)
@@ -378,6 +379,13 @@ class PreferencesDialog(QDialog):
                                        "(sinon seulement en cas de doute)")
         self.confirm_score.setChecked(bool(confirm_score_layout))
         f4.addRow(self.confirm_score)
+        self.ask_system = QCheckBox("Mode Reconnaissance : demander avant d'appliquer les modifications d'un système "
+                                    "quand on passe à un autre système (sinon : appliquées sans demander)")
+        try:
+            self.ask_system.setChecked(str(parent.settings.value("system_apply", "") or "") != "always")
+        except Exception:  # noqa: BLE001
+            self.ask_system.setChecked(True)
+        f4.addRow(self.ask_system)
         if rules_callback is not None:
             rb = QPushButton("Objets reconnus par instrument…")
             rb.clicked.connect(rules_callback)
@@ -471,7 +479,9 @@ class PreferencesDialog(QDialog):
         return self.ms_version.currentData()
 
     def _browse_app(self, edit, label):
-        path, _ = QFileDialog.getOpenFileName(self, f"Programme {label}", edit.text() or "", "Programmes (*.exe)")
+        from .. import app_locator
+        path, _ = QFileDialog.getOpenFileName(self, f"Programme {label}", edit.text() or app_locator.start_dir(),
+                                              app_locator.file_filter())
         if path:
             edit.setText(path)
 
@@ -569,6 +579,9 @@ class PreferencesDialog(QDialog):
 
     def confirm_objects(self) -> bool:
         return self.confirm.isChecked()
+
+    def ask_system_apply(self) -> bool:
+        return self.ask_system.isChecked()
 
     def confirm_score_layout(self) -> bool:
         return self.confirm_score.isChecked()
@@ -743,6 +756,7 @@ class PreferencesDialog(QDialog):
         self.parallel_label.setStyleSheet("border:0;")
         pages["general"] = self._page("Général", "Démarrage, performances, rendu et interface.", [
             self._card("Ouverture d'un PDF", [self.auto, self.split_pages, self.confirm_score]),
+            self._card("Mode Reconnaissance", [self.ask_system]),
             self._card("Performances", [(self.parallel_label, self.parallel), cpu_note, self.gpu, self.homr_gpu]),
             self._card("Rendu de la partition", [rtiles], "Pris en compte au prochain démarrage."),
             self._card("Interface", [("Thème :", self.theme), ("Couleur principale :", self.accent),
@@ -763,8 +777,9 @@ class PreferencesDialog(QDialog):
             h_ = QLabel("Saisie et raccourcis")
             h_.setStyleSheet("font-size:20px;font-weight:700;")
             kv.addWidget(h_)
-            s_ = QLabel("Choisissez le modèle de base (Dorico, MuseScore ou Sibelius) puis « Appliquer le modèle » ; "
-                        "chaque raccourci reste modifiable dans la liste.")
+            s_ = QLabel("Choisissez le modèle de base (Dorico, MuseScore ou Sibelius) puis « Rétablir les raccourcis "
+                        "du modèle » (aussi pour revenir aux raccourcis d'origine) ; chaque raccourci reste "
+                        "modifiable dans la liste.")
             s_.setWordWrap(True)
             s_.setStyleSheet(f"color:{c['dim']};")
             kv.addWidget(s_)

@@ -248,7 +248,7 @@ sets the pages the tools act on. Drag a thumbnail to reorder the pages. While re
 thumbnail; a badge shows the number of measures to check.</li>
 <li><b>The mode bar</b>: undo / redo, the mode's actions, the counter of items to check, and a button to the next step.</li>
 <li><b>Search</b> (top right): type a measure number, a page, a part or the name of a command to go straight to it.</li>
-<li><b>Notifications</b>: bubbles at the bottom right of the window; the <b>Details</b> button opens the full report (recognition remarks, comparison with the separate parts, conformance of the exported file).</li>
+<li><b>Notifications</b>: bubbles at the bottom left of the window; the <b>Details</b> button opens the full report (recognition remarks, comparison with the separate parts, conformance of the exported file).</li>
 </ul>
 <h2>Theme and language</h2>
 <p><span class="menu">Preferences ▸ General ▸ Interface</span>: light or dark theme, accent colour, language
@@ -338,7 +338,7 @@ the first group is named “solo”.</li>
 <ul>
 <li>Right-click the name of a staff ▸ <b>Reassign</b>: choose the right instrument. PartiScan remembers the name read in front of
 this staff for the following pages (for example “Vons” → Violin).</li>
-<li>A missed staff can be added (<span class="menu">Recognition ▸ Add an undetected staff</span>); a staff detected by mistake is removed by right-clicking.</li>
+<li>A missed staff can be added (<span class="menu">Recognition ▸ Add an undetected staff</span>; the tool stays on to draw several, Esc to finish); a staff detected by mistake is removed by right-clicking.</li>
 <li>The <b>To check</b> area lists the points to confirm (uncertain instrument, doubtful staff);
 <kbd>F8</kbd> and <kbd>Shift</kbd>+<kbd>F8</kbd> go from one to the next.</li>
 <li>When a page looks right, mark it <b>checked</b>: the purple “?” disappears.</li>
@@ -447,6 +447,7 @@ fermata, barlines and repeats, voltas, text, measures. A palette can be pinned t
 <li>A selected slur or hairpin shows two <b>handles</b> to drag;
 <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> lengthens or shortens it by one note.</li>
 <li>Clef, key signature, time signature: double-click to edit; <kbd>Del</kbd> removes a change in the middle of the piece.</li>
+<li><b>Instrument key change</b> (natural horns and trumpets: “in E”, then “in F”): key signature palette ▸ <b>Instrument key change…</b> on the measure where it happens. The keys of the instrument are declared in the Instrument window (right-click on its name), each with or without a key signature. The written key signature follows the key (same concert key), the indication is written above the staff and the MusicXML export writes the new transposition. For an instrument never written with a key signature (brass), tick <b>Always written without a key signature</b> in the Instrument window: the key is still taken into account, every accidental is written before the notes.</li>
 <li>Rehearsal mark (boxed letter or number): in a full score, it is placed on the top staff only.</li>
 <li>Notehead shape (cross, diamond…) and glissando: right-click the note.</li>
 </ul>
@@ -489,6 +490,8 @@ a forgotten accidental or a wrong octave.</p>
 <p>At the top, a card recalls the title, the number of correct measures and those still to check (a click takes you back to the corrections).</p>
 <h2>Exported parts</h2>
 <p>For a full score: the whole score, a selection of parts, or one file per part.</p>
+<h2>Movements</h2>
+<p>A work in several movements can be exported as one file per movement, or as a single file with the title of each movement. The simplest is to place them in the score: select the barline before the movement then <span class="menu">Notation ▸ Barline ▸ Change of movement here…</span> (or right-click the barline, or the Barlines button of the right toolbar) and give its title. A double barline is added and the title is shown above the score; click it then <kbd>Delete</kbd> to remove it (the measure becomes normal again). As soon as a change of movement is placed, the list of movements of the Export mode follows the score: the measures are only changed there, the titles can still be changed by double-click.</p>
 <h2>File options</h2>
 <ul>
 <li><b>Complete incomplete measures</b> with rests.</li>
@@ -609,7 +612,7 @@ The pages are listed on the left of the window.</p>
 </table>
 
 <h2>Input and shortcuts</h2>
-<p>Choose a <b>preset</b> (MuseScore, Dorico or Sibelius), then “Apply preset”; every shortcut can still be changed
+<p>Choose a <b>preset</b> (MuseScore, Dorico or Sibelius), then “Reset to the preset's shortcuts” (the same button restores the original shortcuts); every shortcut can still be changed
 in the list. The letters A to G, the arrows and Esc stay fixed. A shortcut can also be changed by right-clicking a
 menu command or a palette button. See <a href="#raccourcis">Keyboard shortcuts</a>.</p>
 
@@ -706,6 +709,7 @@ learning between computers (<code>.pslearn</code> file), reset or delete a profi
 <tr><td>Tuplets</td><td>Ctrl+2, Ctrl+3…</td><td>Ctrl+2, Ctrl+3…</td></tr>
 <tr><td>Accent / staccato</td><td>Shift+V / Shift+S</td><td>/ / *</td></tr>
 <tr><td>Voices 1 to 4</td><td>Ctrl+Alt+1…4</td><td>Alt+1…4</td></tr>
+<tr><td>Insert mode: enter in voice 2, under the selected note (same key: back to voice 1; Shift+V with the Dorico model)</td><td>Alt+Shift+V</td><td>Shift+V</td></tr>
 <tr><td>Lyrics</td><td>Ctrl+L</td><td>Ctrl+L</td></tr>
 </table>
 <h2>Common to all presets</h2>

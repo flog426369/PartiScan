@@ -501,6 +501,21 @@ def test_keymap_presets():
     assert k.action_for("N", "KeyN", False, True, False) == "insert_mode"
     assert k.action_for(",", "Comma", False, False, False) == "rest"
     assert k.action_for("[", "BracketLeft", False, False, False) == "accent"
+    # durations as in Dorico (6 quarter, 5 eighth), top row and keypad; intervals on Alt+digit
+    assert k.action_for("6", "Digit6", False, False, False) == "dur_quarter"
+    assert k.action_for("-", "Digit6", False, False, False) == "dur_quarter"       # AZERTY
+    assert k.action_for("5", "Numpad5", False, False, False) == "dur_eighth"
+    assert k.action_for("7", "Digit7", False, False, False) == "dur_half"
+    assert k.action_for("3", "Digit3", False, False, True) == "int_up3"
+    assert k.action_for("3", "Digit3", False, True, True) == "int_dn3"
+    assert k.action_for("=", "Equal", False, False, False) == "sharp"
+    assert k.action_for("0", "Digit0", False, False, False) == "natural"
+    assert k.action_for("/", "Slash", False, False, False) == "grace"
+    # macOS: Option changes the character, the physical key is taken
+    assert k.action_for("≠", "Equal", False, False, True) == "dsharp"
+    assert k.action_for("¶", "Digit7", False, False, True) == "int_up7"
+    assert k.action_for("Dead", "KeyN", False, False, True) == "move_prev"
+    assert k.action_for("≥", "Period", False, False, True) == "ddot"
     k = Keymap(preset="Sibelius")
     assert k.action_for("4", "Numpad4", False, False, False) == "dur_quarter"
     assert k.action_for("Enter", "NumpadEnter", False, False, False) == "tie"
@@ -656,7 +671,7 @@ def test_interval_below_and_keymap_keys():
     assert k.action_for('"', "Digit3", False, True, False) == "int_dn3"      # Shift+3: third below
     assert k.action_for("", "Digit3", True, False, False) == "tup3"          # Ctrl+3: triplet
     assert k.action_for("5", "Numpad5", False, False, False) == "dur_quarter"  # numeric keypad
-    assert Keymap.from_json('{"preset": "Dorico", "mapping": {"dur_quarter": "5"}}').shortcut("dur_quarter") == "Num+5"
+    assert Keymap.from_json('{"preset": "Dorico", "mapping": {"dur_quarter": "5"}}').shortcut("dur_quarter") == "6"
 
 
 def test_endings_roundtrip_and_start():

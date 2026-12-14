@@ -439,7 +439,7 @@ class Notice(QFrame):
     def show_notice(self, text: str, buttons=()):
         """buttons: [(label, action)]; a "✕" closes the banner."""
         for b in self._buttons:
-            b.setParent(None)
+            b.hide()   # (not setParent(None): a detached widget can flash as a small window)
             b.deleteLater()
         self._buttons = []
         for lbl, fn in list(buttons) + [("✕", None)]:
@@ -1283,7 +1283,9 @@ class StructurePane(QWidget):
                         from .source_tools import STAFF_ADD_ICON, side_strip, strip_button
                         fr, sl = side_strip()
                         sb_ = strip_button(STAFF_ADD_ICON, "Ajouter une portée non détectée : tracer sa hauteur "
-                                           "sur la page", checkable=True)
+                                           "sur la page. L'outil reste actif pour en tracer plusieurs : "
+                                           "cliquer à nouveau sur le bouton ou Échap pour terminer.",
+                                           checkable=True)
                         sb_.setChecked(t.isChecked())
                         sb_.toggled.connect(lambda on, t=t: t.isChecked() != on and t.setChecked(on))
                         t.toggled.connect(lambda on, s=sb_: s.isChecked() != on and s.setChecked(on))
@@ -1889,6 +1891,7 @@ class ExportPane(QWidget):
         row.addWidget(rm)
         row.addStretch(1)
         gl.addLayout(row)
+        self._sec_buttons = (add, rm)
         self.sec_files = QRadioButton("Un fichier par section (Dorico : Importer ▸ Flows, un flow par fichier)")
         self.sec_single = QRadioButton("Un seul fichier : titres des sections en repères, double barre avant")
         (self.sec_single if str(s.value("export_sections", "files")) == "single" else self.sec_files).setChecked(True)
@@ -1907,9 +1910,28 @@ class ExportPane(QWidget):
         sc = self.win.project.score
         return [m.number for m in sc.parts[0].measures] if sc.parts else []
 
+    def _sections_locked(self) -> bool:
+        """Changes of movement placed in the score: the movements follow it (not editable here)."""
+        from .. import movements
+        return movements.locked(self.win.project.score)
+
     def _fill_sections(self):
-        from PySide6.QtWidgets import QTableWidgetItem
+        from PySide6.QtWidgets import QAbstractItemView, QTableWidgetItem
+        from .. import movements
         sc = self.win.project.score
+        if movements.sync(sc):
+            self.win.project.modified = True
+        locked = movements.locked(sc)
+        self.sec_table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
+        self.sec_table.setToolTip("Mouvements définis dans la partition (Notation ▸ Barre de mesure ▸ Changement de "
+                                  "mouvement) : double-clic pour modifier un titre ; les mesures se modifient dans "
+                                  "la partition." if locked else
+                                  "Double-clic pour modifier le titre ou les mesures de début et de fin")
+        for b_ in getattr(self, "_sec_buttons", ()):
+            b_.setEnabled(not locked)
+            if b_.property("tip0") is None:
+                b_.setProperty("tip0", b_.toolTip())
+            b_.setToolTip("Mouvements définis dans la partition" if locked else b_.property("tip0"))
         nums = self._measure_labels()
         self.sec_table.blockSignals(True)
         self.sec_table.setRowCount(0)
@@ -1918,8 +1940,11 @@ class ExportPane(QWidget):
             self.sec_table.insertRow(r)
             a, b = int(sec.get("start", 0)), int(sec.get("end", 0))
             self.sec_table.setItem(r, 0, QTableWidgetItem(str(sec.get("title", ""))))
-            self.sec_table.setItem(r, 1, QTableWidgetItem(nums[a] if 0 <= a < len(nums) else str(a + 1)))
-            self.sec_table.setItem(r, 2, QTableWidgetItem(nums[b] if 0 <= b < len(nums) else str(b + 1)))
+            for c_, v in ((1, a), (2, b)):
+                it = QTableWidgetItem(nums[v] if 0 <= v < len(nums) else str(v + 1))
+                if locked:   # measures: set by the changes of movement of the score
+                    it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+                self.sec_table.setItem(r, c_, it)
         self.sec_table.blockSignals(False)
         en = len(sc.sections) > 0
         self.sec_files.setEnabled(en)
@@ -1936,6 +1961,19 @@ class ExportPane(QWidget):
             return default
 
     def _sections_edited(self, _it=None):
+        if self._sections_locked():
+            # titles only: they are the changes of movement of the score
+            sc = self.win.project.score
+            todo = []
+            for r in range(min(self.sec_table.rowCount(), len(sc.sections))):
+                it = self.sec_table.item(r, 0)
+                title = it.text().strip() if it is not None else ""
+                if title and title != str(sc.sections[r].get("title", "")):
+                    todo.append((int(sc.sections[r]["start"]), title))
+            for mi, title in todo:
+                self.win._edit_op(self.win.editor.rename_movement, mi, title)
+            self._fill_sections()
+            return
         sc = self.win.project.score
         n = len(self._measure_labels())
         out = []
@@ -1952,6 +1990,8 @@ class ExportPane(QWidget):
         self._fill_sections()
 
     def _add_section(self):
+        if self._sections_locked():
+            return
         sc = self.win.project.score
         n = len(self._measure_labels())
         if not n:
@@ -1968,6 +2008,8 @@ class ExportPane(QWidget):
         self._fill_sections()
 
     def _remove_section(self):
+        if self._sections_locked():
+            return
         r = self.sec_table.currentRow()
         sc = self.win.project.score
         if 0 <= r < len(sc.sections):
@@ -2037,7 +2079,7 @@ class ExportPane(QWidget):
             it = self.chips_lay.takeAt(0)
             w_ = it.widget() if it is not None else None
             if w_ is not None:
-                w_.setParent(None)
+                w_.hide()   # (not setParent(None): a detached widget can flash as a small window)
                 w_.deleteLater()
         for q in self.win.project.score.parts:
             b = QToolButton()
@@ -2691,14 +2733,14 @@ class PartsPanel(PartPanel):
         from .. import dictionaries as dic
         self.instruments = dic.load().get("instruments", [])
         for r in self.rows:
-            r.setParent(None)
+            r.hide()   # (not setParent(None): a detached widget can flash as a small window)
             r.deleteLater()
         self.rows = []
         while self.rows_lay.count():
             it = self.rows_lay.takeAt(0)
             w_ = it.widget() if it is not None else None
             if w_ is not None and not any(w_ is r for r in self.rows):
-                w_.setParent(None)
+                w_.hide()   # (not setParent(None): a detached widget can flash as a small window)
                 w_.deleteLater()
         pr = self.win.project
         groups = pr.page_groups()

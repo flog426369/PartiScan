@@ -1212,6 +1212,8 @@ def _match_instrument(label: str, instruments=None):
                 break
         if best is not None and not nums:
             nums = [int(x) for x in re.findall(r"\b(\d{1,2})\b", repair(label))][:4]
+    if best is None and not os.environ.get("PS_NOOCRLETTER"):
+        best = _one_letter_off(base, instruments)
     if best is not None and best["name"] == "Tuba" and nums and base.strip(". ").lower() == "tb":
         # "Tb. 1-2", "Tb3": numbered trombones (the tuba is then "Tba")
         tbn = [e for e in instruments if e["name"] == "Trombone"]
@@ -1225,6 +1227,35 @@ def _match_instrument(label: str, instruments=None):
     if best is not None and best["name"] == "Timpani" and len(nums) > 1 and nums == list(range(1, len(nums) + 1)):
         nums = []   # "3 Timbales": number of drums, a single timpanist
     return best, ton, nums
+
+
+def _one_letter_off(base: str, instruments):
+    """Full name with one letter misread by the OCR ("Grosse calsse", "Flâte"): each word equal to
+    the word of a dictionary name, except one letter in words of at least 5 letters (initial kept).
+    Only when a single instrument matches."""
+    a = _tokens(base)
+    if not a or sum(len(w) for w in a) < 5:
+        return None
+
+    def close(x, y):
+        if x == y:
+            return 0
+        if len(x) != len(y) or len(x) < 5 or x[0] != y[0]:
+            return None
+        diff = sum(1 for p, q in zip(x, y) if p != q)
+        return diff if diff == 1 else None
+    found = []
+    for ins in instruments:
+        for nm in label_names(ins):
+            b = _tokens(parse_label(nm)[0])
+            if len(b) != len(a):
+                continue
+            ds = [close(x, y) for x, y in zip(a, b)]
+            if all(d is not None for d in ds) and sum(ds) == 1:
+                if all(f is not ins for f in found):
+                    found.append(ins)
+                break
+    return found[0] if len(found) == 1 else None
 
 
 _OCR_SUBS = [(r"\bGd[oa]s\b", "Gdes"), (r"(?i)^[BR][o0][nDdg][sg]\.?$", "Bons"), (r"^romp\b", "Tromp"),

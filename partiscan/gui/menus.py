@@ -274,6 +274,9 @@ def fill_barline(w, m):
     header(m, "Style de la barre de fin")
     for text, style in BARLINE_STYLES:
         sym(w._act(m, text, lambda _=False, s=style: w.run(ed.set_barline, s)), "bar", style)
+    header(m, "Mouvements")
+    w._act(m, "Changement de mouvement ici…", w.insert_movement)
+    w._act(m, "Supprimer le changement de mouvement", w.remove_movement)
 
 
 def fill_staff_groups(w, m):

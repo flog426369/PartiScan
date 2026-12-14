@@ -249,7 +249,7 @@ désigne les pages sur lesquelles agissent les outils. Glissez une miniature pou
 l'avancement s'affiche sur chaque miniature ; une pastille indique le nombre de mesures à vérifier.</li>
 <li><b>La barre du mode</b> : annuler / rétablir, actions du mode, compteur des points à vérifier, et un bouton vers l'étape suivante.</li>
 <li><b>La recherche</b> (en haut à droite) : tapez un numéro de mesure, une page, une partie ou le nom d'une commande pour y aller directement.</li>
-<li><b>Les notifications</b> : bulles en bas à droite de la fenêtre ; le bouton <b>Détails</b> ouvre le compte rendu complet (remarques de la reconnaissance, comparaison avec les parties séparées, conformité du fichier exporté).</li>
+<li><b>Les notifications</b> : bulles en bas à gauche de la fenêtre ; le bouton <b>Détails</b> ouvre le compte rendu complet (remarques de la reconnaissance, comparaison avec les parties séparées, conformité du fichier exporté).</li>
 </ul>
 <h2>Thème et langue</h2>
 <p><span class="menu">Préférences ▸ Général ▸ Interface</span> : thème clair ou sombre, couleur principale, langue
@@ -338,7 +338,7 @@ le premier groupe est nommé « solo ».</li>
 <ul>
 <li>Clic droit sur le nom d'une portée ▸ <b>Réaffecter</b> : choisissez le bon instrument. PartiScan retient le nom lu devant
 cette portée pour les pages suivantes (par exemple « Vons » → Violon).</li>
-<li>Une portée oubliée s'ajoute (« Ajouter une portée ») ; une portée détectée à tort se retire par clic droit.</li>
+<li>Une portée oubliée s'ajoute (« Ajouter une portée » ; l'outil reste actif pour en tracer plusieurs, Échap pour terminer) ; une portée détectée à tort se retire par clic droit.</li>
 <li>La zone <b>À vérifier</b> liste les points à confirmer (instrument incertain, portée douteuse) ;
 <kbd>F8</kbd> et <kbd>Maj</kbd>+<kbd>F8</kbd> passent de l'un à l'autre.</li>
 <li>Quand une page vous paraît juste, marquez-la <b>vérifiée</b> : le « ? » violet disparaît.</li>
@@ -445,6 +445,7 @@ point d'orgue, barres et reprises, voltas, textes, mesures. Une palette peut êt
 <li>Une liaison ou un soufflet sélectionné montre deux <b>poignées</b> à faire glisser ;
 <kbd>Alt</kbd>+<kbd>Maj</kbd>+<kbd>←</kbd> <kbd>→</kbd> l'allonge ou le raccourcit d'une note.</li>
 <li>Clé, armure, chiffrage : double-clic pour modifier ; <kbd>Suppr</kbd> retire un changement en cours de morceau.</li>
+<li><b>Changement de ton d'instrument</b> (cors, trompettes naturels : « in Mi », puis « in Fa ») : palette des armures ▸ <b>Changement de ton d'instrument…</b> sur la mesure où il a lieu. Les tons de l'instrument se déclarent dans la fenêtre Instrument (clic droit sur son nom), chacun avec ou sans armure. L'armure écrite suit le ton (même tonalité réelle), l'indication s'inscrit au-dessus de la portée et l'export MusicXML écrit la nouvelle transposition. Pour un instrument jamais écrit avec une armure (cuivres), cochez <b>Toujours écrit sans armure</b> dans la fenêtre Instrument : la tonalité reste prise en compte, toutes les altérations s'écrivent devant les notes.</li>
 <li>Repère (lettre ou chiffre encadré) : dans un conducteur, il est placé sur la portée du haut seulement.</li>
 <li>Forme de tête (croix, losange…) et glissando : clic droit sur la note.</li>
 </ul>
@@ -487,6 +488,8 @@ une altération oubliée ou une octave fausse.</p>
 <p>En haut, une carte rappelle le titre, le nombre de mesures justes et celles qui restent à vérifier (un clic vous ramène aux corrections).</p>
 <h2>Parties exportées</h2>
 <p>Pour un conducteur : tout le conducteur, ou une sélection de parties, ou un fichier par partie.</p>
+<h2>Mouvements</h2>
+<p>Une œuvre en plusieurs mouvements peut être exportée en un fichier par mouvement, ou en un seul fichier avec le titre de chaque mouvement. Le plus simple est de les poser dans la partition : sélectionnez la barre qui précède le mouvement puis <span class="menu">Notation ▸ Barre de mesure ▸ Changement de mouvement ici…</span> (ou clic droit sur la barre, ou bouton Barres de mesure de la barre d'outils de droite) et donnez son titre. Une double barre est ajoutée et le titre s'affiche au-dessus de la partition ; cliquez dessus puis <kbd>Suppr</kbd> pour le retirer (la mesure redevient normale). Dès qu'un changement de mouvement est posé, la liste des mouvements du mode Export suit la partition : seules les mesures ne s'y modifient plus, les titres restent modifiables par double-clic.</p>
 <h2>Options du fichier</h2>
 <ul>
 <li><b>Compléter les mesures incomplètes</b> par des silences.</li>
@@ -607,7 +610,7 @@ Les pages sont listées à gauche de la fenêtre.</p>
 </table>
 
 <h2>Saisie et raccourcis</h2>
-<p>Choisissez un <b>modèle</b> (MuseScore, Dorico ou Sibelius) puis « Appliquer le modèle » ; chaque raccourci reste modifiable
+<p>Choisissez un <b>modèle</b> (MuseScore, Dorico ou Sibelius) puis « Rétablir les raccourcis du modèle » (le même bouton remet les raccourcis d'origine) ; chaque raccourci reste modifiable
 dans la liste. Les lettres A à G, les flèches et Échap restent fixes. Un raccourci se change aussi par clic droit sur une
 commande de menu ou un bouton de palette. Voir <a href="#raccourcis">Raccourcis clavier</a>.</p>
 
@@ -704,6 +707,7 @@ l'apprentissage entre ordinateurs (fichier <code>.pslearn</code>), de réinitial
 <tr><td>N-olets</td><td>Ctrl+2, Ctrl+3…</td><td>Ctrl+2, Ctrl+3…</td></tr>
 <tr><td>Accent / staccato</td><td>Maj+V / Maj+S</td><td>/ / *</td></tr>
 <tr><td>Voix 1 à 4</td><td>Ctrl+Alt+1…4</td><td>Alt+1…4</td></tr>
+<tr><td>Mode insertion : saisir dans la voix 2, sous la note sélectionnée (même touche : retour à la voix 1 ; Maj+V avec le modèle Dorico)</td><td>Alt+Maj+V</td><td>Maj+V</td></tr>
 <tr><td>Paroles</td><td>Ctrl+L</td><td>Ctrl+L</td></tr>
 </table>
 <h2>Communs à tous les modèles</h2>

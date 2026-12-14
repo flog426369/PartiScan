@@ -283,9 +283,113 @@ def ask_info(parent, score, project_type: str = "", detected: str = "", note: st
     return None
 
 
-def ask_part(parent, name: str, chromatic: int, diatonic: int):
+def _tone_text(key: str, octave: int) -> str:
+    from ..i18n_instruments import ui_key
+    from ..i18n import tr as _tr_
+    return ui_key(key) + (f" ({_tr_('octave')} {int(octave):+d})" if octave else "")
+
+
+def _pick_tone(parent, key: str = "F", octave: int = 0):
+    """Key and octave of transposition of an instrument (horn in F, in E…). Returns (key, octave) or
+    None."""
+    from PySide6.QtWidgets import QComboBox, QSpinBox
+    from .. import dictionaries as dic
+    from ..i18n_instruments import ui_key
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Ton de l'instrument")
+    form = QFormLayout(dlg)
+    ton = QComboBox()
+    for t_ in dic.TRANSPOSING_KEYS:
+        ton.addItem(ui_key(t_), t_)
+    ton.setCurrentIndex(max(0, ton.findData(key)))
+    octv = QSpinBox()
+    octv.setRange(-3, 3)
+    octv.setValue(int(octave))
+    form.addRow("Instrument en :", ton)
+    form.addRow("Octave de transposition :", octv)
+    form.addRow(_buttons(dlg))
+    if dlg.exec() != QDialog.Accepted:
+        return None
+    return ton.currentData() or "C", octv.value()
+
+
+def ask_tone(parent, tones: list, current: dict, always_no_key: bool = False):
+    """Change of key of the instrument at the selected measure: one of the keys of the instrument
+    (or another one), written with or without a key signature. tones: [{"key", "octave",
+    "no_key"}] (the starting key first). Returns (key, octave, no_key) or None."""
+    from PySide6.QtWidgets import QComboBox, QLabel, QPushButton
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Changement de ton d'instrument")
+    form = QFormLayout(dlg)
+    intro = QLabel("À partir de cette mesure, l'instrument (et ses portées divisi) joue dans le ton choisi : "
+                   "l'armure écrite suit (même tonalité réelle), et « in Fa »… s'inscrit au-dessus de la portée.")
+    intro.setWordWrap(True)
+    form.addRow(intro)
+    box = QComboBox()
+    items = [dict(t) for t in tones]
+
+    def fill(sel=None):
+        box.blockSignals(True)
+        box.clear()
+        for k, t in enumerate(items):
+            txt = _tone_text(t["key"], t["octave"])
+            if k == 0:
+                from ..i18n import tr as _tr_
+                txt += f" — {_tr_('ton de départ')}"
+            box.addItem(txt, k)
+        box.blockSignals(False)
+        if sel is not None:
+            box.setCurrentIndex(sel)
+    fill()
+    cur = next((k for k, t in enumerate(items) if t["key"] == current.get("key")
+                and int(t["octave"]) == int(current.get("octave", 0))), 0)
+    # proposed: the next key after the one in force
+    box.setCurrentIndex((cur + 1) % len(items) if len(items) > 1 else 0)
+    form.addRow("Ton :", box)
+    other = QPushButton("Autre ton…")
+    form.addRow("", other)
+    nk = QCheckBox("Écrit sans armure (altérations devant les notes)")
+    nk.setToolTip("Cors et trompettes naturels : souvent écrits sans altération à la clé, selon le contexte. "
+                  "Le réglage vaut pour ce ton dans toute la pièce.")
+    form.addRow("", nk)
+
+    if always_no_key:
+        # instrument always written without a key signature (Instrument window)
+        nk.setChecked(True)
+        nk.setEnabled(False)
+
+    def sync(_=None):
+        k = box.currentData()
+        if k is not None and 0 <= k < len(items) and not always_no_key:
+            nk.setChecked(bool(items[k].get("no_key")))
+    box.currentIndexChanged.connect(sync)
+    sync()
+
+    def add_other():
+        r = _pick_tone(dlg)
+        if not r:
+            return
+        for k, t in enumerate(items):
+            if t["key"] == r[0] and int(t["octave"]) == r[1]:
+                box.setCurrentIndex(k)
+                return
+        items.append({"key": r[0], "octave": r[1], "no_key": False})
+        fill(len(items) - 1)
+        sync()
+    other.clicked.connect(add_other)
+    form.addRow(_buttons(dlg))
+    if dlg.exec() != QDialog.Accepted:
+        return None
+    t = items[box.currentData() or 0]
+    return t["key"], int(t["octave"]), (None if always_no_key else nk.isChecked())
+
+
+def ask_part(parent, name: str, chromatic: int, diatonic: int, label: str = "", tones: list | None = None,
+             no_key: bool = False):
     """Instrument of a staff: displayed name, dictionary instrument (which gives the
-    transposition), key and octave. Returns (name, semitones, steps) or None."""
+    transposition), key and octave, a free label (opera character…), the keys of the instrument in
+    the piece (natural horns…) and whether it is always written without a key signature. Returns
+    (name, semitones, steps, label, tones, no_key) or None."""
     from PySide6.QtWidgets import QComboBox, QLabel, QSpinBox
     from .. import dictionaries as dic
     from .layout_dialogs import describe_transposition
@@ -295,6 +399,12 @@ def ask_part(parent, name: str, chromatic: int, diatonic: int):
     le = QLineEdit(name)
     le.setMinimumWidth(300)
     form.addRow("Nom affiché :", le)
+    lab = QLineEdit(label or "")
+    lab.setPlaceholderText("vide : nom de l'instrument")
+    lab.setToolTip("Libellé affiché devant la portée et exporté à la place du nom de l'instrument "
+                   "(personnage d'opéra, rôle, soliste…). L'instrument reste celui du nom ci-dessus "
+                   "(transposition, tessiture, règles).")
+    form.addRow("Libellé personnalisé :", lab)
     instruments = dic.load().get("instruments", [])
     from .instrument_picker import InstrumentCombo
     ins_box = InstrumentCombo()
@@ -318,10 +428,83 @@ def ask_part(parent, name: str, chromatic: int, diatonic: int):
     info = QLabel()
     info.setStyleSheet("color:#555;")
     form.addRow("", info)
+    nk_all = QCheckBox("Toujours écrit sans armure (altérations devant les notes)")
+    nk_all.setToolTip("Cors, trompettes et autres cuivres écrits sans altération à la clé : la tonalité reste "
+                      "prise en compte, mais toutes les altérations sont écrites devant les notes, sur toute la pièce.")
+    nk_all.setChecked(bool(no_key))
+    form.addRow("", nk_all)
+    # keys of the instrument in the piece (natural horns, trumpets: in E, then in F…)
+    from PySide6.QtWidgets import QHBoxLayout, QListWidget, QListWidgetItem, QPushButton, QWidget
+    from PySide6.QtCore import Qt as _Qt
+    tl = QListWidget()
+    tl.setMaximumHeight(110)
+    tl.setToolTip("Tons dans lesquels l'instrument joue au cours de la pièce (le premier : ton de départ, "
+                  "réglé ci-dessus). Case cochée : ce ton est écrit sans armure. Le changement se place "
+                  "sur une mesure avec « Changement de ton d'instrument » (palette des armures).")
+    start = (tones or [{}])[0] if tones else {}
+
+    def add_item(key_, octv_, no_key_):
+        it = QListWidgetItem(_tone_text(key_, octv_))
+        it.setData(_Qt.UserRole, (key_, int(octv_)))
+        it.setFlags(it.flags() | _Qt.ItemIsUserCheckable)
+        it.setCheckState(_Qt.Checked if no_key_ else _Qt.Unchecked)
+        tl.addItem(it)
+        return it
+    add_item(cur[0], cur[1], bool(start.get("no_key")))
+    for t in (tones or [])[1:]:
+        add_item(t.get("key", "C"), int(t.get("octave", 0) or 0), bool(t.get("no_key")))
+    row = QWidget()
+    rl = QHBoxLayout(row)
+    rl.setContentsMargins(0, 0, 0, 0)
+    b_add = QPushButton("Ajouter un ton…")
+    b_del = QPushButton("Retirer")
+    rl.addWidget(b_add)
+    rl.addWidget(b_del)
+    rl.addStretch(1)
+    form.addRow("Tons dans la pièce :", tl)
+    form.addRow("", row)
+    hint = QLabel("Case cochée : ton écrit sans armure.")
+    hint.setStyleSheet("color:#555;")
+    form.addRow("", hint)
+
+    def on_all(_=None):
+        # always without a key signature: the setting of each key no longer matters
+        hint.setVisible(not nk_all.isChecked())
+        for k in range(tl.count()):
+            it = tl.item(k)
+            fl = it.flags()
+            it.setFlags(fl & ~_Qt.ItemIsUserCheckable if nk_all.isChecked() else fl | _Qt.ItemIsUserCheckable)
+    nk_all.toggled.connect(on_all)
+    on_all()
+
+    def on_add():
+        r = _pick_tone(dlg)
+        if not r:
+            return
+        if any(tl.item(k).data(_Qt.UserRole) == (r[0], r[1]) for k in range(tl.count())):
+            return
+        add_item(r[0], r[1], False)
+        on_all()
+    b_add.clicked.connect(on_add)
+
+    def on_del():
+        k = tl.currentRow()
+        if k > 0:   # the starting key stays (it is chosen above)
+            tl.takeItem(k)
+    b_del.clicked.connect(on_del)
+
+    def sync_start():
+        it = tl.item(0)
+        key_, octv_ = ton.currentData() or "C", octv.value()
+        it.setData(_Qt.UserRole, (key_, octv_))
+        it.setText(_tone_text(key_, octv_))
 
     def upd():
         c, _ = dic.transposition_of(ton.currentData() or "C", octv.value())
-        info.setText("L'écrit " + describe_transposition(c) + " (les notes écrites ne changent pas).")
+        from ..i18n import tr as _tr_
+        # (sentence put together: each piece translated, the whole is not in the catalogue)
+        info.setText(f"{_tr_("L'écrit")} {_tr_(describe_transposition(c))} "
+                     f"{_tr_('(les notes écrites ne changent pas).')}")
 
     def on_ins(_):
         ins = ins_box.currentData()
@@ -332,8 +515,8 @@ def ask_part(parent, name: str, chromatic: int, diatonic: int):
                 num = " ".join(str(n) for n in dic.parse_label(name)[2]) if name else ""
                 le.setText(f"{dic.display_name(ins['name'])} {num}".strip())
     ins_box.currentIndexChanged.connect(on_ins)
-    ton.currentIndexChanged.connect(lambda _: upd())
-    octv.valueChanged.connect(lambda _: upd())
+    ton.currentIndexChanged.connect(lambda _: (upd(), sync_start()))
+    octv.valueChanged.connect(lambda _: (upd(), sync_start()))
     match = dic.match_instrument(name)[0] if name else None
     if match is not None:
         i = next((k for k in range(ins_box.count()) if (ins_box.itemData(k) or {}).get("name") == match["name"]), -1)
@@ -346,7 +529,14 @@ def ask_part(parent, name: str, chromatic: int, diatonic: int):
     if dlg.exec() != QDialog.Accepted:
         return None
     c, d = dic.transposition_of(ton.currentData() or "C", octv.value())
-    return le.text().strip() or name, c, d
+    sync_start()
+    out_tones = []
+    for k in range(tl.count()):
+        key_, octv_ = tl.item(k).data(_Qt.UserRole)
+        out_tones.append({"key": key_, "octave": int(octv_), "no_key": tl.item(k).checkState() == _Qt.Checked})
+    if len(out_tones) == 1 and not out_tones[0]["no_key"]:
+        out_tones = []   # a single key, with a key signature: nothing to keep
+    return le.text().strip() or name, c, d, lab.text().strip(), out_tones, nk_all.isChecked()
 
 
 def ask_start(parent, time, pickup, time_missing: bool, first_q: str = "", expected_q: str = ""):

@@ -249,7 +249,7 @@ indica las páginas sobre las que actúan las herramientas. Arrastre una miniatu
 el avance se muestra en cada miniatura; una insignia indica el número de compases por revisar.</li>
 <li><b>La barra del modo</b>: deshacer / rehacer, acciones del modo, contador de puntos por revisar y un botón hacia la etapa siguiente.</li>
 <li><b>La búsqueda</b> (arriba a la derecha): escriba un número de compás, una página, una parte o el nombre de un comando para ir directamente.</li>
-<li><b>Las notificaciones</b>: burbujas abajo a la derecha de la ventana; el botón <b>Detalles</b> abre el informe completo (observaciones del reconocimiento, comparación con las partes separadas, conformidad del archivo exportado).</li>
+<li><b>Las notificaciones</b>: burbujas abajo a la izquierda de la ventana; el botón <b>Detalles</b> abre el informe completo (observaciones del reconocimiento, comparación con las partes separadas, conformidad del archivo exportado).</li>
 </ul>
 <h2>Tema e idioma</h2>
 <p><span class="menu">Preferencias ▸ General ▸ Interfaz</span>: tema claro u oscuro, color principal, idioma
@@ -339,7 +339,7 @@ el primer grupo recibe el nombre «solo».</li>
 <ul>
 <li>Clic derecho en el nombre de un pentagrama ▸ <b>Reasignar</b>: elija el instrumento correcto. PartiScan recuerda el nombre leído delante de
 ese pentagrama para las páginas siguientes (por ejemplo «Vons» → Violín).</li>
-<li>Un pentagrama no detectado se añade (<span class="menu">Reconocimiento ▸ Añadir un pentagrama no detectado</span>); uno detectado por error se quita con el clic derecho.</li>
+<li>Un pentagrama no detectado se añade (<span class="menu">Reconocimiento ▸ Añadir un pentagrama no detectado</span>; la herramienta sigue activa para trazar varios, Esc para terminar); uno detectado por error se quita con el clic derecho.</li>
 <li>La zona <b>Por revisar</b> enumera los puntos que hay que confirmar (instrumento dudoso, pentagrama dudoso);
 <kbd>F8</kbd> y <kbd>Mayús</kbd>+<kbd>F8</kbd> pasan de uno a otro.</li>
 <li>Cuando una página le parezca correcta, márquela como <b>revisada</b>: el «?» violeta desaparece.</li>
@@ -448,6 +448,7 @@ calderón, barras y repeticiones, casillas de repetición, textos, compases. Una
 <li>Una ligadura o un regulador seleccionado muestra dos <b>tiradores</b> que se pueden arrastrar;
 <kbd>Alt</kbd>+<kbd>Mayús</kbd>+<kbd>←</kbd> <kbd>→</kbd> lo alarga o lo acorta una nota.</li>
 <li>Clave, armadura, compás: doble clic para modificar; <kbd>Supr</kbd> quita un cambio en mitad de la obra.</li>
+<li><b>Cambio de tono del instrumento</b> (trompas y trompetas naturales: «in Mi», luego «in Fa»): paleta de armaduras ▸ <b>Cambio de tono del instrumento…</b> en el compás donde ocurre. Los tonos del instrumento se declaran en la ventana Instrumento (clic derecho en su nombre), cada uno con o sin armadura. La armadura escrita sigue el tono (misma tonalidad real), la indicación se escribe encima del pentagrama y la exportación MusicXML escribe la nueva transposición. Para un instrumento que nunca se escribe con armadura (metales), marque <b>Siempre escrito sin armadura</b> en la ventana Instrumento: la tonalidad se sigue teniendo en cuenta y todas las alteraciones se escriben delante de las notas.</li>
 <li>Letra de ensayo (letra o número enmarcado): en una partitura general, solo se coloca en el pentagrama superior.</li>
 <li>Forma de cabeza (cruz, rombo…) y glissando: clic derecho en la nota.</li>
 </ul>
@@ -490,6 +491,8 @@ una alteración olvidada o una octava errónea.</p>
 <p>Arriba, una tarjeta recuerda el título, el número de compases correctos y los que quedan por revisar (un clic le devuelve a las correcciones).</p>
 <h2>Partes exportadas</h2>
 <p>En una partitura general: toda la partitura, una selección de partes o un archivo por parte.</p>
+<h2>Movimientos</h2>
+<p>Una obra en varios movimientos puede exportarse en un archivo por movimiento, o en un solo archivo con el título de cada movimiento. Lo más sencillo es colocarlos en la partitura: seleccione la barra anterior al movimiento y luego <span class="menu">Notación ▸ Barra de compás ▸ Cambio de movimiento aquí…</span> (o clic derecho en la barra, o botón Barras de compás de la barra de herramientas derecha) e indique su título. Se añade una doble barra y el título aparece encima de la partitura; haga clic en él y luego <kbd>Supr</kbd> para quitarlo (el compás vuelve a ser normal). En cuanto hay un cambio de movimiento, la lista de movimientos del modo Exportar sigue la partitura: los compases solo se modifican allí, los títulos siguen pudiéndose cambiar con doble clic.</p>
 <h2>Opciones del archivo</h2>
 <ul>
 <li><b>Completar los compases incompletos</b> con silencios.</li>
@@ -610,7 +613,7 @@ Las páginas aparecen a la izquierda de la ventana.</p>
 </table>
 
 <h2>Entrada y atajos</h2>
-<p>Elija un <b>modelo</b> (MuseScore, Dorico o Sibelius) y luego «Aplicar el modelo»; cada atajo sigue siendo modificable
+<p>Elija un <b>modelo</b> (MuseScore, Dorico o Sibelius) y luego «Restablecer los atajos del modelo» (el mismo botón restablece los atajos originales); cada atajo sigue siendo modificable
 en la lista. Las letras A a G, las flechas y Esc son fijas. Un atajo también se cambia con un clic derecho en un
 comando de menú o un botón de paleta. Vea <a href="#raccourcis">Atajos de teclado</a>.</p>
 
@@ -707,6 +710,7 @@ el aprendizaje entre ordenadores (archivo <code>.pslearn</code>), restablecer o 
 <tr><td>Grupos irregulares</td><td>Ctrl+2, Ctrl+3…</td><td>Ctrl+2, Ctrl+3…</td></tr>
 <tr><td>Acento / staccato</td><td>Mayús+V / Mayús+S</td><td>/ / *</td></tr>
 <tr><td>Voces 1 a 4</td><td>Ctrl+Alt+1…4</td><td>Alt+1…4</td></tr>
+<tr><td>Modo inserción: introducir en la voz 2, bajo la nota seleccionada (misma tecla: volver a la voz 1; Mayús+V con el modelo Dorico)</td><td>Alt+Mayús+V</td><td>Mayús+V</td></tr>
 <tr><td>Letra</td><td>Ctrl+L</td><td>Ctrl+L</td></tr>
 </table>
 <h2>Comunes a todos los modelos</h2>

@@ -48,6 +48,10 @@ def _direction_xml1(dr: Direction, with_ids: bool) -> str:
             return dyn + sub if sub_pos == "after" else sub + dyn
     elif dr.kind == "wedge":
         dt = f'<wedge type="{dr.value}" number="1"/>'
+    elif dr.kind == "movement":
+        if not with_ids:
+            return ""   # export: title of the movement (movement-title, or rehearsal mark in a single file)
+        dt = f'<words font-weight="bold" font-size="16">{escape(dr.value)}</words>'
     elif dr.kind == "rehearsal":
         dt = f'<rehearsal enclosure="rectangle">{escape(dr.value)}</rehearsal>'
     elif dr.kind == "segno":
@@ -237,10 +241,12 @@ def _tuplet_marks(events: list[Event]) -> dict[str, str]:
     return marks
 
 
-def _transpose_xml(part: Part) -> str:
-    c, d = part.transpose_chromatic, part.transpose_diatonic
+def _transpose_xml(part: Part, tr: tuple | None = None, force: bool = False) -> str:
+    """tr: (semitones, steps) in force (instrument changing key during the piece); force: written even
+    at concert pitch (return to an instrument in C)."""
+    c, d = tr if tr is not None else (part.transpose_chromatic, part.transpose_diatonic)
     if not c and not d:
-        return ""
+        return "<transpose><diatonic>0</diatonic><chromatic>0</chromatic></transpose>" if force else ""
     octv = int(c / 12)
     oc = f"<octave-change>{octv}</octave-change>" if octv else ""
     return f"<transpose><diatonic>{d - 7 * octv}</diatonic><chromatic>{c - 12 * octv}</chromatic>{oc}</transpose>"
@@ -255,7 +261,8 @@ def _clef_xml(c, number: int = 0) -> str:
 
 
 def _attributes_xml(m: Measure, first: bool, multi: int = 0, part: Part = None, style: str = "",
-                    staff_clefs: list = None, hide_time: bool = False, staff_shown: list = None) -> str:
+                    staff_clefs: list = None, hide_time: bool = False, staff_shown: list = None,
+                    transpose: tuple | None = None) -> str:
     """staff_clefs: multi-staff instrument, clef of each staff (None: unchanged);
     staff_shown: [(staff no. or 0, shown?)] — staff hidden or shown again from this system
     on (full score: staff absent from the original)."""
@@ -287,8 +294,9 @@ def _attributes_xml(m: Measure, first: bool, multi: int = 0, part: Part = None, 
     for n, on in sorted(shown.items()):
         num = f' number="{n}"' if n else ""
         parts.append(f'<staff-details{num} print-object="{"yes" if on else "no"}">{lines}</staff-details>')
-    if first and part is not None:
-        parts.append(_transpose_xml(part))
+    if part is not None and (first or transpose is not None):
+        # transposition of the part, and its change with the key of the instrument (horn in E → in F)
+        parts.append(_transpose_xml(part, transpose, force=not first))
     if multi > 1:
         parts.append(f"<measure-style><multiple-rest>{multi}</multiple-rest></measure-style>")
     if style:
@@ -606,9 +614,21 @@ def measure_xml(score: Score, part: Part, mi: int, with_ids: bool = True, layout
                      if mi in _SHOWN[0].get(id(sp), {})]
         else:
             shown = [(0, _SHOWN[0][id(part)][mi])] if mi in _SHOWN[0].get(id(part), {}) else []
+        from . import tones as _T
+        tr = None
+        tone_change = bool(part.measures[mi].tone) and mi > first_index and _T.has_changes(part)
+        if _T.has_changes(part) and (mi == first_index or tone_change):
+            tr = _T.transposition_at(part, mi)
         out.append(_attributes_xml(m, mi == first_index, span, part, _repeat_style(part, mi, first_index),
                                    staff_clefs=clefs, staff_shown=shown,
-                                   hide_time=0 < mi == first_index and part.measures[mi].time is None))
+                                   hide_time=0 < mi == first_index and part.measures[mi].time is None,
+                                   transpose=tr if (tone_change or (mi == first_index and tr is not None)) else None))
+        if tone_change:
+            # change of key of the instrument: indication above the staff, and instrument change (MusicXML 4.0)
+            t = _T.tone_at(part, mi)
+            out.append(f'<direction placement="above"><direction-type><words>{escape(_T.change_text(t, "fr" if with_ids else EXPORT_OPTIONS.get("names", "fr")))}'
+                       f'</words></direction-type><sound><instrument-change id="{part.id}-I1"/></sound>'
+                       '</direction>')
     ev_ids = {e.id for e in m.events}
     dirs_before: dict = {}
     dirs_after: dict = {}
@@ -878,16 +898,20 @@ def _to_musicxml(score: Score, with_ids: bool, layout: bool, credits: bool, meas
                 nm = f"<group-name>{escape(g.name)}</group-name>" if g.name else ""
                 h.append(f'<part-group type="start" number="{n + 1}">{nm}<group-symbol>{g.symbol}</group-symbol>'
                          f'<group-barline>{"yes" if g.barline else "no"}</group-barline></part-group>')
-        name = _staves_name(score, k, merged[k]) if k in merged else p.full_name()
-        if not with_ids:
-            name = _export_name(name)   # export: language chosen for the instrument names
+        custom = (getattr(p, "display_label", "") or "").strip()
+        name = custom or (_staves_name(score, k, merged[k]) if k in merged else p.full_name())
+        if not with_ids and not custom:
+            name = _export_name(name)   # export: language chosen for the instrument names (not a custom label)
         # display in PartiScan (ids): name on all systems, to see it and right-click it (reassignment) even
         # without an abbreviation (full score only: a separate part has its name on the first system only)
         conductor = getattr(score, "kind", "") == "score" and len(score.parts) > 1
         ab = p.abbreviation or (name if with_ids and conductor else "")
         abbr = f"<part-abbreviation>{escape(ab)}</part-abbreviation>" if ab else ""
         if k not in inner:
-            h.append(f'<score-part id="{p.id}"><part-name>{escape(name)}</part-name>{abbr}</score-part>')
+            from .tones import has_changes as _has_tones
+            inst = (f'<score-instrument id="{p.id}-I1"><instrument-name>{escape(name)}</instrument-name>'
+                    '</score-instrument>') if _has_tones(p) else ""
+            h.append(f'<score-part id="{p.id}"><part-name>{escape(name)}</part-name>{abbr}{inst}</score-part>')
         for n in sorted((n for n, (a, b, g) in enumerate(spans) if b == k), key=lambda n: -spans[n][0]):
             h.append(f'<part-group type="stop" number="{n + 1}"/>')
     h.append("</part-list>")
@@ -1064,10 +1088,34 @@ def regularize_measures(score: Score, pad: bool = True, trim: bool = True) -> in
     return fixed
 
 
+def drop_restated_attributes(score: Score) -> None:
+    """Clef or key signature identical to the one already in force (restated at the start of a
+    system or a page by the reading): not written again in the file."""
+    for part in score.parts:
+        clef, key = None, None
+        for k, m in enumerate(part.measures):
+            if m.clef is not None:
+                if k > 0 and clef is not None and m.clef == clef:
+                    m.clef = None
+                else:
+                    clef = m.clef
+            if m.key is not None:
+                if k > 0 and key is not None and m.key == key and not m.tone:
+                    m.key = None
+                else:
+                    key = m.key
+            for e in m.events:   # clef change in the middle of the measure
+                if getattr(e, "clef", None) is not None:
+                    clef = e.clef
+
+
 def prepare_export(score: Score) -> Score:
     """Score as it is written in the file (export options applied)."""
     import copy
     sc = copy.deepcopy(score)
+    from .tones import clear_percussion_keys
+    clear_percussion_keys(sc)      # never a key signature under a percussion clef
+    drop_restated_attributes(sc)   # never the same clef / key signature written twice
     from .conductor_rules import unify_barlines
     unify_barlines(sc)  # same barlines on all staves
     from .slurs import clean_slurs

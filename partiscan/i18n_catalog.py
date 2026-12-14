@@ -34,6 +34,8 @@ Anacrouse : la première mesure est incomplète (numérotée 0)|Pickup: the firs
 Annulation…|Cancelling…|Abbruch…|Cancelando…
 Annuler|Cancel|Abbrechen|Cancelar
 Appliquer le modèle|Apply preset|Vorlage anwenden|Aplicar el modelo
+Rétablir les raccourcis du modèle|Reset to the preset's shortcuts|Kürzel der Vorlage wiederherstellen|Restablecer los atajos del modelo
+Remet tous les raccourcis de la liste à ceux du modèle choisi (vos modifications sont effacées). Cliquez sur OK pour enregistrer.|Resets every shortcut in the list to those of the chosen preset (your changes are cleared). Click OK to save.|Setzt alle Kürzel der Liste auf die der gewählten Vorlage zurück (Ihre Änderungen werden gelöscht). Zum Speichern auf OK klicken.|Restablece todos los atajos de la lista a los del modelo elegido (sus cambios se borran). Pulse Aceptar para guardar.
 Appliquer les règles de cohérence à la partition|Apply consistency rules to the score|Konsistenzregeln auf die Partitur anwenden|Aplicar las reglas de coherencia a la partitura
 Appliquer à :|Apply to:|Anwenden auf:|Aplicar a:
 Appliquer à toutes les parties|Apply to all parts|Auf alle Stimmen anwenden|Aplicar a todas las partes
@@ -180,6 +182,7 @@ Mesures fausses|Incorrect measures|Fehlerhafte Takte|Compases erróneos
 Erreurs|Errors|Fehler|Errores
 Mixte (par défaut)|Mixed (default)|Gemischt (Standard)|Mixto (por defecto)
 Mode insertion|Insert mode|Einfügemodus|Modo inserción
+Mode Reconnaissance|Recognition mode|Erkennungsmodus|Modo Reconocimiento
 Mode insertion (saisie de notes)|Insert mode (note entry)|Einfügemodus (Noteneingabe)|Modo inserción (entrada de notas)
 Mode insertion : clic pour poser une note, ou clavier|Insert mode: click to place a note, or use the keyboard|Einfügemodus: Klick setzt eine Note, oder Tastatur|Modo inserción: clic para poner una nota, o teclado
 Modifier|Edit|Ändern|Modificar

@@ -166,6 +166,46 @@ class StaffOps:
         return part
 
 
+    def reorder_parts(self, roots: list) -> bool:
+        """Order of the instruments chosen in the instruments panel: roots = the parts (sections, not
+        their divisi staves) from top to bottom. Each divisi part follows its section; the parts not
+        named keep their place at the end. Returns True if the order changed."""
+        sc = self.score
+        cur = list(sc.parts)
+        if not roots or any(p not in cur for p in roots):
+            return False
+        placed, new = set(), []
+        for rp in roots:
+            if id(rp) in placed:
+                continue
+            new.append(rp)
+            placed.add(id(rp))
+            root = rp.full_name()
+            for p in cur:
+                if id(p) not in placed and p is not rp:
+                    r_, n_ = self.divisi_root(p.name)
+                    if n_ > 1 and r_ == root:
+                        new.append(p)
+                        placed.add(id(p))
+        new += [p for p in cur if id(p) not in placed]
+        if [id(p) for p in new] == [id(p) for p in cur]:
+            return False
+        # the systems are read on the first part (system and page breaks): the new first part takes those of
+        # the old one (a part created later, absent on the systems, may lack them)
+        old0, new0 = cur[0], new[0]
+        if new0 is not old0:
+            for a, b in zip(old0.measures, new0.measures):
+                b.new_system, b.new_page = a.new_system, a.new_page
+        sc.parts[:] = new
+        # staff groups (braces, brackets): bounds put back in top-to-bottom order
+        ids = [q.id for q in sc.parts]
+        for g in sc.staff_groups:
+            if g.first in ids and g.last in ids and ids.index(g.first) > ids.index(g.last):
+                g.first, g.last = g.last, g.first
+        self.selection = None
+        self.extra = []
+        return True
+
     # ------------------------------------------------- instruments of a system
     def system_staves(self, m0: int, m1: int) -> list[int]:
         """Parts visible on the system, from top to bottom (according to their position on the
@@ -283,6 +323,24 @@ class StaffOps:
                     m.clef = copy.deepcopy(clef)
                 if m.key is None and key is not None:
                     m.key = key
+        # clef and key signature written again although already in force on this staff: removed (otherwise
+        # shown again at the start of the system, with a courtesy clef and key signature at the end of the
+        # previous line)
+        for p in affected:
+            for i in (m0, nxt):
+                if i is None or i <= 0 or i >= len(p.measures):
+                    continue
+                m = p.measures[i]
+                own_clef, own_key = m.clef, m.key
+                m.clef, m.key = None, None
+                pclef, pkey, _ = sc.attributes_at(p, i)   # in force without them (clef changes inside the
+                m.clef, m.key = own_clef, own_key         # previous measure included)
+                if m.key is not None and m.key == pkey:
+                    m.key = None
+                if m.clef is not None and pclef is not None and \
+                        (m.clef.sign, m.clef.line, m.clef.octave_change) == \
+                        (pclef.sign, pclef.line, pclef.octave_change):
+                    m.clef = None
         if record:
             for p in affected:
                 self._finish(sc.parts.index(p), range(m0, len(p.measures)))

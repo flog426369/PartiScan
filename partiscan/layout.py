@@ -28,6 +28,9 @@ class PartSpec:
     clef: str = "G"
     labels: list = field(default_factory=list)
     lines: int = 0            # staff lines: 5, 2 or 1 (percussion); 0 = detection
+    display_label: str = ""   # custom label (opera character…), see Part.display_label
+    tones: list = field(default_factory=list)  # keys of the instrument in the piece, see Part.tones
+    no_key: bool = False      # always written without a key signature, see Part.no_key
 
     @property
     def players(self) -> list[int]:
@@ -260,11 +263,20 @@ def apply_specs(score, specs: list[PartSpec]) -> None:
         part.labels = list(sp.labels)
         if getattr(sp, "lines", 0) in (1, 2, 5):
             part.staff_lines = sp.lines
+        # options of the Instrument window chosen before the reading
+        if getattr(sp, "display_label", ""):
+            part.display_label = sp.display_label
+        if getattr(sp, "tones", None):
+            part.tones = [dict(t) for t in sp.tones]
+        if getattr(sp, "no_key", False):
+            part.no_key = True
 
 
 def specs_from_score(score) -> list[PartSpec]:
     return [PartSpec(name=p.name, number=p.number, instrument=p.instrument, instrument_key=p.instrument_key or "C",
-                     octave=p.octave, labels=list(p.labels), lines=getattr(p, "staff_lines", 5) or 5)
+                     octave=p.octave, labels=list(p.labels), lines=getattr(p, "staff_lines", 5) or 5,
+                     display_label=getattr(p, "display_label", "") or "", tones=[dict(t) for t in (p.tones or [])],
+                     no_key=bool(getattr(p, "no_key", False)))
             for p in score.parts]
 
 
@@ -281,6 +293,7 @@ def fix_concert_keys(score) -> int:
     written key signature of each part is recomputed. Corrects misread key signatures.
     Returns the number of key signatures corrected."""
     from .model import respell_measure
+    from . import tones as T
     parts = [p for p in score.parts if p.measures]
     if len(parts) < 2:
         return 0
@@ -290,14 +303,22 @@ def fix_concert_keys(score) -> int:
     for mi in range(n):
         votes = []
         for p in parts:
-            if mi < len(p.measures) and p.measures[mi].key is not None and not _is_unpitched(p):
-                votes.append(p.measures[mi].key - dic.key_shift(p.transpose_chromatic))
+            # change of key of the instrument (horn in E → in F): its key signature changes without a change
+            # of the concert key; a key written without a key signature does not vote
+            if mi < len(p.measures) and p.measures[mi].key is not None and not _is_unpitched(p) \
+                    and not p.measures[mi].tone and not T.no_key_at(p, mi):
+                votes.append(_norm(p.measures[mi].key - T.shift_at(p, mi)))
         if not votes:
             continue
-        if mi > 0 and len(votes) < 0.3 * len(parts):
+        # staves present on the system (full score with hidden staves: the absent parts, rests, do not see
+        # the key signature change and must not outvote it)
+        present = [p for p in parts if mi < len(p.measures) and p.measures[mi].bbox is not None
+                   and not _is_unpitched(p)]
+        base = len(present) if len(present) >= 2 else len(parts)
+        if mi > 0 and len(votes) < 0.3 * base:
             # key signature change seen on too few staves: reading error
             for p in parts:
-                if mi < len(p.measures) and p.measures[mi].key is not None:
+                if mi < len(p.measures) and p.measures[mi].key is not None and not p.measures[mi].tone:
                     p.measures[mi].key = None
                     fixed += 1
             continue
@@ -307,7 +328,7 @@ def fix_concert_keys(score) -> int:
         for p in parts:
             if mi >= len(p.measures):
                 continue
-            want = 0 if _is_unpitched(p) else _norm(concert + dic.key_shift(p.transpose_chromatic))
+            want = 0 if _is_unpitched(p) else T.written_key(p, mi, concert)
             m = p.measures[mi]
             prev = score.attributes_at(p, mi - 1)[1] if mi > 0 else None
             if m.key is None and prev == want:
@@ -334,7 +355,7 @@ def _infer_transpositions(score, parts) -> int:
     if os.environ.get("PS_NOINFERTRANS"):
         return 0
     base = [p.measures[0].key for p in parts if p.measures[0].key is not None and not _is_unpitched(p)
-            and p.transpose_chromatic == 0 and not _flexible(p)]
+            and p.transpose_chromatic == 0 and not _flexible(p) and not getattr(p, "no_key", False)]
     if len(base) < 3:
         return 0
     concert = max(set(base), key=base.count)
@@ -343,7 +364,9 @@ def _infer_transpositions(score, parts) -> int:
     n = 0
     for p in parts:
         k0 = p.measures[0].key
-        if k0 is None or _is_unpitched(p) or not _flexible(p):
+        if k0 is None or _is_unpitched(p) or not _flexible(p) or getattr(p, "tones", None) \
+                or getattr(p, "no_key", False):
+            # keys of the instrument chosen by the user (instrument changing key): kept
             continue
         if _norm(concert + dic.key_shift(p.transpose_chromatic)) == k0:
             continue

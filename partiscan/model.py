@@ -224,7 +224,7 @@ DIRECTION_KINDS = {
     "dynamic": "Nuance", "wedge": "Soufflet", "dyntext": "Nuance (texte)", "tempo": "Tempo",
     "technique": "Technique de jeu", "text": "Texte",
     "segno": "Segno", "coda": "Coda", "octave": "Ligne d'octave",
-    "rehearsal": "Repère",
+    "rehearsal": "Repère", "movement": "Mouvement",
 }
 
 
@@ -242,6 +242,7 @@ class Direction:
     tempo_type: str = ""       # tempos: "relative" / "gradual"
     bpm: int = 0
     bbox: Optional[BBox] = None
+    prev_bar: str = ""         # change of movement: barline before it when the double barline was added
 
     def label(self) -> str:
         if self.kind == "wedge":
@@ -268,6 +269,7 @@ class Measure:
     ending: str = ""      # volta (1st, 2nd ending measure…) starting here: "1", "2", "1, 2"
     ending_end: str = ""  # volta ending here: "stop" (closed bracket) or "discontinue" (open)
     repeat_bars: int = 0  # measure repeat (⁒ sign): repeats the previous measure (1) or the two previous ones (2)
+    tone: str = ""        # change of key of the instrument (horn in E → in F) from this measure: "F:0" (see tones.py)
     directions: list[Direction] = field(default_factory=list)
     bbox: Optional[BBox] = None
     staff_index: int = 0  # index of the staff on the page (for the overlay)
@@ -294,9 +296,21 @@ class Part:
     labels: list = field(default_factory=list)  # labels read on the pages
     staff_lines: int = 5        # 1: one-line percussion staff
     group: str = ""             # "several parts in sequence" project: group of pages read for this part
+    display_label: str = ""     # label chosen by the user (opera character, role…): shown and exported in
+    #                             place of the instrument name, which still gives the instrument
+    tones: list = field(default_factory=list)  # keys of the instrument used in the piece (horns, trumpets):
+    #                             [{"key": "E", "octave": -1, "no_key": True}…], the first one is the starting key
+    #                             (see tones.py); empty: a single key, with a key signature
+    no_key: bool = False        # instrument always written without a key signature (natural horns, brass):
+    #                             every accidental before the notes, whatever the key of the piece
 
     def full_name(self) -> str:
         return f"{self.name} {self.number}".strip() if self.number else self.name
+
+    def shown_name(self) -> str:
+        """Name shown in front of the staff and exported (part-name): the custom label, otherwise the
+        instrument name and number."""
+        return (self.display_label or "").strip() or self.full_name()
 
 
 @dataclass

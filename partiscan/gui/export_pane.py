@@ -340,6 +340,7 @@ class ExportPane2(ExportPane):
                              f"background:{c['base']};}}QPushButton:hover{{border-color:{_accent()};}}")
         mh.addWidget(addl)
         mh.addWidget(reml)
+        self._sec_buttons = (addl, reml)
         sl.addLayout(mh)
         self.sec_table = QTableWidget(0, 3)
         self.sec_table.setHorizontalHeaderLabels(["Titre", "De", "À"])
@@ -524,12 +525,14 @@ class ExportPane2(ExportPane):
             it = self.parts_lay.takeAt(0)
             w_ = it.widget() if it is not None else None
             if w_ is not None:
-                w_.setParent(None)
+                # (hidden, not detached: setParent(None) left each old row on screen for a moment as
+                # a small window of its own)
+                w_.hide()
                 w_.deleteLater()
         c = _colors()
         from .system_instruments import family_color
         for pi, q in enumerate(sc.parts):
-            row = QFrame()
+            row = QFrame(self.parts_box)
             row.setObjectName("prow")
             row.setStyleSheet(f"QFrame#prow{{border:1px solid {c['border']};border-radius:9px;}}")
             hl = QHBoxLayout(row)
@@ -547,7 +550,7 @@ class ExportPane2(ExportPane):
                 col = "#2093fe"
             dot.setStyleSheet(f"background:{col};border-radius:5px;")
             hl.addWidget(dot)
-            nm = QLabel(q.full_name() if hasattr(q, "full_name") else q.name)
+            nm = QLabel(q.shown_name() if hasattr(q, "shown_name") else q.name)
             nm.setStyleSheet("font-weight:600;")
             hl.addWidget(nm, 1)
             nb = self._bad_by_part.get(pi, 0) if hasattr(self, "_bad_by_part") else 0

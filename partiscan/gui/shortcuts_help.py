@@ -23,7 +23,7 @@ GROUPS = [
     ("N-olets", ["tuplet", "tup2", "tup3", "tup4", "tup5", "tup6", "tup7", "tup9"]),
     ("Liaisons, ornements, paroles", ["tie", "slur", "grace", "grace_appo", "gliss", "lyrics"]),
     ("Articulations et nuances", ["accent", "staccato", "tenuto", "marcato", "staccatissimo", "cresc", "dim"]),
-    ("Voix", ["voice1", "voice2", "voice3", "voice4", "swap_voices", "align_voices"]),
+    ("Voix", ["voice1", "voice2", "voice3", "voice4", "input_voice2", "swap_voices", "align_voices"]),
     ("Modification", ["octave_up", "octave_down", "edit", "flip", "note_left", "note_right", "rebeam", "copy", "cut", "paste", "delete",
                       "delete_rest"]),
     ("Mesures", ["mrepeat1", "mrepeat2", "line_break", "rehearsal"]),

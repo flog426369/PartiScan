@@ -2636,8 +2636,10 @@ def _stabilise_keys(parts: list[Part], together: bool = False) -> None:
                                          and parts[g].measures[mi - 1].barline_right in ("light-light", "light-heavy")
                                          for g in grp)
                     need = 1 if dbl else 2
-                    nxt = votes[i + 1:i + 1 + need]
-                    if len(nxt) < need and i + len(nxt) + 1 == len(sys_idx):
+                    # confirming systems: those where the staff was read (full score: a staff hidden on the
+                    # next systems neither confirms nor contradicts the change)
+                    nxt = [v for v in votes[i + 1:] if v][:need]
+                    if len(nxt) < need:
                         need = len(nxt)  # end of the score: what remains
                     # all staves agree, here and on the confirming systems
                     unanimous = all(x == k for x in votes[i]) and all(v and all(x == k for x in v) for v in nxt)
@@ -2816,6 +2818,16 @@ def _staff_measures(score: Score, part: Part, st_state: dict, r: StaffResult, pr
                 any(a - 0.5 * d <= kx < b for kx, _ in getattr(r, "key_changes", []))
             if (b - a < 5.0 * d and cour) or (b - a < 3.5 * d and types[i - 1] in ("light-light", "light-heavy")
                                               and not any(not e.is_rest for _, e in evs)):
+                break
+            # courtesy key and time signatures together (change of key and of time on the next system): wider,
+            # and the time signature is often not recognised (its digits read as a note). A sliver after the
+            # last barline, much narrower than the other measures, with a key change, a double barline or at
+            # most one "note": not a measure
+            widths = [bounds[j + 1] - bounds[j] for j in range(len(bounds) - 2)]
+            med = sorted(widths)[len(widths) // 2] if widths else 0.0
+            kcs = any(a - 0.5 * d <= kx < b for kx, _ in getattr(r, "key_changes", []))
+            if b - a < 8.0 * d and med and b - a < 0.4 * med \
+                    and (cour or kcs or types[i - 1] in ("light-light", "light-heavy") or len(evs) <= 1):
                 break
         m = Measure()
         top = float(staff.top(xm))

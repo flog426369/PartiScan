@@ -729,6 +729,7 @@ class MainWindow(QMainWindow):
         e.addSeparator()
         ev_ = e.addMenu("Voix")
         k(ev_, "swap_voices", "Inverser les voix 1 et 2", self.swap_voices)
+        k(ev_, "input_voice2", "Saisie dans la voix 2 (mode saisie)", self.toggle_input_voice)
         k(ev_, "align_voices", "Aligner deux notes de voix différentes", self.align_voices)
         k(e, "flip", "Inverser (hampe, position d'une indication)", lambda: self._edit_op(self.editor.flip))
         k(e, "note_left", "Déplacer la note vers la gauche", lambda: self.move_note(-1))
@@ -2921,6 +2922,14 @@ class MainWindow(QMainWindow):
             realigned = pr.align_pitches_to_written()
         except Exception:  # noqa: BLE001
             traceback.print_exc()
+        tone_keys = []
+        try:
+            # changes of key of the instrument (horn in E → in G): written key signature in line with the
+            # concert key signature (projects saved before the rule)
+            from .. import tones as _T
+            tone_keys = _T.fix_tone_keys(pr.score) + _T.clear_percussion_keys(pr.score)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
         if pr.is_parts() and getattr(pr.score, "rebuild_conductor", False):
             # rebuilt full score: parts realigned on their common markers
             try:
@@ -2934,6 +2943,9 @@ class MainWindow(QMainWindow):
         finally:
             self._finish_gauge(dlg)
         QTimer.singleShot(0, self._restore_ui_state)
+        if tone_keys:
+            self.project.modified = True
+            self._update_title()
         if realigned:
             self.project.modified = True
             self._update_title()
@@ -3126,6 +3138,8 @@ class MainWindow(QMainWindow):
                                        prepare_export, write_musicxml_text)
         ep = getattr(self, "export_pane", None)
         per_part = bool(ep is not None and ep.per_part.isChecked())
+        from .. import movements
+        movements.sync(self.project.score)   # changes of movement of the score: movements up to date
         sections = [dict(x) for x in (self.project.score.sections or [])]
         sec_files = bool(sections) and (ep is None or ep.sec_files.isChecked())
         check = True   # MusicXML compliance: checked at each export
@@ -3169,7 +3183,7 @@ class MainWindow(QMainWindow):
                 sub.parts = [prepared.parts[i] for i in g]
                 ids = {q.id for q in sub.parts}
                 sub.staff_groups = [x for x in prepared.staff_groups if x.first in ids and x.last in ids]
-                pname = prepared.parts[g[0]].full_name() if len(g) == 1 else \
+                pname = prepared.parts[g[0]].shown_name() if len(g) == 1 else \
                     _re.sub(r"\s+portée\s+\d+$", "", prepared.parts[g[0]].full_name())
             else:
                 sub, pname = prepared, ""
@@ -5150,6 +5164,10 @@ class MainWindow(QMainWindow):
                         idx.add(i)
         if idx:
             return range(min(idx), max(idx) + 1)
+        if page is not None and any(m.bbox is not None for p in sc.parts for m in p.measures):
+            # page without recognised measures (no staff found, not read yet): nothing engraved, instead
+            # of the first measures of the piece
+            return range(0, 0)
         if len(sc.parts) * n <= self.LARGE_SCORE:
             return None  # score without pages (imported MusicXML…): everything
         loc = self.editor.current()
@@ -5268,7 +5286,7 @@ class MainWindow(QMainWindow):
         n_meas = len(sc.parts[0].measures) if sc.parts else 0
         win = getattr(self, "_window", None)
         extrait = (f" — affichage des mesures {win.start + 1} à {win.stop} (page de l'original)"
-                   if win is not None else "")
+                   if win is not None and len(win) else "")
         self.keypad.set_summary(f"{len(sc.parts)} portée(s), {n_meas} mesure(s){extrait}")
         self.keypad.set_zoom(self.score_view.zoom)
 
@@ -5331,7 +5349,8 @@ class MainWindow(QMainWindow):
             part = sc.parts[pi]
             m = part.measures[mi]
             pg = f"{_tr('p.')} {m.bbox.page + 1} · " if m.bbox is not None else ""
-            name = _tr((part.abbreviation or part.name) if multi else (part.name or "Mesure"))
+            lbl_ = (getattr(part, "display_label", "") or "").strip()
+            name = lbl_ or _tr((part.abbreviation or part.name) if multi else (part.name or "Mesure"))
             if rows[(pi, mi)]:
                 old = self._issue_fixed.get((pi, mi), {})
                 data = dict(old, m=m.number, part=name, fixed=True,
@@ -5801,6 +5820,12 @@ class MainWindow(QMainWindow):
         menu.addSection(f"Barre de fin de la mesure {self.project.score.parts[pi].measures[mi].number}")
         self._act(menu, "Supprimer la barre (toutes les portées)\tSuppr", self.remove_selected_barline)
         self._act(menu, "Repère après la barre (lettre, chiffre, numéro de mesure)…", self.edit_rehearsal)
+        from .. import movements
+        if movements.at(self.project.score, mi + 1) is not None:
+            self._act(menu, "Titre du mouvement qui suit…", self.insert_movement)
+            self._act(menu, "Supprimer le changement de mouvement", self.remove_movement)
+        elif mi + 1 < len(self.project.score.parts[pi].measures):
+            self._act(menu, "Changement de mouvement après la barre…", self.insert_movement)
         menu.addSeparator()
         menu.addAction("Alt+clic sur une note : ajouter une barre après elle").setEnabled(False)
         self._popup(menu)
@@ -6053,6 +6078,14 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(f"{len(ids)} élément(s) sélectionné(s).", 3000)
         elif cmd == "groupedit":
             self.edit_staff_groups(int(arg))
+        elif cmd == "noteedit":
+            # double-click on a note or a rest: insert mode from it
+            if self.editor.locate(arg):
+                self.select(arg, scroll_score=False)
+                if not self.insert_mode:
+                    self.set_insert_mode(True)
+                else:
+                    self._update_caret()
         elif cmd == "headedit":
             self.edit_info()
         elif cmd == "mrestedit":
@@ -6093,6 +6126,8 @@ class MainWindow(QMainWindow):
                 and self._menu_shortcut(ev.keyCombination()):
             return   # (outside Corrections mode: single letters of the menus, Source mode tools)
         text = ev.text() if ev.text() and ev.text().isprintable() else ""
+        if text and not text.isascii() and mods & Qt.AltModifier:
+            text = ""   # macOS: Option changes the character (Option+= gives "≠"): the key itself is taken
         if self.handle_key(text or _qt_key_name(ev.key()), _qt_code(ev), bool(mods & Qt.ControlModifier),
                            bool(mods & Qt.ShiftModifier), bool(mods & Qt.AltModifier), qt_key=ev.key()):
             return
@@ -6288,6 +6323,8 @@ class MainWindow(QMainWindow):
         has_sel = bool(ed.selection) and ed.selection_valid()
         if act == "insert_mode":
             self.set_insert_mode(not self.insert_mode)
+        elif act == "input_voice2":
+            self.toggle_input_voice()
         elif act.startswith("dur_"):
             t = act[4:]
             if self.insert_mode:
@@ -6404,6 +6441,9 @@ class MainWindow(QMainWindow):
                 self.edit_selected_attribute()
             elif ed.selected_tuplet() is not None:
                 self._tuplet_menu()
+            elif not self.insert_mode and has_sel and ed.current() and ed.current()[2] is not None:
+                # note or rest selected: insert mode from it
+                self.set_insert_mode(True)
         elif act == "delete":
             self.delete_selection()
         elif act == "delete_rest":
@@ -7507,6 +7547,70 @@ class MainWindow(QMainWindow):
                 w_.setVisible(bool(entries))
 
     # ------------------------------------------------ rehearsal marks (letters, digits, numbers)
+    # ------------------------------------------------- changes of movement
+    def _movement_measure(self):
+        """Measure where the change of movement goes: after the selected barline, otherwise the
+        measure of the selection (note, measure, change of movement)."""
+        ed = self.editor
+        bl = ed.selected_barline()
+        if bl is not None:
+            return bl[1] + 1
+        sd = ed.selected_direction()
+        if sd is not None:
+            return sd[1]
+        loc = ed.current()
+        if loc:
+            return loc[1]
+        ms = ed.selected_measures() or []
+        return ms[0][1] if ms else None
+
+    def insert_movement(self):
+        """Barline ▸ Change of movement: the measure after the barline starts a new movement, with its
+        title; the movements of the Export mode follow the score."""
+        from .. import movements
+        sc = self.project.score
+        mi = self._movement_measure()
+        n = len(sc.parts[0].measures) if sc.parts else 0
+        if mi is None or not (0 <= mi < n):
+            self.statusBar().showMessage("Changement de mouvement : sélectionnez une barre de mesure (ou une note "
+                                         "de la première mesure du mouvement).", 5000)
+            return
+        cur = movements.at(sc, mi)
+        num = sc.parts[0].measures[mi].number
+        secs = movements.sections(sc)
+        k = sum(1 for x in secs if x["start"] < mi) if secs else (1 if mi > 0 else 0)
+        default = cur[1].value if cur is not None else f"Mouvement {k + 1}"
+        title, ok = QInputDialog.getText(self, "Changement de mouvement",
+                                         _tr(f"Titre du mouvement qui commence à la mesure {num} :"), text=default)
+        if not ok:
+            return
+        first = None
+        if mi > 0 and movements.at(sc, 0) is None:
+            first, ok = QInputDialog.getText(self, "Changement de mouvement",
+                                             "Titre du premier mouvement (mesure 1) :",
+                                             text=movements.default_first_title(sc))
+            if not ok:
+                return
+        if self._edit_op(self.editor.set_movement, mi, title, first):
+            self.statusBar().showMessage("Changement de mouvement : les mouvements du mode Export suivent maintenant "
+                                         "la partition (clic sur le titre puis Suppr pour le retirer).", 6000)
+
+    def remove_movement(self):
+        from .. import movements
+        sc = self.project.score
+        ed = self.editor
+        sd = ed.selected_direction()
+        mi = self._movement_measure()
+        cur = (sd[0], sd[2]) if sd is not None and sd[2].kind == "movement" else \
+            (movements.at(sc, mi) if mi is not None else None)
+        if cur is None:
+            self.statusBar().showMessage("Aucun changement de mouvement ici : cliquez sur le titre du mouvement "
+                                         "ou sélectionnez la barre qui le précède.", 5000)
+            return
+        ed.select(cur[1].id)
+        if self._edit_op(ed.delete):
+            self.statusBar().showMessage("Changement de mouvement supprimé.", 4000)
+
     def edit_rehearsal(self):
         """Edit ▸ Rehearsal mark: letter, digit or measure number at the start of the measure of each
         selected part (one note or one measure per part)."""
@@ -8079,6 +8183,7 @@ class MainWindow(QMainWindow):
                 return
         self.insert_mode = on
         if not on:
+            self.input_voice = 1
             self.rest_input = False
             self.grace_input = ""
         self.note_bar.set_insert_mode(on, self.input_dtype, self.input_dots, self.rest_input, self.grace_input)
@@ -8116,8 +8221,48 @@ class MainWindow(QMainWindow):
                                      + (" pointée" if self.input_dots else ""), 3000)
 
     def _insert(self, step: str, rest: bool = False):
+        v = getattr(self, "input_voice", 1)
         self.run(self.editor.insert_note_after, step, rest, self.input_dtype, self.input_dots,
-                 "" if rest else self.grace_input)
+                 "" if rest else self.grace_input, v if v != 1 else None)
+
+    def toggle_input_voice(self):
+        """Insert mode: the following notes are entered in voice 2 (at the time of the selected note,
+        then after each other), or back in voice 1."""
+        if not self.insert_mode:
+            self.set_insert_mode(True)
+            if not self.insert_mode:
+                return
+        ed = self.editor
+        self.input_voice = 2 if getattr(self, "input_voice", 1) == 1 else 1
+        loc = ed.locate(ed.selection) if ed.selection else None
+        if self.input_voice == 1 and loc and loc[2] is not None and loc[2].voice != 1:
+            # back to voice 1: the cursor goes to the voice 1 note at (or just before) this time
+            pi, mi, e, _ = loc
+            m = self.project.score.parts[pi].measures[mi]
+            from fractions import Fraction
+            t = Fraction(0)
+            for x in m.voice_events(e.voice):
+                if x is e:
+                    break
+                if not x.grace:
+                    t += x.quarters()
+            best, u = None, Fraction(0)
+            for x in m.voice_events(1):
+                if u > t:
+                    break
+                best = x
+                if not x.grace:
+                    u += x.quarters()
+            if best is not None:
+                ed.select(best.element_ids()[0])
+                self._show_selection(False)
+                self._update_caret()
+        sc_ = self.keymap.shortcut("input_voice2")
+        self.statusBar().showMessage(
+            (f"Saisie dans la voix 2 : la note tapée se place sous la note sélectionnée, les suivantes à la suite. "
+             f"{sc_ or 'Même raccourci'} : retour à la voix 1.") if self.input_voice == 2
+            else "Saisie dans la voix 1.", 5000)
+        self._update_palette()
 
     def set_grace_input(self, kind: str):
         """Insert mode: grace note input (Dorico: "/"), until the key is pressed again."""
@@ -8280,6 +8425,7 @@ class MainWindow(QMainWindow):
         if dlg.exec() != QDialog.Accepted:
             return
         self.settings.setValue("confirm_score_layout", "true" if dlg.confirm_score_layout() else "false")
+        self.settings.setValue("system_apply", "" if dlg.ask_system_apply() else "always")
         self.keymap = dlg.result_keymap()
         self.settings.setValue("keymap", self.keymap.to_json())
         self._refresh_key_labels()
@@ -8392,10 +8538,14 @@ class MainWindow(QMainWindow):
         Paths) and in Program Files; the most recent version."""
         import glob
         import re
+        from .. import app_locator
         label, pattern, prefix = self.APPS[app]
         saved = str(self.settings.value(f"{app}_path", "") or "")
-        if saved and os.path.isfile(saved):
+        if saved and app_locator.exists(saved):
             return saved
+        if app_locator.platform() != "windows":
+            # macOS: .app bundles in Applications; Linux: command, AppImage or Flatpak
+            return app_locator.find(app)
         found = []
         try:
             import winreg
@@ -8467,18 +8617,21 @@ class MainWindow(QMainWindow):
                                         f"Fichier exporté : {len(msgs_)} défaut(s) de conformité MusicXML.")
         except Exception:  # noqa: BLE001
             pass
+        from .. import app_locator
         exe = self.find_app(app)
         if exe is None:
             QMessageBox.information(self, f"Exporter vers {label}",
-                                    f"{label} n'a pas été trouvé automatiquement. Indiquez son programme (.exe) ; "
-                                    "il est retenu pour la suite (Préférences ▸ Général).")
-            exe, _ = QFileDialog.getOpenFileName(self, f"Programme {label}", os.environ.get("ProgramFiles", ""),
-                                                 "Programmes (*.exe)")
+                                    f"{label} n'a pas été trouvé automatiquement. Indiquez son programme ; "
+                                    "il est retenu pour la suite (Préférences ▸ Chemins et applis).")
+            exe, _ = QFileDialog.getOpenFileName(self, f"Programme {label}", app_locator.start_dir(),
+                                                 app_locator.file_filter())
             if not exe:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
                 return
             self.settings.setValue(f"{app}_path", exe)
-        res = QProcess.startDetached(exe, [path], os.path.dirname(exe))
+        prog, args = app_locator.command(exe, path)
+        cwd = os.path.dirname(exe) if os.path.isabs(exe) and not exe.endswith(".app") else os.path.dirname(path)
+        res = QProcess.startDetached(prog, args, cwd)
         ok = res[0] if isinstance(res, tuple) else bool(res)
         if not ok:
             QMessageBox.warning(self, f"Exporter vers {label}", f"Impossible de lancer {label} :\n{exe}\n\n"
@@ -8593,6 +8746,8 @@ class MainWindow(QMainWindow):
                 if "(" in label:
                     maj, _, mi = label[label.index("(") + 1:].rstrip(")").partition("/")
                     a.setProperty("caption", f"{maj.strip()} / {mi.strip()}")
+            menu.addSection("Changement de ton d'instrument (cors, trompettes…)")
+            self._act(menu, "Changement de ton d'instrument…", self.change_tone)
         elif name == "tb_time":
             menu.addSection("Chiffrage (mesure sélectionnée, ou après la barre sélectionnée)")
             for b, t in ((2, 4), (3, 4), (4, 4), (2, 2), (3, 8), (6, 8), (9, 8), (12, 8), (5, 4), (7, 8)):
@@ -8652,6 +8807,9 @@ class MainWindow(QMainWindow):
                          lambda: self.run(ed.set_ending_end, "discontinue")), palette_icon("volta", ("", False), fg))
             self._act(menu, "Début de volta (autre numéro)…", self._custom_ending)
             self._act(menu, "Retirer la volta qui commence ici", lambda: self.run(ed.set_ending, ""))
+            menu.addSection("Mouvements")
+            self._act(menu, "Changement de mouvement ici…", self.insert_movement)
+            self._act(menu, "Supprimer le changement de mouvement", self.remove_movement)
         elif name == "tb_text":
             for kind, label in (("technique", "Technique de jeu"), ("text", "Texte libre"),
                                 ("tempo", "Tempo")):
@@ -8851,6 +9009,9 @@ class MainWindow(QMainWindow):
         dr = sd[2]
         if dr.kind in ("wedge", "octave"):
             return
+        if dr.kind == "movement":
+            self.insert_movement()   # (title of the movement)
+            return
         if dr.kind == "dynamic":
             from .. import dictionaries as dic
             items = dic.load().get("dynamics", [])
@@ -9046,15 +9207,23 @@ class MainWindow(QMainWindow):
         viewer = PageViewer(lambda i: gray_to_qimage(pr.load_page_gray(pages[i])), len(pages), 0,
                             header=False)   # zoom at the bottom, as in Corrections mode
         names = [dic.display_name(x["name"]) for x in dic.load().get("instruments", [])]
+        # a system is found again by its place on the original (page, top of its first staff): a re-read or
+        # a change of the score while the window is open shifts the measure numbers of the systems
+        keys = [self._system_key(r) for r in systems]
+
+        def cur(k):
+            return self._find_system(keys[k], systems[k])
+
         def info(k):
-            d_ = self._system_info(systems[k], viewer)
-            self._sync_page_to(self._system_page(systems[k]))   # mode bar: page of the system
+            r_ = cur(k)
+            d_ = self._system_info(r_, viewer)
+            self._sync_page_to(self._system_page(r_))   # mode bar: page of the system
             return d_
         dlg = SystemInstrumentsDialog(self, systems, start, info,
                                       lambda k, rows, allp, added=None, removed=None:
-                                      self._apply_system(systems[k], rows, allp, added, removed),
+                                      self._apply_system(cur(k), rows, allp, added, removed),
                                       viewer, names, edit=lambda q: self.edit_part(pr.score.parts.index(q)),
-                                      page_of=lambda k: self._system_page(systems[k]),
+                                      page_of=lambda k: self._system_page(cur(k)),
                                       delete=self._delete_instrument)
         return dlg
 
@@ -9091,6 +9260,31 @@ class MainWindow(QMainWindow):
                                      + (f", {lost} système(s) de mesures supprimé(s)" if lost and dst is not None
                                         else (f" avec ses mesures ({lost} système(s))" if lost else "")) + ".", 6000)
         return True
+
+    def _system_key(self, r):
+        """(page, top) of system r on the original: top of its highest read staff."""
+        sc = self.project.score
+        best = None
+        for pi in self.editor.system_staves(*r):
+            for i in range(r[0], min(r[1] + 1, len(sc.parts[pi].measures))):
+                b = sc.parts[pi].measures[i].bbox
+                if b is not None and (best is None or (b.page, b.y) < best):
+                    best = (b.page, b.y)
+        return best
+
+    def _find_system(self, key, old):
+        """Current measures of the system found at key (page, top) — the system of the same page whose
+        top is the nearest; old if it cannot be found."""
+        ed = self.editor
+        now = [r for r in ed.system_ranges() if ed.system_staves(*r)]
+        if key is None:
+            return old
+        cands = []
+        for r in now:
+            k2 = self._system_key(r)
+            if k2 is not None and k2[0] == key[0]:
+                cands.append((abs(k2[1] - key[1]), r))
+        return min(cands)[1] if cands else old
 
     def _system_page(self, r) -> int:
         """Index of the page where system r (measures m0..m1) is; 0 if unknown."""
@@ -9230,7 +9424,7 @@ class MainWindow(QMainWindow):
         batch, ed._batch = ed._batch, True
         learned = []
         try:
-            objs = []
+            objs, order = [], []
             prev_obj = None
             for obj, name, cnt, _prev in all_rows:
                 if obj is None:
@@ -9246,8 +9440,11 @@ class MainWindow(QMainWindow):
                     part.transpose_chromatic, part.transpose_diatonic = tc, td
                     obj = part
                 prev_obj = obj
+                order.append(obj)
                 if cnt:
                     objs.append((obj, cnt))
+            # order of the list (instruments moved by dragging) kept in the score
+            ed.reorder_parts(order)
             pages_ = list(pr.pages)
             add_ = [(rk, pages_[pg].index, y, h) for rk, pg, y, h in (added or []) if 0 <= pg < len(pages_)]
             # stored on the page: a re-read takes them into account (not detected otherwise)
@@ -9326,7 +9523,10 @@ class MainWindow(QMainWindow):
         if pi is None or not (0 <= pi < len(sc.parts)):
             return
         p = sc.parts[pi]
-        r = dialogs.ask_part(self, p.name, p.transpose_chromatic, p.transpose_diatonic)
+        from .. import tones as _T
+        r = dialogs.ask_part(self, p.name, p.transpose_chromatic, p.transpose_diatonic,
+                             getattr(p, "display_label", "") or "", _T.part_tones(p) if p.tones else None,
+                             bool(getattr(p, "no_key", False)))
         if r and self.editor.set_part(pi, *r):
             self.project.modified = True
             self.refresh()
@@ -9395,6 +9595,23 @@ class MainWindow(QMainWindow):
                                     max(2, m.multi_rest), 1, 999)
         if ok:
             self.run(self.editor.set_multirest, v)
+
+    def change_tone(self):
+        """Change of key of the instrument (natural horn in E → in F) at the selected measure, or after
+        the selected barline."""
+        from .. import tones as T
+        ed = self.editor
+        loc = ed.attribute_target()
+        if not loc:
+            self._need_selection()
+            return
+        sc = self.project.score
+        p = sc.parts[loc[0]]
+        mi = loc[1]
+        r = dialogs.ask_tone(self, T.part_tones(p), T.tone_at(p, mi - 1 if mi > 0 else 0),
+                             bool(getattr(p, "no_key", False)))
+        if r:
+            self.run(ed.set_tone, *r)
 
     def change_time(self):
         bar = self.editor.attribute_target() if self.editor.selected_barline() else None
@@ -10240,6 +10457,9 @@ def _qt_key_name(key):
     # Ctrl+letter: the key text is a control character, the letter is taken
     if Qt.Key_A <= key <= Qt.Key_Z:
         return chr(ord("a") + key - Qt.Key_A)
+    kv = getattr(key, "value", key)
+    if isinstance(kv, int) and 0x21 <= kv <= 0x7E:
+        return chr(kv)   # symbol key (= - . [ …), e.g. under Option on macOS
     return ""
 
 

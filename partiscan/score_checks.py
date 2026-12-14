@@ -99,8 +99,13 @@ def _onsets_calc(m):
 _ZERO = Fraction(0)
 
 
-def _concert(part, p: Pitch):
-    """(concert diatonic step, concert MIDI semitone) of a written note."""
+def _concert(part, p: Pitch, mi: int | None = None):
+    """(concert diatonic step, concert MIDI semitone) of a written note (mi: measure, for an instrument
+    that changes key during the piece)."""
+    if mi is not None and part.tones:
+        from .tones import transposition_at
+        c, d = transposition_at(part, mi)
+        return p.diatonic() + d, p.midi() + c
     return p.diatonic() + (part.transpose_diatonic or 0), p.midi() + (part.transpose_chromatic or 0)
 
 
@@ -188,7 +193,8 @@ def _sounding_rows(score, mi):
     for pi, part in enumerate(score.parts):
         if mi < len(part.measures):
             k = score.attributes_at(part, mi)[1] or 0
-            keys[pi] = k - dic.key_shift(part.transpose_chromatic or 0)
+            from .tones import shift_at
+            keys[pi] = k - shift_at(part, mi)
     vals = list(keys.values())
     concert = max(set(vals), key=vals.count) if vals else 0
     from .layout import _norm
@@ -198,8 +204,9 @@ def _sounding_rows(score, mi):
         if pi in keys and _norm(keys[pi]) != _norm(concert):
             continue
         # horns, trumpets, timpani written without a key signature: instrument key uncertain
-        if (score.attributes_at(part, mi)[1] or 0) == 0 and (_entry(part) or {}).get("name") in (
-                "Horn", "Trumpet", "Cornet", "Timpani"):
+        from .tones import no_key_at as _nk
+        if _nk(part, mi) or ((score.attributes_at(part, mi)[1] or 0) == 0 and (_entry(part) or {}).get("name") in (
+                "Horn", "Trumpet", "Cornet", "Timpani")):
             continue
         ent = _entry(part)
         if ent is not None and ent.get("family") == "percussion" and ent.get("name") not in (
@@ -209,7 +216,7 @@ def _sounding_rows(score, mi):
             if e.is_rest or e.grace or e.cue:
                 continue
             for nt in e.notes:
-                dia, midi = _concert(part, nt.pitch)
+                dia, midi = _concert(part, nt.pitch, mi)
                 nat = Pitch.from_diatonic(dia).midi()
                 rows.setdefault((t, dia % 7), []).append((pi, nt, midi - nat, midi % 12, dia))
     return rows
@@ -443,12 +450,16 @@ def line_keys(score) -> list:
                 rows.append((pi, p, p.measures[mi].read_key))
         if len(rows) < 3:
             continue
-        concert = [rk - dic.key_shift(p.transpose_chromatic) for _, p, rk in rows]
+        from .tones import shift_at, no_key_at
+        rows = [r for r in rows if not no_key_at(r[1], mi)]
+        if len(rows) < 3:
+            continue
+        concert = [rk - shift_at(p, mi) for _, p, rk in rows]
         best = max(set(concert), key=concert.count)
         if concert.count(best) < 0.6 * len(concert):
             continue
         for (pi, p, rk), c in zip(rows, concert):
-            want = _norm(best + dic.key_shift(p.transpose_chromatic))
+            want = _norm(best + shift_at(p, mi))
             if rk != want:
                 # natural brass written without a key signature (horns, trumpets, timpani): old practice
                 if rk == 0 and (_entry(p) or {}).get("name") in ("Horn", "Trumpet", "Timpani"):

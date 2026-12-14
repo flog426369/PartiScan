@@ -945,12 +945,20 @@ def _norm_key(k: int) -> int:
     return k
 
 
+def _shift(part, mi: int = 0) -> int:
+    """Written key signature − concert key signature of the part at the measure (transposing
+    instrument, key of the instrument in force)."""
+    from .tones import shift_at
+    return shift_at(part, mi)
+
+
 def unify_key_changes(score, only=None) -> list:
-    """Full score: a key signature change applies to all instruments (same offset for each,
-    transpositions kept). Read on a small minority of parts, it is a reading error: ignored,
+    """Full score: a key signature change applies to all instruments (the new concert key
+    signature voted by the parts that change, written for each transposition). Read on a small minority of parts, it is a reading error: ignored,
     except for an instrument change. Read on at least 40% of the parts (and at least 2), it
     is carried over to the others. Returns the modified (part, measure)."""
     from collections import Counter
+    from .tones import no_key_at
     if os.environ.get("PS_NOKEYCHANGERULE") or "key_changes" in DISABLED:
         return []
     if getattr(score, "kind", "") != "score" or len(score.parts) < 3:
@@ -971,6 +979,8 @@ def unify_key_changes(score, only=None) -> list:
             p = parts[pi]
             if mi >= len(p.measures):
                 continue
+            if p.measures[mi].tone or no_key_at(p, mi):
+                continue   # change of key of the instrument, or written without a key signature: no vote
             old = score.attributes_at(p, mi - 1)[1] or 0
             before[pi] = old
             k = p.measures[mi].key
@@ -980,17 +990,24 @@ def unify_key_changes(score, only=None) -> list:
             continue
         deltas = Counter(changes.values())
         d, nd = deltas.most_common(1)[0]
-        if nd >= 2 and len(changes) >= 0.4 * len(before):
+        # new concert key signature voted by the parts that change: it does not depend on the old key
+        # signature of each part (a part that missed an earlier change would otherwise shift all the others)
+        concerts = Counter(_norm_key(old + ch - _shift(parts[pi], mi)) for pi, ch in changes.items()
+                           for old in (before[pi],))
+        c, nc = concerts.most_common(1)[0]
+        if max(nd, nc) >= 2 and len(changes) >= 0.4 * len(before):
             # real change: carried over to all parts (except those written without a key signature)
             keyed_old = [before[pi] for pi in changes if before[pi] != 0]
             for pi, old in before.items():
-                if changes.get(pi) == d:
-                    continue
-                if old == 0 and keyed_old and not any(parts[pi].measures[j].key not in (None, 0)
-                                                      for j in range(mi)):
+                want = _norm_key(c + _shift(parts[pi], mi)) if nc >= nd else _norm_key(old + d)
+                if old == 0 and keyed_old and want != 0 and not any(
+                        parts[pi].measures[j].key not in (None, 0) for j in range(mi)):
                     continue  # horn, timpani… without a key signature
-                parts[pi].measures[mi].key = _norm_key(old + d)
-                out.append((pi, mi))
+                cur = parts[pi].measures[mi].key
+                new_key = None if want == old else want
+                if cur != new_key:
+                    parts[pi].measures[mi].key = new_key
+                    out.append((pi, mi))
         else:
             for pi in changes:
                 if _instrument_change(score, parts[pi], mi):

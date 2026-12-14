@@ -64,7 +64,7 @@ def chromatic_step(p: Pitch, semitones: int) -> Pitch:
 SPECIAL = ("bar:", "tup:", "attr:", "slur:", "tie:", "part:", "mark:")  # selections that are not notes
 
 
-def retune_part(score, p, old_chromatic: int) -> bool:
+def retune_part(score, p, old_chromatic: int, keys: bool = True) -> bool:
     """Instrument of a part changed (name, transposition): the dictionary instrument follows the
     name when it has this transposition ("Clarinette solo" in B♭: Clarinette — range, clefs),
     and the written key signatures follow the transposition (concert key signature unchanged:
@@ -84,6 +84,8 @@ def retune_part(score, p, old_chromatic: int) -> bool:
             octv = int((e.get("variants") or {}).get(ton, octv))
         if dic.transposition_of(tn, octv) == (p.transpose_chromatic, p.transpose_diatonic):
             p.instrument, p.instrument_key, p.octave = e["name"], tn, octv
+    if not keys:
+        return False
     shift = dic.key_shift(p.transpose_chromatic) - dic.key_shift(old_chromatic)
     if not shift:
         return False
@@ -1475,14 +1477,17 @@ class Editor(PassageOps, MoveOps, StaffOps):
         return Pitch.from_diatonic(clef.bottom_line_diatonic() + 4)
 
     def insert_note_after(self, step: str, rest: bool = False, dtype: Optional[str] = None,
-                          dots: Optional[int] = None, grace: str = "") -> bool:
+                          dots: Optional[int] = None, grace: str = "", voice: Optional[int] = None) -> bool:
         """Inserts a note (or a rest) after the selected element; a selected measure: at the start
         of the measure. dtype / dots: input duration (insert mode), otherwise that of the selected
-        element."""
+        element. voice: input voice (insert mode); selected element in another voice: the note goes
+        into this voice at the time of the selected element (see insert_in_voice)."""
         loc = self.current()
         if not loc:
             return False
         pi, mi, e, _ = loc
+        if voice and (e.voice if e is not None else 1) != voice and not grace:
+            return self.insert_in_voice(step, voice, rest, dtype, dots)
         part = self.score.parts[pi]
         m = part.measures[mi]
         self._snapshot("Insertion")
@@ -1511,6 +1516,74 @@ class Editor(PassageOps, MoveOps, StaffOps):
         else:
             self.selection = new.id
         m.events.insert(pos, new)
+        self._finish(pi, [mi])
+        return True
+
+    def insert_in_voice(self, step: str, voice: int, rest: bool = False, dtype: Optional[str] = None,
+                        dots: Optional[int] = None) -> bool:
+        """Insert mode, input voice other than that of the selected element (e.g. voice 2 under a
+        note of voice 1): the note goes into this voice at the time where the selected element
+        starts (start of the measure if a measure is selected). The voice is created with rests up
+        to there if needed; a rest of the voice at this place gives way to the note. The following
+        notes are entered after it, in the same voice."""
+        from .editing_passages import rests_for
+        loc = self.current()
+        if not loc:
+            return False
+        pi, mi, e, _ = loc
+        part = self.score.parts[pi]
+        m = part.measures[mi]
+        # time of the selected element in its voice
+        t = Fraction(0)
+        if e is not None and not e.measure_rest:
+            for x in m.voice_events(e.voice):
+                if x is e:
+                    break
+                if not x.grace:
+                    t += x.quarters()
+        self._snapshot("Insertion")
+        new = Event(kind="rest" if rest else "note",
+                    duration_type=dtype or (e.duration_type if e is not None and not e.measure_rest else "quarter"),
+                    dots=dots or 0, voice=voice)
+        if not rest:
+            ref = self._ref_pitch(pi, mi, e)
+            new.notes = [Note(pitch=self._nearest_pitch(step, ref))]
+        q = new.quarters()
+        cur = m.voice_events(voice)
+        if cur and all(x.measure_rest for x in cur):
+            for x in cur:
+                m.events.remove(x)
+            cur = []
+        pos_t, k_list = Fraction(0), None
+        for k, x in enumerate(cur):
+            if x.grace:
+                continue
+            end = pos_t + x.quarters()
+            if pos_t >= t:
+                k_list = k   # first event of the voice at (or after) this time: the note goes before it
+                if x.is_rest and pos_t == t and x.quarters() >= q:
+                    # rest at this place: the note takes its place, the rest of its duration stays a rest
+                    idx = m.events.index(x)
+                    m.events[idx:idx + 1] = [new] + rests_for(x.quarters() - q, voice)
+                    k_list = -1
+                break
+            if x.is_rest and end > t and end - t >= q:
+                # rest that covers this time: split around the note
+                idx = m.events.index(x)
+                m.events[idx:idx + 1] = rests_for(t - pos_t, voice) + [new] + rests_for(end - t - q, voice)
+                k_list = -1
+                break
+            pos_t = end
+        if k_list is None:
+            # after the last event of the voice (or new voice): rests up to this time
+            fill = rests_for(t - pos_t, voice) if t > pos_t else []
+            idx = (m.events.index(cur[-1]) + 1) if cur else len(m.events)
+            m.events[idx:idx] = fill + [new]
+        elif k_list >= 0:
+            m.events.insert(m.events.index(cur[k_list]), new)
+        self.selection = new.notes[0].id if new.notes else new.id
+        self.extra = []
+        self.anchor = self.selection
         self._finish(pi, [mi])
         return True
 
@@ -1992,11 +2065,37 @@ class Editor(PassageOps, MoveOps, StaffOps):
                         if dr.kind == "octave" and not dr.value.startswith("stop"):
                             self._remove_octave_line(pi, m, dr)
                             return True
+                        if dr.kind == "movement":
+                            from . import movements
+                            return movements.remove_mark(self.score, dr)   # (barline restored)
                         m.directions.remove(dr)
                         if dr.kind == "wedge":
                             self._drop_orphan_wedges(pi)
                         return True
         return False
+
+    def set_movement(self, mi: int, title: str, first_title: Optional[str] = None) -> bool:
+        """Change of movement at the start of measure mi (Barline menu), with its title; the start of
+        the first movement is created at measure 1 if needed (first_title)."""
+        from . import movements
+        if not self.score.parts or not (0 <= mi < len(self.score.parts[0].measures)):
+            return False
+        self._snapshot("Changement de mouvement")
+        dr = movements.set_mark(self.score, mi, title, first_title)
+        self.selection = dr.id
+        self.extra = []
+        return True
+
+    def rename_movement(self, mi: int, title: str) -> bool:
+        """Title of the movement starting at measure mi changed (Export mode table)."""
+        from . import movements
+        title = (title or "").strip()
+        cur = movements.at(self.score, mi)
+        if not title or not self.score.parts or (cur is not None and cur[1].value.strip() == title):
+            return False
+        self._snapshot("Titre du mouvement")
+        movements.set_mark(self.score, mi, title)
+        return True
 
     def _remove_octave_line(self, pi: int, m0, start) -> None:
         """Octave line deleted (often misread): its end too, and the notes it covered go back to the
@@ -2830,6 +2929,8 @@ class Editor(PassageOps, MoveOps, StaffOps):
                 for n in e.notes:
                     n.pitch = Pitch.from_diatonic(n.pitch.diatonic() + shift, n.pitch.alter)
             respell_measure(self.score, part, k)
+        from . import tones as T
+        T.clear_percussion_keys(self.score)   # percussion clef: no key signature (back with a pitched clef)
         return True
 
     def _mid_clef(self, part, mi, ev, clef) -> bool:
@@ -2921,24 +3022,83 @@ class Editor(PassageOps, MoveOps, StaffOps):
         # chosen key signature: that of the selected part (written); the other parts receive the written key
         # signature of their instrument (transposing: B♭ clarinet a tone higher, F horn a fifth higher…);
         # percussion without a key signature
-        from .dictionaries import key_shift
-        from .layout import _is_unpitched, _norm
+        from .layout import _is_unpitched
         src = self.score.parts[pi]
-        concert = fifths - (0 if _is_unpitched(src) else key_shift(src.transpose_chromatic or 0))
+        from . import tones as T
+        concert = fifths - (0 if _is_unpitched(src) else T.shift_at(src, mi))
         for p in parts:
             if mi < len(p.measures):
-                if p is src:
+                if p is src and not T.no_key_at(p, mi):
                     want = fifths
                 elif _is_unpitched(p):
                     want = 0
                 else:
-                    want = _norm(concert + key_shift(p.transpose_chromatic or 0))
+                    # key of the instrument in force (horn in E then in F), none if written without one
+                    want = T.written_key(p, mi, concert)
                 p.measures[mi].key = want
                 for k in range(mi, len(p.measures)):
                     if k > mi and p.measures[k].key is not None:
                         break
                     respell_measure(self.score, p, k)
+        # later changes of key of the instrument (horn in E → in G): their written key signature follows the
+        # new concert key signature
+        T.fix_tone_keys(self.score)
+        T.clear_percussion_keys(self.score)   # never a key signature under a percussion clef
         return True
+
+    def set_tone(self, key: str, octave: int, no_key: bool | None = None) -> bool:
+        """Change of key of the instrument (natural horn "in E" → "in F") at the selected measure (or
+        after the selected barline), for the part and its divisi staves: the written key signature
+        follows (concert key signature unchanged), or none if this key is written without a key
+        signature. The starting key of the part removes the change."""
+        from . import tones as T
+        loc = self.attribute_target()
+        if not loc:
+            return False
+        pi, mi = loc[0], loc[1]
+        sc = self.score
+        src = sc.parts[pi]
+        root = self.divisi_root(src.full_name())[0]
+        group = [p for p in sc.parts if p is src or self.divisi_root(p.full_name())[0] == root]
+        self._snapshot("Changement de ton d'instrument")
+        # concert key signatures before the change (the part's own reading, independent of the other parts)
+        for p in group:
+            concerts = {}
+            for k in range(mi, len(p.measures) + 1):
+                if k >= len(p.measures):
+                    break
+                if k == mi or p.measures[k].key is not None or p.measures[k].tone:
+                    c = T.concert_key_at(sc, k, skip=tuple(group))
+                    if c is None and not T.no_key_at(p, k):
+                        c = T._norm(sc.attributes_at(p, k)[1] - T.shift_at(p, k))
+                    if c is not None:
+                        concerts[k] = c
+            t = {"key": key, "octave": int(octave)}
+            if no_key is not None:
+                t["no_key"] = bool(no_key)
+            tid = T.ensure_tone(p, t)
+            before = T.tone_at(p, mi - 1) if mi > 0 else None
+            first = T.part_tones(p)[0]
+            if (before is not None and T.tone_id(before["key"], before["octave"]) == tid) or \
+                    (mi == 0 and T.tone_id(first["key"], first["octave"]) == tid):
+                p.measures[mi].tone = ""    # same key as before: no change
+            else:
+                p.measures[mi].tone = tid
+            nxt = next((k for k in range(mi + 1, len(p.measures)) if p.measures[k].tone), len(p.measures))
+            if nxt < len(p.measures) and nxt not in concerts:
+                c = T.concert_key_at(sc, nxt, skip=tuple(group))
+                if c is not None:
+                    concerts[nxt] = c
+            T.rewrite_keys(sc, p, mi, nxt - 1, concerts)
+        return True
+
+    def set_tone_no_key(self, pi: int, tid: str, no_key: bool) -> None:
+        """Key of the instrument written with or without a key signature (whole part)."""
+        from . import tones as T
+        p = self.score.parts[pi]
+        key, octv = T.parse_tone(tid)
+        T.ensure_tone(p, {"key": key, "octave": octv, "no_key": no_key})
+        T.rewrite_keys(self.score, p, 0, len(p.measures) - 1)
 
     def set_time(self, beats: int, beat_type: int) -> bool:
         loc = self.attribute_target()
@@ -3116,15 +3276,53 @@ class Editor(PassageOps, MoveOps, StaffOps):
         return True
 
 
-    def set_part(self, pi: int, name: str, chromatic: int, diatonic: int) -> bool:
-        """Name and transposition of the instrument (written pitches unchanged)."""
+    def set_part(self, pi: int, name: str, chromatic: int, diatonic: int, label: str | None = None,
+                 tones: list | None = None, no_key: bool | None = None) -> bool:
+        """Name and transposition of the instrument (written pitches unchanged); label: custom label
+        shown and exported in place of the name (None: unchanged); tones: keys of the instrument in the
+        piece, the starting key first ([{"key", "octave", "no_key"}], [] for a single key with a key
+        signature, None: unchanged); no_key: instrument always written without a key signature
+        (accidentals before the notes; None: unchanged)."""
+        from . import tones as T
         if not (0 <= pi < len(self.score.parts)):
             return False
         self._snapshot("Instrument")
-        p = self.score.parts[pi]
+        sc = self.score
+        p = sc.parts[pi]
         old_ch = p.transpose_chromatic
+        no_key_changed = no_key is not None and bool(no_key) != bool(p.no_key)
+        with_tones = bool(p.tones) or bool(tones) or bool(p.no_key) or no_key_changed
+        # concert key signatures before the change (keys of the instrument in force)
+        concerts = T.concert_map(sc, p) if with_tones else None
+        # always without a key signature: for the instrument and its divisi staves
+        others = []
+        if no_key_changed:
+            root = self.divisi_root(p.full_name())[0]
+            others = [(q, T.concert_map(sc, q)) for q in sc.parts
+                      if q is not p and self.divisi_root(q.full_name())[0] == root and bool(q.no_key) != bool(no_key)]
         p.name, p.transpose_chromatic, p.transpose_diatonic = name, chromatic, diatonic
-        retune_part(self.score, p, old_ch)
+        if label is not None:
+            p.display_label = label
+        if not with_tones:
+            retune_part(sc, p, old_ch)
+            return True
+        retune_part(sc, p, old_ch, keys=False)
+        if no_key is not None:
+            p.no_key = bool(no_key)
+        if tones is not None:
+            p.tones = [dict(t) for t in tones]
+            kept = {T.tone_id(t["key"], t["octave"]) for t in T.part_tones(p)}
+            first = T.part_tones(p)[0]
+            for m in p.measures:
+                # change to a key removed from the list, or to the starting key at the start: removed
+                if m.tone and m.tone not in kept:
+                    m.tone = ""
+            if p.measures and p.measures[0].tone == T.tone_id(first["key"], first["octave"]):
+                p.measures[0].tone = ""
+        T.rewrite_keys(sc, p, 0, len(p.measures) - 1, concerts)
+        for q, cq in others:
+            q.no_key = bool(no_key)
+            T.rewrite_keys(sc, q, 0, len(q.measures) - 1, cq)
         return True
 
     # ------------------------------------------------------ instrument (staff)

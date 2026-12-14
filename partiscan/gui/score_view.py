@@ -9,6 +9,7 @@ from PySide6.QtCore import QTimer, QUrl, Qt, Signal
 from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
+from ..verovio_worker import load as _vrv_load
 from ..model import Score
 from ..musicxml_export import to_musicxml
 
@@ -1147,8 +1148,9 @@ document.addEventListener('dblclick', ev => {
   else if (c.type === 'head') send('headedit', '');
   else if (c.type === 'mrest') send('mrestedit', c.mi + ',' + c.si);
   else if (c.type === 'lyric') send('lyricedit', JSON.stringify(c.info));
-  else if (c.type === 'note' || c.type === 'blank') {
-    // double-click: selection of the measure (a simple click no longer selects it)
+  else if (c.type === 'note' && c.id && !INSERT) send('noteedit', c.id);   // note or rest: insert mode from it
+  else if (c.type === 'blank') {
+    // double-click outside the notes: selection of the measure (a simple click no longer selects it)
     const st = staffAt(ev); const m = st && st.closest('g.measure');
     if (st && m) send('measure', measures().indexOf(m)+','+stavesOf(m).indexOf(st));
   }
@@ -1158,7 +1160,9 @@ document.addEventListener('keydown', ev => {
   if ((ev.ctrlKey || ev.metaKey) && !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Delete'].includes(ev.key)
       && !/^(Digit|Numpad)\d$/.test(ev.code || '') && !['KeyC', 'KeyV', 'KeyX', 'KeyL'].includes(ev.code)) return;
   if (['Control','Shift','Alt','Meta'].includes(ev.key)) return;
-  send('key', JSON.stringify({key: ev.key, code: ev.code, ctrl: ev.ctrlKey, shift: ev.shiftKey, alt: ev.altKey}));
+  // macOS: Cmd plays the part of Ctrl (as in the menus)
+  const ctrl = ev.ctrlKey || (/Mac/.test(navigator.platform) && ev.metaKey);
+  send('key', JSON.stringify({key: ev.key, code: ev.code, ctrl: ctrl, shift: ev.shiftKey, alt: ev.altKey}));
   ev.preventDefault();
 });
 </script></body></html>"""
@@ -1393,6 +1397,11 @@ class ScoreView(QWebEngineView):
             self.js("setEmpty('Aucune partition reconnue pour l\\'instant.<br>"
                     "Lancez la reconnaissance des pages (Reconnaissance ▸ Lire les pages non lues).')")
             return
+        if window is not None and not len(window):
+            # page of the original without recognised measures
+            self.js("setEmpty('Aucune mesure reconnue sur cette page.<br>"
+                    "Sélectionnez-la et relisez-la (Reconnaissance ▸ Lire les pages sélectionnées).')")
+            return
         tk = self.toolkit()
         width_px = max(400, self.width() - 40)
         opts = verovio_options(score, width_px, self.zoom, self.original_layout, getattr(self, "one_line", False))
@@ -1450,13 +1459,13 @@ class ScoreView(QWebEngineView):
             # found then, a single engraving instead of two
             pw, n_sys = known[1], known[2]
             tk.setOptions(dict(opts, pageWidth=pw, adjustPageWidth=False))
-            tk.loadData(xml)
+            _vrv_load(tk, xml)
             if tk.getPageCount() == 1:
                 p2 = tk.renderToSVG(1)
                 if p2.count('class="system"') == n_sys:
                     return [p2]
             tk.setOptions(opts)
-        tk.loadData(xml)
+        _vrv_load(tk, xml)
         if condense:
             # full score: staves absent from the system of the original (hidden) are not engraved; a read but
             # empty staff keeps an invisible note
@@ -1464,7 +1473,7 @@ class ScoreView(QWebEngineView):
             xml = _re.sub(r"<scoreDef ", '<scoreDef optimize="true" ', tk.getMEI(), count=1)
             opts = dict(opts, condense="encoded", condenseFirstPage=True)
             tk.setOptions(opts)
-            tk.loadData(xml)
+            _vrv_load(tk, xml)
         pages = [tk.renderToSVG(i + 1) for i in range(tk.getPageCount())]
         if opts.get("adjustPageWidth") and opts["breaks"] == "encoded" and len(pages) == 1:
             # part on its original lines: 2nd engraving at the width of the longest line, so that all staves
@@ -1479,7 +1488,7 @@ class ScoreView(QWebEngineView):
                 pw = int(wpx * 100 / self.zoom) + int(opts.get("pageMarginLeft", 60)) \
                     + int(opts.get("pageMarginRight", 60)) + 10
                 tk.setOptions(dict(opts, pageWidth=pw, adjustPageWidth=False))
-                tk.loadData(xml)
+                _vrv_load(tk, xml)
                 if tk.getPageCount() == 1:
                     p2 = tk.renderToSVG(1)
                     if p2.count('class="system"') == n_sys:
@@ -1489,7 +1498,7 @@ class ScoreView(QWebEngineView):
                     else:
                         # lines distributed differently: 1st engraving (not justified) kept
                         tk.setOptions(opts)
-                        tk.loadData(xml)
+                        _vrv_load(tk, xml)
         return pages
 
     # ------------------------------------------------------------------ chunked engraving
@@ -1517,7 +1526,7 @@ class ScoreView(QWebEngineView):
     def _chunk_svg_sync(self, opts_json: str, xml: str) -> str:
         tk = self.toolkit()
         tk.setOptions(json.loads(opts_json))
-        tk.loadData(xml)
+        _vrv_load(tk, xml)
         return tk.renderToSVG(1) if tk.getPageCount() else ""
 
     def _render_chunks(self, score: Score, opts: dict, rng: range):
