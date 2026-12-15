@@ -277,6 +277,21 @@ def page_staves_auto(project, page):
     return g, list(ps.staves), [list(s) for s in ps.systems]
 
 
+def page_staves_raw(project, page):
+    """(image, black-and-white image, staves, systems) of the page as the detection alone finds them:
+    without the systems, staves added and staves ignored by hand (the systems window shows those
+    over it, so that an ignored staff can be brought back)."""
+    from .omr import staves as _ST
+    from .omr.image import prepare_with_staves
+    gray = project.load_page_gray(page)
+    with _ST_LOCK:
+        _ST.FORCED[0] = []
+        _ST.REMOVED[0] = []
+        _ST.MANUAL_SYSTEMS[0] = []
+        g, b, _angle, ps = prepare_with_staves(gray, True)
+    return g, b, list(ps.staves), [list(s) for s in ps.systems]
+
+
 def quick_ocr(ent) -> list:
     """Text of the page read by OCR (margin and top of the page), computed once."""
     with ent["lock"]:

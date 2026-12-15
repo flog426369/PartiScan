@@ -1290,6 +1290,26 @@ class StructurePane(QWidget):
                         sb_.toggled.connect(lambda on, t=t: t.isChecked() != on and t.setChecked(on))
                         t.toggled.connect(lambda on, s=sb_: s.isChecked() != on and s.setChecked(on))
                         sl.addWidget(sb_)
+                        # systems of the page: omitted, recognised by mistake, incomplete (systems window, the
+                        # system shown selected)
+                        from .systems_dialog import ICONS as _SI
+                        sep_ = QFrame()
+                        sep_.setFrameShape(QFrame.HLine)
+                        sep_.setStyleSheet(f"color:{_colors()['border']};")
+                        sl.addSpacing(4)
+                        sl.addWidget(sep_)
+                        sl.addSpacing(4)
+                        for key_, tip_ in (
+                                ("select", "Systèmes de la page : sélectionner un système, glisser son bord pour "
+                                           "l'agrandir ou le rétrécir"),
+                                ("add_system", "Ajouter un système omis : tracer sa bande sur la page"),
+                                ("split", "Couper le système en deux (cliquer entre deux portées)"),
+                                ("merge", "Fusionner le système affiché avec le suivant"),
+                                ("delete", "Supprimer le système affiché (reconnu à tort) : il n'est plus lu"),
+                                ("ignore_staff", "Ignorer une portée détectée à tort (cliquer dessus)")):
+                            b_ = strip_button(_SI[key_], tip_)
+                            b_.clicked.connect(lambda _=False, k=key_: self.win.system_tool(k))
+                            sl.addWidget(b_)
                         sl.addStretch(1)
                         vw.add_side_widget(fr)
                         b.setVisible(False)

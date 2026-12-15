@@ -3356,7 +3356,7 @@ class MainWindow(QMainWindow):
             # through the old windows
             self._route_first_read()
             return
-        if self.bg is None:
+        if self.bg is None and not self.__dict__.pop("_skip_read_undo", False):
             self._page_undo("Lecture de page(s)", [])   # Ctrl+Z: state before the reading
         eng_ = str(getattr(self.project.score, "engine", "") or self._engine_setting())
         if self.bg is None:
@@ -3587,6 +3587,7 @@ class MainWindow(QMainWindow):
             if self.bg is not None:
                 self.bg.merged()
         self._take_read_copy([self.project.pages[i] for i in idx if 0 <= i < len(self.project.pages)])
+        self._restore_kept_systems(idx)   # systems corrected by hand: the unchanged ones keep their corrections
         self._post_parts_report()
         self.refresh()
         self._update_overlay()
@@ -3607,6 +3608,11 @@ class MainWindow(QMainWindow):
             bg.wait()
         cancelled = bool(getattr(bg, "cancel", False))
         self.bg = None
+        if getattr(self, "_keep_systems", None):
+            # (check of the measures not done) systems corrected by hand: restored now
+            self._restore_kept_systems([i for i in list(self._keep_systems) if 0 <= i < len(self.project.pages)]
+                                       if not cancelled else [])
+            self._keep_systems = {}
         from . import time_recheck
         time_recheck.after_reading(self)   # time signature changed during the reading
         if hasattr(self, "mode_bar"):
@@ -3650,6 +3656,8 @@ class MainWindow(QMainWindow):
         else:
             msg = (f"Reconnaissance terminée. {n} mesure(s) au rythme incorrect à vérifier." if n
                    else "Reconnaissance terminée.")
+        smsg = self.__dict__.pop("_systems_msg", None)
+        msg = smsg if smsg and not cancelled else msg   # systems corrected by hand: what was kept
         self.statusBar().showMessage(msg, 8000)
         self.notify("Reconnaissance", msg)
         if not cancelled and not error and hasattr(self, "structure_pane"):
@@ -3719,6 +3727,9 @@ class MainWindow(QMainWindow):
             return
         cancelled = bool(getattr(self.worker, "cancel", False))
         self.worker = None
+        if getattr(self, "_keep_systems", None):
+            self._restore_kept_systems(list(self._keep_systems) if not cancelled else [])
+            self._keep_systems = {}
         from . import time_recheck
         time_recheck.after_reading(self)
         if error:
@@ -7264,54 +7275,132 @@ class MainWindow(QMainWindow):
         page.removed_staves = list(getattr(page, "removed_staves", None) or []) + keep_rem
         pr.modified = True
 
-    def edit_page_systems(self, page=None):
-        """Recognition ▸ Systems of the page: add, delete, resize the systems of a page by hand (two
-        systems detected as one, a system cut in two, an ossia not to read). Applied at the next
-        reading of the page (proposed at once for a page already read)."""
+    def edit_page_systems(self, page=None, tool: str = "select", select_y=None, action: str = ""):
+        """Recognition ▸ Systems of the page: correct the systems of a page by hand (system omitted,
+        recognised by mistake, incomplete): add, delete, merge, split a system, enlarge or shrink it,
+        add a staff not detected or ignore one detected by mistake. tool: tool active at the opening
+        (left bar of Recognition mode); select_y: height of the system to select; action: "merge" or
+        "delete" done at once on that system (seen in the window, validated by OK). A page already
+        read is re-read at once: only the systems changed are replaced, the others keep their
+        corrections (a single Ctrl+Z goes back to before the change)."""
         pr = self.project
         page = page or self.current_page
         if pr is None or page is None:
             self.statusBar().showMessage("Ouvrez d'abord une partition.", 4000)
             return
-        if self.bg is not None:
+        if self.bg is not None or self.worker is not None:
             self.statusBar().showMessage("Lecture en cours : modifiez les systèmes à la fin de la lecture.", 5000)
             return
-        from ..project import page_staves_auto
+        from ..project import page_staves_raw
         from .page_viewer import gray_to_qimage
         from .systems_dialog import SystemsDialog
         try:
-            g, staves, systems = self.run_waiting(lambda: page_staves_auto(pr, page), "Détection des portées…")
+            g, binary, staves, systems = self.run_waiting(lambda: page_staves_raw(pr, page), "Détection des portées…")
         except Exception as ex:  # noqa: BLE001
             traceback.print_exc()
             QMessageBox.warning(self, "Systèmes de la page", f"Détection des portées impossible : {ex}")
             return
-        if not staves:
-            QMessageBox.information(self, "Systèmes de la page", "Aucune portée détectée sur cette page.")
-            return
-        dlg = SystemsDialog(self, gray_to_qimage(g), staves, systems,
-                            list(getattr(page, "manual_systems", None) or []), page.index + 1)
+        old = (list(getattr(page, "manual_systems", None) or []), list(getattr(page, "manual_staves", None) or []),
+               list(getattr(page, "removed_staves", None) or []))
+        dlg = SystemsDialog(self, gray_to_qimage(g), staves, systems, old[0], page.index + 1, manual=old[1],
+                            removed=old[2], binary=binary, select_y=select_y, tool=tool)
+        if action in ("merge", "delete"):
+            if 0 <= dlg.view.selected < len(dlg.view.bands):
+                dlg.action(action)
+            else:
+                dlg._say("Système affiché introuvable sur la page : sélectionnez-le, puis " +
+                         ("Fusionner (F)." if action == "merge" else "Supprimer (Suppr)."))
         if dlg.exec() != QDialog.Accepted:
             return
-        new = dlg.result_bands()
-        old = list(getattr(page, "manual_systems", None) or [])
-        if new == old:
+        manual, removed = dlg.result_staves()
+        new = (dlg.result_bands(), manual, removed)
+        norm = lambda t: [[[int(v) for v in r] for r in x] for x in t]  # noqa: E731
+        if norm(new) == norm(old):
             return
-        page.manual_systems = new
+        self._page_undo(f"Systèmes de la page {page.index + 1}", [page])
+        page.manual_systems, page.manual_staves, page.removed_staves = new
         pr.modified = True
         self._update_title()
         if not page.read:
             self.statusBar().showMessage("Systèmes enregistrés : ils seront utilisés à la lecture de la page.", 6000)
             return
-        if QMessageBox.question(
-                self, "Systèmes de la page",
-                f"La page {page.index + 1} a déjà été lue. La relire avec ces systèmes remplace les corrections "
-                "faites sur cette page (Ctrl+Z pour revenir en arrière).\n\nRelire la page maintenant ?",
-                QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
-            self.read_pages([page])
-            self._update_launch()
-        else:
-            self.statusBar().showMessage("Systèmes enregistrés : ils seront utilisés à la prochaine lecture de la page.",
-                                         6000)
+        self._reread_keeping_systems(page)
+
+    def _reread_keeping_systems(self, page):
+        """Re-read of a page whose systems were changed by hand: the systems that did not change get
+        back their measures (corrections included) once the reading is over (_restore_kept_systems);
+        the undo steps of the reading are merged into the one of the change of systems."""
+        from .. import system_edits as SE
+        try:
+            snap = SE.page_snapshot(self.project.score, page)
+        except Exception:  # noqa: BLE001 — re-read without keeping the corrections
+            traceback.print_exc()
+            snap = None
+        if not hasattr(self, "_keep_systems"):
+            self._keep_systems = {}
+        self._keep_systems[page.index] = (snap, len(self.editor.undo_stack))
+        self._skip_read_undo = True
+        self.statusBar().showMessage(f"Relecture de la page {page.index + 1} avec les systèmes corrigés…", 6000)
+        self.read_pages([page])
+        self.__dict__.pop("_skip_read_undo", None)
+        if self.bg is None and self.worker is None:
+            self._keep_systems.pop(page.index, None)   # reading not started
+        self._update_launch()
+
+    def _restore_kept_systems(self, idx):
+        """End of the re-read of pages whose systems were changed by hand: unchanged systems back
+        as they were, a single undo step."""
+        keep = getattr(self, "_keep_systems", None) or {}
+        if not keep:
+            return
+        from .. import system_edits as SE
+        pages = list(self.project.pages)
+        for i in idx:
+            ent = keep.pop(i, None)
+            if ent is None or not (0 <= i < len(pages)):
+                continue
+            snap, n0 = ent
+            n = 0
+            if snap is not None:
+                try:
+                    n = SE.restore_unchanged(self.project.score, pages[i], snap)
+                except Exception:  # noqa: BLE001
+                    traceback.print_exc()
+            st = self.editor.undo_stack
+            if 0 < n0 <= len(st):
+                del st[n0:]    # one Ctrl+Z: back to before the change of systems
+            self._update_undo_state()
+            self._systems_msg = (f"Page {i + 1} relue avec les systèmes corrigés" +
+                                 (f" : {n} système(s) inchangé(s) gardent leurs corrections" if n else "") +
+                                 " (Ctrl+Z pour revenir en arrière).")
+            self.statusBar().showMessage(self._systems_msg, 10000)
+
+    def _page_system_y(self, page):
+        """Height (on the page) of the system shown in Recognition mode, None if unknown."""
+        dlg = getattr(getattr(self, "structure_pane", None), "dialog", None)
+        systems = getattr(dlg, "systems", None)
+        k = getattr(dlg, "k", None)
+        if not systems or k is None or not (0 <= k < len(systems)) or not self.project.score.parts:
+            return None
+        try:
+            key = self._find_system(self._system_key(systems[k]), systems[k])
+            key = self._system_key(key)
+        except Exception:  # noqa: BLE001
+            return None
+        if key is None or key[0] != page.index:
+            return None
+        sp = float(getattr(page, "staff_space", 0.0) or 20.0)
+        return key[1] + 2 * sp
+
+    def system_tool(self, tool: str):
+        """Left bar of Recognition mode: tool on the systems of the displayed page (the system shown is
+        selected)."""
+        page = self.current_page
+        if page is None:
+            self.statusBar().showMessage("Ouvrez d'abord une partition.", 4000)
+            return
+        act = tool if tool in ("merge", "delete") else ""
+        self.edit_page_systems(page, tool="select" if act else tool, select_y=self._page_system_y(page), action=act)
 
     def realign_on_systems(self):
         """Edit ▸ Realign the parts on the systems: the measures of each column come back to the
