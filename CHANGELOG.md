@@ -2,6 +2,12 @@
 
 Changes are listed from the most recent version. Overview and user guide: [README.md](README.md).
 
+## Unreleased
+
+- **Systems corrected by hand, from the left bar of Recognition mode**: under **Add an undetected staff**, new tools open the systems of the page with the displayed system selected: **select** (drag an edge to enlarge or shrink a system), **add an omitted system**, **split** a system in two (click between two of its staves), **merge** it with the next one, **delete** it (recognised by mistake) and **ignore a staff** detected by mistake. The **Systems of the page** window has the same tools in a vertical bar, with keys (V, A, C, F, Del, P, I) and its own undo (Ctrl+Z / Ctrl+Y). An ignored staff stays visible, crossed out, and can be brought back.
+- **Omitted system whose staves were not detected**: drawing its band now looks for the staves in it with more tolerant thresholds (pale or dotted lines); when none are found, PartiScan asks how many staves to create and spreads them in the band.
+- **Corrections kept when the systems change**: a page already read is re-read at once with the corrected systems, but only the systems that changed are replaced. The others get back their measures as they were (corrections and instruments of the staves included). A single Ctrl+Z goes back to the systems and the measures as they were before.
+
 ## 0.52.0 — 14 December 2026
 
 - **Errors reported on an instrument that is not on the page**: in a full score read in several batches, an instrument absent from the pages of a batch (no staff printed there) received empty measures, reported as rhythm errors although no measure appeared in red on the page. It now receives rests there, like the other absent instruments. Projects already read no longer count these empty measures of a staff absent from the page as errors.
