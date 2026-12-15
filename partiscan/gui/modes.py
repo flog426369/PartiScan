@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+from ..platform_keys import for_os
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
@@ -478,8 +479,8 @@ class SourcePane(QWidget):
         m_open.addAction("Coller une capture d'écran (remplacer la partition)", lambda: w.paste_capture(replace=True))
         import os as _os
         bl.addWidget(_tool_button("Ouvrir / coller" if _os.environ.get("PS_OLDBAR") else "Ajouter", "open",
-                                  "Ajouter des pages : ouvrir un document ou coller une capture d'écran "
-                                  "(Win+Maj+S), en ajout ou en remplacement", m_open))
+                                  for_os("Ajouter des pages : ouvrir un document ou coller une capture d'écran "
+                                         "(Win+Maj+S), en ajout ou en remplacement"), m_open))
         if _os.environ.get("PS_OLDBAR"):
             bl.addWidget(vsep())
         self.checks = CheckNav(w._checks_source, empty="Rien à vérifier")
@@ -709,7 +710,7 @@ class SourcePane(QWidget):
                 bits.append(f"{n_sel} pages sélectionnées : les outils s'appliquent à toutes")
             self.info.setText(" · ".join(bits))
         else:
-            self.info.setText("Ouvrez un PDF ou des images, ou collez une capture d'écran (Win+Maj+S).")
+            self.info.setText(for_os("Ouvrez un PDF ou des images, ou collez une capture d'écran (Win+Maj+S)."))
 
     # -------------------------------------------------- image preparation
     def _page(self):

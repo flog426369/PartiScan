@@ -9,6 +9,7 @@ import traceback
 
 import numpy as np
 
+from ..platform_keys import for_os
 from PySide6.QtCore import QItemSelectionModel, QSettings, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QIcon, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QListView, QApplication, QDialog, QDockWidget, QFileDialog, QHBoxLayout,
@@ -1005,7 +1006,7 @@ class MainWindow(QMainWindow):
         self._act(f, "Ouvrir un projet…", self.open_project, "Ctrl+Shift+O")
         self._act(f, "Ouvrir un fichier MusicXML…", self.open_musicxml)
         self.recent_menu = f.addMenu("Projets récents")
-        self.capture_act = self._act(f, "Coller une capture d'écran (Win+Maj+S)", self.paste_capture,
+        self.capture_act = self._act(f, for_os("Coller une capture d'écran (Win+Maj+S)"), self.paste_capture,
                                      "Ctrl+Shift+V")
         f.addSeparator()
         self.save_act = self._act(f, "Enregistrer le projet", self.save_project, "Ctrl+S")
@@ -2590,9 +2591,9 @@ class MainWindow(QMainWindow):
         elif QApplication.clipboard().image().isNull() and not (QApplication.clipboard().mimeData() and
                                                                  QApplication.clipboard().mimeData().hasUrls()):
             QMessageBox.information(self, "Coller une capture",
-                                    "Le presse-papiers ne contient pas d'image.\n\nFaites une capture avec "
-                                    "Win+Maj+S (outil Capture d'écran de Windows), sélectionnez la partition, "
-                                    "puis revenez ici.")
+                                    for_os("Le presse-papiers ne contient pas d'image.\n\nFaites une capture avec "
+                                           "Win+Maj+S (outil Capture d'écran de Windows), sélectionnez la partition, "
+                                           "puis revenez ici."))
             return
         if not self._confirm_discard():
             return
@@ -2714,9 +2715,9 @@ class MainWindow(QMainWindow):
         img = cb.image()
         if img.isNull():
             QMessageBox.information(self, "Coller une capture",
-                                    "Le presse-papiers ne contient pas d'image.\n\nFaites une capture avec "
-                                    "Win+Maj+S (outil Capture d'écran de Windows), sélectionnez l'extrait de "
-                                    "partition, puis revenez ici et faites Ctrl+Maj+V.")
+                                    for_os("Le presse-papiers ne contient pas d'image.\n\nFaites une capture avec "
+                                           "Win+Maj+S (outil Capture d'écran de Windows), sélectionnez l'extrait de "
+                                           "partition, puis revenez ici et faites Ctrl+Maj+V."))
             return
         if not self._replace_or_add(replace):
             return

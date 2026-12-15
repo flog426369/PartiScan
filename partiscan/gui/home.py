@@ -348,6 +348,44 @@ class _Pill(QWidget):
         p.end()
 
 
+class _Keys(QWidget):
+    """Keys of a shortcut drawn as keycaps ([Win] + [Maj] + [S])."""
+
+    def __init__(self, keys, parent=None):
+        super().__init__(parent)
+        self.keys = [_tr(k) for k in keys]
+        f = QFont(self.font())
+        f.setPixelSize(12)
+        f.setBold(True)
+        self.setFont(f)
+        fm = self.fontMetrics()
+        self._w = [max(22, fm.horizontalAdvance(k) + 14) for k in self.keys]
+        self._plus = fm.horizontalAdvance("+") + 8
+        self.setFixedSize(int(sum(self._w) + self._plus * (len(self.keys) - 1)) + 2, 24)
+
+    def paintEvent(self, _ev):  # noqa: N802
+        c = _c()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        x = 1.0
+        for i, (k, w) in enumerate(zip(self.keys, self._w)):
+            r = QRectF(x, 1, w, 20)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(c["border"]))
+            p.drawRoundedRect(r.translated(0, 2), 5, 5)
+            p.setBrush(QColor(c["alt"]))
+            p.setPen(QPen(QColor(c["border"]), 1))
+            p.drawRoundedRect(r, 5, 5)
+            p.setPen(QColor(c["text"]))
+            p.drawText(r, Qt.AlignCenter, k)
+            x += w
+            if i < len(self.keys) - 1:
+                p.setPen(QColor(c["dim"]))
+                p.drawText(QRectF(x, 0, self._plus, 22), Qt.AlignCenter, "+")
+                x += self._plus
+        p.end()
+
+
 class _TypeCard(QFrame):
     """"New project" card of a type: diagram, title (+ pill), description, button. The whole card is
     clickable; when hovered it takes the accent colour."""
@@ -381,11 +419,22 @@ class _TypeCard(QFrame):
         d.setObjectName("typetext")
         d.setWordWrap(True)
         col.addWidget(d)
+        if kind == "capture":
+            from ..platform_keys import screenshot_keys
+            kr = QHBoxLayout()
+            kr.setSpacing(6)
+            kl = QLabel("Copie d'écran :")
+            kl.setObjectName("typetext")
+            kr.addWidget(kl)
+            kr.addWidget(_Keys(screenshot_keys()))
+            kr.addStretch(1)
+            col.addSpacing(2)
+            col.addLayout(kr)
         col.addStretch(1)
         lay.addLayout(col, 1)
         self.button = QPushButton(button)
         self.button.setCursor(Qt.PointingHandCursor)
-        self.button.clicked.connect(fn)
+        self.button.clicked.connect(lambda _checked=False: fn())   # clicked(bool) must not reach fn
         lay.addWidget(self.button, 0, Qt.AlignVCenter)
         self._c = c
         self._style(False)
@@ -397,7 +446,7 @@ class _TypeCard(QFrame):
             f"QFrame#typecard{{background:{c['base']};border:{2 if hot else 1}px solid {border};"
             f"border-radius:12px;}}"
             f"QFrame#typecard QLabel{{background:transparent;border:0;}}"
-            f"QLabel#typetitle{{color:{c['text']};font-size:15px;font-weight:650;}}"
+            f"QLabel#typetitle{{color:{c['text']};font-size:17px;font-weight:650;}}"
             f"QLabel#typetext{{color:{c['dim']};font-size:13px;}}")
         if hot:
             self.button.setStyleSheet(
@@ -433,8 +482,8 @@ HOME_TYPES = (
     ("score", "Un conducteur ou une partition multi-instruments", "Tous les instruments sur chaque système.",
      "Choisir le PDF…", None),
     ("capture", "Une partition depuis une copie d'écran",
-     "Capturez la partition (Win+Maj+S) puis collez-la : PartiScan lit tout et ouvre directement les "
-     "corrections.", "Coller la capture", ("Rapide", "fast")),
+     "Faites une copie d'écran de la partition, puis collez-la : PartiScan lit tout et ouvre directement les "
+     "corrections.", "Coller la capture", None),
     ("parts", "Un conducteur reconstitué depuis des parties",
      "Les parties séparées sont réunies, mesure par mesure, en un conducteur.", "Choisir les parties…",
      ("(beta)", "beta")),
@@ -467,7 +516,7 @@ class HomePane(QWidget):
         outer.addWidget(_Banner())
         body = QHBoxLayout()
         body.setContentsMargins(36, 24, 36, 24)
-        body.setSpacing(36)
+        body.setSpacing(64)
         outer.addLayout(body, 1)
         # left column: new project, one card per type
         left = QVBoxLayout()
@@ -476,10 +525,7 @@ class HomePane(QWidget):
         h = QLabel("Nouveau projet")
         h.setStyleSheet(f"font-size:20px;font-weight:700;color:{c['text']};")
         left.addWidget(h)
-        sub = QLabel("Que voulez-vous numériser ?")
-        sub.setStyleSheet(f"font-size:14px;color:{c['dim']};")
-        left.addWidget(sub)
-        left.addSpacing(4)
+        left.addSpacing(6)
         # recognition engine of the new project (default: the one in the Preferences)
         from PySide6.QtWidgets import QComboBox
         from .main_window import ENGINE_CHOICES
@@ -539,8 +585,10 @@ class HomePane(QWidget):
         scroll.setStyleSheet("QScrollArea{background:transparent;border:0;}"
                              "QScrollArea > QWidget > QWidget{background:transparent;}")
         scroll.setWidget(lw)
-        scroll.setMinimumWidth(520)
-        scroll.setMaximumWidth(780)
+        # never narrower than its cards (titles on one line): no card cut on the right
+        scroll.setMinimumWidth(max(520, lw.minimumSizeHint().width() + scroll.verticalScrollBar().sizeHint().width()
+                                   + 4))
+        scroll.setMaximumWidth(max(860, scroll.minimumWidth()))
         body.addWidget(scroll, 6)
         # right column: recent projects
         right = QVBoxLayout()
