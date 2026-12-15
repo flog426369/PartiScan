@@ -19,17 +19,18 @@ et, à droite, un bouton de couleur vers l'étape suivante. Le volet <b>Pages</b
 montre les pages en miniatures : la sélection de pages (Ctrl+clic, Maj+clic) désigne les pages
 sur lesquelles agissent les outils.</p>
 <p>L'onglet <b>Accueil</b> (aussi Fichier ▸ Nouveau projet) ouvre les projets récents et crée un
-projet : <b>rapide</b> (partitions simples et de bonne qualité : pages confirmées, puis tout est fait
-automatiquement jusqu'au mode Corrections) ou <b>complet</b> (conducteurs, partitions difficiles :
-mode Source, informations et type de projet à confirmer — une partie, plusieurs parties à la suite,
-conducteur, conducteur + parties). Les notes sont lues par <b>HOMR</b> ; PartiScan fournit la structure
-de la page et tout le reste, et reprend les mesures que HOMR ne lit pas.</p>
-<p><b>Plusieurs parties à la suite</b> (un PDF qui réunit les parties séparées) : PartiScan repère la page où
+projet en choisissant son type : <b>une partie</b>, <b>un conducteur ou une partition multi-instruments</b>,
+<b>une partition depuis une copie d'écran</b> (rapide : la capture est lue automatiquement jusqu'au mode
+Corrections), <b>un conducteur reconstitué depuis des parties</b> (beta) ou <b>un conducteur amélioré avec
+des parties</b> (beta). Le titre et le compositeur sont lus sur la première page ; ils se corrigent, comme le
+type, dans Fichier ▸ Informations sur la partition… (Ctrl+I). Les notes sont lues par <b>HOMR</b> ; PartiScan
+fournit la structure de la page et tout le reste, et reprend les mesures que HOMR ne lit pas.</p>
+<p><b>Un conducteur reconstitué depuis des parties</b> (un ou plusieurs PDF de parties séparées) : PartiScan repère la page où
 commence chaque partie (premier système en retrait, titre au-dessus) et lit son nom en haut de la page. Dans le
 volet Pages, chaque partie a sa couleur et un bandeau « Partie 2 · Flûte » sur sa première page ; clic droit ▸
 Parties à la suite : nouvelle partie à partir de cette page, rattacher à la partie précédente, renommer, détecter
 de nouveau. Chaque groupe de pages est lu comme une partie séparée, puis les parties sont réunies (mesure par
-mesure) dans la même partition ; l'export peut écrire un fichier par instrument.</p>
+mesure) en un conducteur, affiché en continu ; l'export peut écrire un fichier par instrument.</p>
 <ol>
 <li><b>1. Source</b> — ouvrir des PDF ou des images, coller une capture d'écran
 (Win+Maj+S), pivoter, découper une feuille qui porte plusieurs pages, réordonner ou supprimer

@@ -1044,7 +1044,7 @@ class MainWindow(QMainWindow):
         self.stats_act = self._act(r, "Statistiques de reconnaissance…", self.show_stats)
         self.parts_merge_act = self._act(r, "Corriger le conducteur avec les parties séparées",
                                          self.correct_with_parts_now)
-        self.parts_merge_act.setToolTip("Conducteur + parties : comparer de nouveau tout le conducteur aux parties lues")
+        self.parts_merge_act.setToolTip("Conducteur amélioré avec des parties : comparer de nouveau tout le conducteur aux parties lues")
         r.aboutToShow.connect(lambda: self.parts_merge_act.setVisible(self.project.is_score_parts()))
         M.header(r, "Configuration")
         self._act(r, "Dictionnaires de reconnaissance…", self.edit_dictionaries)
@@ -2506,9 +2506,9 @@ class MainWindow(QMainWindow):
         if pt in ("", "score", "score_parts"):
             pb = box.addButton("Ajouter comme parties séparées", QMessageBox.ActionRole)
             pb.setToolTip("Parties séparées du conducteur (IMSLP…) : lues pour corriger le conducteur, "
-                          "elles ne sont pas montrées en mode Corrections (projet « Conducteur + parties »)")
-            box.setInformativeText(box.informativeText() + "\n\nParties séparées du même morceau (conducteur + "
-                                   "parties) : elles servent à corriger la lecture du conducteur.")
+                          "elles ne sont pas montrées en mode Corrections (projet « Conducteur amélioré avec des parties »)")
+            box.setInformativeText(box.informativeText() + "\n\nParties séparées du même morceau (conducteur amélioré "
+                                   "avec des parties) : elles servent à corriger la lecture du conducteur.")
         box.addButton("Annuler", QMessageBox.RejectRole)
         box.setDefaultButton(rb)
         box.exec()
@@ -2563,18 +2563,30 @@ class MainWindow(QMainWindow):
         if self._confirm_discard():
             self._open_project_path(path)
 
-    def new_project_flow(self, kind: str, capture: bool = False):
-        """Home ▸ new project. kind "quick": pages confirmed then everything is done automatically
-        (type, staves, instruments, reading) and we arrive in Corrections mode; "full": Source
-        mode, information and project type to confirm."""
-        paths = []
+    def new_project_flow(self, ptype: str):
+        """Home ▸ new project of the chosen type. "capture": screenshot pasted, then everything is done
+        automatically (type, staves, instruments, reading) up to Corrections mode. "part", "score",
+        "parts", "score_parts": files chosen, Source mode with the project type already set (no
+        information window: title and composer are read on the first page). "score_parts": the full
+        score, then its separate parts."""
+        capture = ptype == "capture"
+        paths, part_paths = [], []
         if not capture:
+            heads = {"part": "Nouveau projet : la partie à importer",
+                     "score": "Nouveau projet : le conducteur à importer",
+                     "parts": "Nouveau projet : les parties à importer",
+                     "score_parts": "Nouveau projet : le conducteur à importer"}
             paths, _ = QFileDialog.getOpenFileNames(
-                self, "Nouveau projet : partitions à importer", self._last_dir(),
+                self, heads.get(ptype, "Nouveau projet : partitions à importer"), self._last_dir(),
                 "Partitions (*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp);;Tous les fichiers (*)")
             if not paths:
                 return
             self._set_last_dir(paths[0])
+            if ptype == "score_parts":
+                # the separate parts of the same piece (can also be added later: Open ▸ "Add as separate parts")
+                part_paths, _ = QFileDialog.getOpenFileNames(
+                    self, "Nouveau projet : les parties séparées du conducteur", self._last_dir(),
+                    "Partitions (*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp);;Tous les fichiers (*)")
         elif QApplication.clipboard().image().isNull() and not (QApplication.clipboard().mimeData() and
                                                                  QApplication.clipboard().mimeData().hasUrls()):
             QMessageBox.information(self, "Coller une capture",
@@ -2589,20 +2601,23 @@ class MainWindow(QMainWindow):
         if eng:
             self._set_engine(eng, project=True)
             self.project.modified = False
-        self._flow = kind
+        self._flow = "quick" if capture else "full"
         if capture:
             self.paste_capture(replace=False, auto=False)
         else:
-            # PDF of several pages: pages to import asked (quick and complete project)
+            # PDF of several pages: pages to import asked
             self.import_paths(paths, read=False, confirm_pages=True)
+            if part_paths and self.project.pages:
+                self._import_as_parts = True
+                self.import_paths(part_paths, read=False)
         if not self.project.pages:
             self._flow = ""
             self.set_mode("home", force=True)
             return
-        if kind == "quick":
+        if capture:
             QTimer.singleShot(0, self._quick_run)
         else:
-            QTimer.singleShot(0, self._full_start)
+            QTimer.singleShot(0, lambda: self._full_start(ptype))
 
     def _quick_run(self):
         """Quick project: type and staves detected, instruments taken as they are, reading of all
@@ -2630,23 +2645,44 @@ class MainWindow(QMainWindow):
         self.update_modes()
         self.set_mode("edition", force=True)
 
-    def _full_start(self):
-        """Complete project: Source mode, then information read on the first page and project type
-        to confirm."""
+    def _full_start(self, ptype: str = "part"):
+        """Project of a type chosen on the home screen: Source mode, title and composer read on the
+        first page, type set (no window); a detection that contradicts the type is reported."""
         self.set_mode("source", force=True)
-        try:
-            pr_ = self.project
-            meta = self.run_waiting(pr_.read_metadata, "Lecture du titre et du compositeur…")
-            kind = self._ensure_kind()
-        except Exception:  # noqa: BLE001
-            meta, kind = ("", "", "", ""), ""
         sc = self.project.score
+        self._apply_project_type(ptype)
+        try:
+            meta = self.run_waiting(self.project.read_metadata, "Lecture du titre et du compositeur…")
+            self._ensure_kind()
+        except Exception:  # noqa: BLE001
+            meta = ("", "", "", "")
         for k_, v_ in zip(("title", "subtitle", "composer"), meta[:3]):
             if v_ and not getattr(sc, k_):
                 setattr(sc, k_, v_)
         self._flow = ""
-        self.edit_info(detected=("score" if kind == "score" else "part") if kind else "",
-                       note="Informations lues sur la première page : vérifiez-les, et choisissez le type de projet.")
+        self._update_title()
+        detected = getattr(getattr(self, "_detected_layout", None), "kind", "")
+        expected = "score" if ptype in ("score", "score_parts") else "part"
+        if ptype in ("part", "score") and detected in ("part", "score") and detected != expected:
+            from . import dialogs as _dl
+            self.statusBar().showMessage(
+                f"Cette partition ressemble plutôt à « {_dl.project_type_label(detected)} ». Pour changer de type : "
+                "Fichier ▸ Informations sur la partition… (Ctrl+I).", 15000)
+
+    def _apply_project_type(self, ptype: str):
+        """Project type of a score not read yet (home screen, Information window)."""
+        sc = self.project.score
+        if sc.parts or not ptype:
+            return
+        changed = ptype != getattr(sc, "project_type", "")
+        sc.project_type = ptype
+        self.source_pane._override = "score" if ptype in ("score", "score_parts") else "part"
+        self.project.modified = True
+        self.refresh_pages()   # page groups (parts in sequence) displayed or removed
+        self._update_title()
+        self.update_modes()
+        if changed and ptype in ("parts", "score_parts"):
+            QTimer.singleShot(0, self.detect_parts)
 
     def open_files(self):
         paths, _ = QFileDialog.getOpenFileNames(
@@ -2804,7 +2840,7 @@ class MainWindow(QMainWindow):
             pr.score.project_type = "score_parts"
             pr.modified = True
             self.refresh_pages()
-            self.notify("Conducteur + parties", f"{len(added)} page(s) de parties séparées ajoutée(s) : elles seront "
+            self.notify("Conducteur amélioré avec des parties", f"{len(added)} page(s) de parties séparées ajoutée(s) : elles seront "
                         "lues avec le conducteur et serviront à corriger sa lecture (elles ne sont pas montrées en "
                         "mode Corrections).")
             QTimer.singleShot(0, lambda: self.detect_parts(force=False, only_starts=True))
@@ -4884,10 +4920,10 @@ class MainWindow(QMainWindow):
         (undoable)."""
         pr = self.project
         if not pr.is_score_parts() or not pr.score.aux_parts:
-            QMessageBox.information(self, "Conducteur + parties", "Aucune partie séparée lue : ajoutez les parties "
+            QMessageBox.information(self, "Conducteur amélioré avec des parties", "Aucune partie séparée lue : ajoutez les parties "
                                     "(mode Source ▸ Ouvrir ▸ « Ajouter comme parties séparées ») et lisez-les.")
             return
-        if QMessageBox.question(self, "Conducteur + parties", "Comparer de nouveau tout le conducteur aux parties ? "
+        if QMessageBox.question(self, "Conducteur amélioré avec des parties", "Comparer de nouveau tout le conducteur aux parties ? "
                                 "Les mesures corrigées à la main peuvent être modifiées (Ctrl+Z pour annuler).") \
                 != QMessageBox.Yes:
             return
@@ -9622,8 +9658,8 @@ class MainWindow(QMainWindow):
             self._update_title()
 
     def edit_info(self, detected: str = "", note: str = ""):
-        """Project information: title, composer… and project type (part, parts in sequence, full
-        score, full score + parts)."""
+        """Project information: title, composer… and project type (part, full score, full score
+        rebuilt from parts, full score improved with parts)."""
         sc = self.project.score
         if not detected and not sc.parts:
             lay = getattr(self, "_detected_layout", None)
@@ -9632,21 +9668,14 @@ class MainWindow(QMainWindow):
         if not r:
             return
         meta, ptype = r
-        rebuild = meta.pop("rebuild_conductor", None)
         self.editor.set_metadata(**meta)
-        if rebuild is not None:
-            self.project.score.rebuild_conductor = bool(rebuild)
-            self._window = None
-        if not sc.parts and ptype != getattr(sc, "project_type", ""):
-            sc.project_type = ptype
-            self.source_pane._override = "score" if ptype in ("score", "score_parts") else "part"
         self.project.modified = True
+        if not sc.parts and ptype != getattr(sc, "project_type", ""):
+            self._apply_project_type(ptype)
         self.refresh()
-        self.refresh_pages()   # page groups (parts in sequence) displayed or removed
+        self.refresh_pages()
         self._update_title()
         self.update_modes()
-        if ptype in ("parts", "score_parts"):
-            QTimer.singleShot(0, self.detect_parts)
 
     def _need_selection(self):
         loc = self.editor.current()

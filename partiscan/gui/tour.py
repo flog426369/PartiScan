@@ -90,11 +90,10 @@ STEPS = {
          "<b>Export</b> (envoyer la partition). Un onglet grisé n'est pas encore utile : par exemple, Corrections "
          "s'ouvre une fois la partition lue. Ctrl+Maj+1 à 4 passent d'un mode à l'autre, Ctrl+Entrée va à "
          "l'étape suivante."),
-        (_children("_Card", "home_pane"), "Créer un projet",
-         "Choisissez des fichiers ou collez une capture d'écran (Win+Maj+S).<br><b>Projet rapide</b> : pour "
-         "une partition simple et nette, PartiScan prépare, lit et vous amène directement aux corrections.<br>"
-         "<b>Projet complet</b> : pour un conducteur, des parties séparées ou un scan difficile, vous passez par "
-         "chaque étape."),
+        (_children("_TypeCard", "home_pane"), "Créer un projet",
+         "Choisissez ce que vous voulez numériser : une partie, un conducteur, une copie d'écran (rapide : lue "
+         "automatiquement jusqu'aux corrections), un conducteur reconstitué depuis des parties ou un conducteur "
+         "amélioré avec des parties. Le schéma de chaque carte montre ce que fait le type."),
         (_attr("home_pane.engine"), "Moteur de reconnaissance",
          "Le moteur qui lira les notes de ce projet (mode debug). Il reste modifiable ensuite dans le menu "
          "Reconnaissance."),

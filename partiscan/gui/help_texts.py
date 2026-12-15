@@ -16,13 +16,14 @@ HELP_HTML_EN = """
 window. Each mode has its own toolbar (undo / redo, pages, mode actions) and, on the right, a
 coloured button that leads to the next step. The <b>Pages</b> panel, on the left, shows the pages
 as thumbnails: the page selection (Ctrl+click, Shift+click) sets the pages the tools act on.</p>
-<p>The <b>Home</b> tab (also File ▸ New project) opens recent projects and creates a project:
-<b>quick</b> (simple, good-quality scores: once the pages are confirmed, everything is done
-automatically up to the Corrections mode) or <b>full</b> (full scores, difficult scores: Source mode,
-information and project type to confirm — one part, several parts in sequence, full score, full
-score + parts). The notes are read by <b>HOMR</b>; PartiScan provides the structure of the page and
-everything else, and takes over the measures HOMR does not read.</p>
-<p><b>Several parts in sequence</b> (a PDF that gathers the separate parts): PartiScan finds the page where
+<p>The <b>Home</b> tab (also File ▸ New project) opens recent projects and creates a project by
+choosing its type: <b>one part</b>, <b>a full score or a multi-instrument score</b>, <b>a score from a
+screenshot</b> (quick: the screenshot is read automatically up to the Corrections mode), <b>a full score
+rebuilt from parts</b> (beta) or <b>a full score improved with parts</b> (beta). The title and composer
+are read on the first page; they can be corrected, like the type, in File ▸ Score information… (Ctrl+I).
+The notes are read by <b>HOMR</b>; PartiScan provides the structure of the page and everything else, and
+takes over the measures HOMR does not read.</p>
+<p><b>A full score rebuilt from parts</b> (one or more PDFs of separate parts): PartiScan finds the page where
 each part begins (indented first system, title above) and reads its name at the top of the page. In the
 Pages panel, each part has its own colour and a “Part 2 · Flute” banner on its first page; right-click ▸
 Parts in sequence: new part from this page, attach to the previous part, rename, detect again. Each group
@@ -142,12 +143,13 @@ Modus) und rechts eine farbige Schaltfläche zum nächsten Schritt. Der Bereich 
 die Seiten als Miniaturen: Die Seitenauswahl (Strg+Klick, Umschalt+Klick) bestimmt die Seiten, auf die
 die Werkzeuge wirken.</p>
 <p>Die Registerkarte <b>Start</b> (auch Datei ▸ Neues Projekt) öffnet zuletzt verwendete Projekte und
-erstellt ein Projekt: <b>schnell</b> (einfache Noten in guter Qualität: Nach der Bestätigung der Seiten
-läuft alles automatisch bis zum Modus Korrekturen) oder <b>vollständig</b> (Partituren, schwierige
-Noten: Modus Quelle, Informationen und Projekttyp bestätigen — eine Stimme, mehrere Stimmen
-hintereinander, Partitur, Partitur + Stimmen). Die Noten liest <b>HOMR</b>; PartiScan liefert die
-Struktur der Seite und alles Übrige und übernimmt die Takte, die HOMR nicht liest.</p>
-<p><b>Mehrere Stimmen hintereinander</b> (ein PDF, das die einzelnen Stimmen vereint): PartiScan findet die
+erstellt ein Projekt über seinen Typ: <b>eine Stimme</b>, <b>eine Partitur oder eine Partitur für mehrere
+Instrumente</b>, <b>eine Partitur aus einem Bildschirmfoto</b> (schnell: das Bildschirmfoto wird automatisch
+bis zum Modus Korrekturen gelesen), <b>eine aus Stimmen rekonstruierte Partitur</b> (beta) oder <b>eine mit
+Stimmen verbesserte Partitur</b> (beta). Titel und Komponist werden auf der ersten Seite gelesen; sie lassen
+sich, wie der Typ, unter Datei ▸ Partiturinformationen… (Strg+I) korrigieren. Die Noten liest <b>HOMR</b>;
+PartiScan liefert die Struktur der Seite und alles Übrige und übernimmt die Takte, die HOMR nicht liest.</p>
+<p><b>Eine aus Stimmen rekonstruierte Partitur</b> (ein oder mehrere PDFs mit Einzelstimmen): PartiScan findet die
 Seite, auf der jede Stimme beginnt (eingerückte erste Akkolade, Titel darüber), und liest ihren Namen oben
 auf der Seite. Im Bereich Seiten hat jede Stimme ihre Farbe und auf ihrer ersten Seite ein Banner
 „Stimme 2 · Flöte“; Rechtsklick ▸ Stimmen hintereinander: neue Stimme ab dieser Seite, an die vorige Stimme
@@ -272,12 +274,14 @@ y, a la derecha, un botón de color hacia la etapa siguiente. El panel <b>Págin
 muestra las páginas en miniatura: la selección de páginas (Ctrl+clic, Mayús+clic) indica las páginas
 sobre las que actúan las herramientas.</p>
 <p>La pestaña <b>Inicio</b> (también Archivo ▸ Nuevo proyecto) abre los proyectos recientes y crea un
-proyecto: <b>rápido</b> (partituras sencillas y de buena calidad: una vez confirmadas las páginas, todo se
-hace automáticamente hasta el modo Correcciones) o <b>completo</b> (partituras generales, partituras
-difíciles: modo Origen, información y tipo de proyecto por confirmar — una parte, varias partes seguidas,
-partitura general, partitura general + partes). Las notas las lee <b>HOMR</b>; PartiScan aporta la
-estructura de la página y todo lo demás, y retoma los compases que HOMR no lee.</p>
-<p><b>Varias partes seguidas</b> (un PDF que reúne las partes separadas): PartiScan localiza la página donde
+proyecto eligiendo su tipo: <b>una parte</b>, <b>una partitura general o una partitura para varios
+instrumentos</b>, <b>una partitura desde una captura de pantalla</b> (rápido: la captura se lee
+automáticamente hasta el modo Correcciones), <b>una partitura general reconstruida a partir de partes</b>
+(beta) o <b>una partitura general mejorada con partes</b> (beta). El título y el compositor se leen en la
+primera página; se corrigen, como el tipo, en Archivo ▸ Información de la partitura… (Ctrl+I). Las notas
+las lee <b>HOMR</b>; PartiScan aporta la estructura de la página y todo lo demás, y retoma los compases que
+HOMR no lee.</p>
+<p><b>Una partitura general reconstruida a partir de partes</b> (uno o varios PDF de partes separadas): PartiScan localiza la página donde
 empieza cada parte (primer sistema sangrado, título encima) y lee su nombre en la parte superior de la
 página. En el panel Páginas, cada parte tiene su color y una banda «Parte 2 · Flauta» en su primera página;
 clic derecho ▸ Partes seguidas: nueva parte a partir de esta página, unir a la parte anterior, renombrar,

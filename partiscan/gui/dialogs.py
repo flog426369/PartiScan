@@ -203,15 +203,23 @@ def ask_transpose(parent, part_names: list[str], selection: bool = False, start_
 
 
 PROJECT_TYPES = (
-    ("part", "Une partie", "Un seul instrument (une ou plusieurs portées : flûte, piano…)."),
-    ("parts", "Plusieurs parties à la suite", "Un document qui enchaîne les parties séparées de plusieurs "
-                                              "instruments (flûte, puis clarinette, puis trompette…)."),
-    ("score", "Conducteur / partition multi-instruments", "Tous les instruments sur chaque système."),
-    ("score_parts", "Conducteur + parties", "Le conducteur suivi des parties séparées (même document, ou "
-                                            "parties ajoutées par Ouvrir ▸ « Ajouter comme parties séparées ») : "
-                                            "les parties sont lues pour corriger le conducteur, qui seul est "
-                                            "corrigé et exporté."),
+    ("part", "Une partie", "Un seul instrument, sur une ou plusieurs portées (flûte, piano…)."),
+    ("score", "Un conducteur ou une partition multi-instruments", "Tous les instruments sur chaque système."),
+    ("parts", "Un conducteur reconstitué depuis des parties",
+     "Les parties séparées sont réunies, mesure par mesure, en un conducteur."),
+    ("score_parts", "Un conducteur amélioré avec des parties",
+     "Les parties séparées corrigent la lecture du conducteur, seul corrigé et exporté."),
 )
+BETA_TYPES = ("parts", "score_parts")
+
+
+def project_type_label(key: str) -> str:
+    """Name of a project type, with "(beta)" for the types still in test (translated)."""
+    from ..i18n import tr as _tr_
+    label = next((lb for k, lb, _ in PROJECT_TYPES if k == key), "")
+    if not label:
+        return ""
+    return _tr_(label) + (" (beta)" if key in BETA_TYPES else "")
 
 
 def ask_info(parent, score, project_type: str = "", detected: str = "", note: str = ""):
@@ -242,8 +250,8 @@ def ask_info(parent, score, project_type: str = "", detected: str = "", note: st
     radios = {}
     cur = project_type or detected or "part"
     read = bool(score.parts)
-    for key, label, tip in PROJECT_TYPES:
-        rb = QRadioButton(label + ("   (détecté)" if key == detected else ""))
+    for key, _label, tip in PROJECT_TYPES:
+        rb = QRadioButton(project_type_label(key) + ("   (détecté)" if key == detected else ""))
         rb.setToolTip(tip)
         rb.setChecked(key == cur)
         rb.setEnabled(not read)
@@ -254,18 +262,6 @@ def ask_info(parent, score, project_type: str = "", detected: str = "", note: st
         d.setWordWrap(True)
         d.setStyleSheet("color:gray;margin-left:24px;font-size:12px;")
         bl.addWidget(d)
-        if key == "parts":
-            from PySide6.QtWidgets import QCheckBox
-            rebuild = QCheckBox("Reconstituer le conducteur à partir des parties")
-            rebuild.setToolTip("Une fois lues, les parties sont réunies en un conducteur affiché en continu "
-                               "(défilement horizontal, sans pages) ; un clic sur une note montre la page de sa "
-                               "partie. Sans cette option, chaque partie s'affiche seule.")
-            rebuild.setChecked(bool(getattr(score, "rebuild_conductor", False)))
-            rebuild.setStyleSheet("margin-left:24px;")
-            rebuild.setEnabled(cur == "parts")
-            rb.toggled.connect(rebuild.setEnabled)
-            bl.addWidget(rebuild)
-            dlg._rebuild = rebuild
     if read:
         t = QLabel("Partition lue : le type ne change qu'en relisant tout (mode 2. Reconnaissance ▸ Lire ▾ ▸ "
                    "Tout relire depuis le début).")
@@ -277,8 +273,6 @@ def ask_info(parent, score, project_type: str = "", detected: str = "", note: st
     if dlg.exec() == QDialog.Accepted:
         ptype = next((k for k, rb in radios.items() if rb.isChecked()), cur)
         out = {k: v.text().strip() for k, v in fields.items()}
-        if ptype == "parts" and getattr(dlg, "_rebuild", None) is not None:
-            out["rebuild_conductor"] = dlg._rebuild.isChecked()
         return out, ptype
     return None
 

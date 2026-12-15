@@ -210,10 +210,13 @@ PartiScan says so when reading: simply run the script again.</div>
 <p class="lead">A project gathers the original pages, their settings and the score that was read. It is saved in a
 <code>.psproj</code> file.</p>
 <h2>From the Home screen</h2>
-<p>The <b>Home</b> tab (also <span class="menu">File ▸ New project</span>) offers two ways to start:</p>
+<p>The <b>Home</b> tab (also <span class="menu">File ▸ New project</span>) offers one button per project type, with a diagram of what each type does:</p>
 <table>
-<tr><th>Quick project</th><td>For a simple, clean score. PartiScan prepares the pages, reads the music and takes you straight to Corrections mode.</td></tr>
-<tr><th>Full project</th><td>For a full score, several parts, or a difficult scan. You go through each mode and confirm the project type.</td></tr>
+<tr><th>One part</th><td>A single instrument, one or more staves per system (flute, piano, harp).</td></tr>
+<tr><th>A full score or a multi-instrument score</th><td>An orchestral, band or choral score, with several instruments per system.</td></tr>
+<tr><th>A score from a screenshot</th><td>Quick: paste a screenshot, PartiScan prepares the image, reads the music and takes you straight to Corrections mode.</td></tr>
+<tr><th>A full score rebuilt from parts (beta)</th><td>One or more PDFs of separate parts. PartiScan finds the page where each part starts, reads its name, then combines the parts measure by measure into a full score.</td></tr>
+<tr><th>A full score improved with parts (beta)</th><td>The full score, then its separate parts (same document or separate files): the parts are used to correct the reading of the full score, which alone is exported.</td></tr>
 </table>
 <p>You can open PDFs or images there, or <b>paste a screenshot</b>: press <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>,
 select the score, then <span class="menu">File ▸ Paste a screenshot</span> (or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> to add it to the project's pages).
@@ -221,16 +224,8 @@ The image is enlarged automatically before reading. Dragging and dropping files 
 <p>The notes are read by <b>HOMR</b>; PartiScan provides the structure and everything else (see <a href="#moteurs">The engines</a>).
 <b>Recent projects</b> reopen with one click, where you left them.</p>
 
-<h2>Project types</h2>
-<table>
-<tr><th>Type</th><th>When to use it</th></tr>
-<tr><td>One part</td><td>A single instrument, one or more staves per system (flute, piano, harp).</td></tr>
-<tr><td>Several parts in sequence</td><td>A PDF that contains separate parts. PartiScan finds the page where each part starts and reads its name.</td></tr>
-<tr><td>Full score</td><td>An orchestral, wind band or choral score, with several instruments per system.</td></tr>
-<tr><td>Full score + parts</td><td>The full score and the separate parts in the same document: the parts are used to check the full score.</td></tr>
-</table>
-<p>The type is detected automatically. It can be corrected in the <b>score information</b>
-(<span class="menu">File ▸ Score information…</span>, <kbd>Ctrl</kbd>+<kbd>I</kbd>) and in the instruments window.</p>
+<h2>Changing the type</h2>
+<p>The type chosen on the Home screen is applied directly, with no window to confirm; the title and composer are read on the first page. If the detection does not match the chosen type, a message says so. The type and the information can be corrected in <span class="menu">File ▸ Score information…</span> (<kbd>Ctrl</kbd>+<kbd>I</kbd>), as long as the score has not been read.</p>
 
 <h2>Saving</h2>
 <p><span class="menu">File ▸ Save project</span> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes the <code>.psproj</code> file,

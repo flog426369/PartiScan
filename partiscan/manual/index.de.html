@@ -211,10 +211,13 @@ meldet PartiScan das beim Lesen: Starten Sie das Skript einfach erneut.</div>
 <p class="lead">Ein Projekt umfasst die Originalseiten, ihre Einstellungen und die gelesene Partitur. Es wird in einer
 <code>.psproj</code>-Datei gespeichert.</p>
 <h2>Vom Startbildschirm aus</h2>
-<p>Die Registerkarte <b>Start</b> (auch <span class="menu">Datei ▸ Neues Projekt</span>) bietet zwei Wege:</p>
+<p>Die Registerkarte <b>Start</b> (auch <span class="menu">Datei ▸ Neues Projekt</span>) bietet eine Schaltfläche pro Projektart, mit einem Schema dessen, was jede Art macht:</p>
 <table>
-<tr><th>Schnellprojekt</th><td>Für eine einfache, saubere Partitur. PartiScan bereitet die Seiten vor, liest die Musik und bringt Sie direkt in den Modus Korrekturen.</td></tr>
-<tr><th>Vollständiges Projekt</th><td>Für eine Partitur, mehrere Stimmen oder einen schwierigen Scan. Sie durchlaufen jeden Modus und bestätigen die Projektart.</td></tr>
+<tr><th>Eine Stimme</th><td>Ein einzelnes Instrument, eine oder mehrere Notenzeilen pro System (Flöte, Klavier, Harfe).</td></tr>
+<tr><th>Eine Partitur oder eine Partitur für mehrere Instrumente</th><td>Eine Orchester-, Blasorchester- oder Chorpartitur mit mehreren Instrumenten pro System.</td></tr>
+<tr><th>Eine Partitur aus einem Bildschirmfoto</th><td>Schnell: Fügen Sie ein Bildschirmfoto ein, PartiScan bereitet das Bild vor, liest die Musik und bringt Sie direkt in den Modus Korrekturen.</td></tr>
+<tr><th>Eine aus Stimmen rekonstruierte Partitur (beta)</th><td>Ein oder mehrere PDFs mit Einzelstimmen. PartiScan findet die Seite, auf der jede Stimme beginnt, liest ihren Namen und führt die Stimmen Takt für Takt zu einer Partitur zusammen.</td></tr>
+<tr><th>Eine mit Stimmen verbesserte Partitur (beta)</th><td>Die Partitur, dann ihre Einzelstimmen (selbes Dokument oder eigene Dateien): Die Stimmen dienen zur Korrektur der gelesenen Partitur, die allein exportiert wird.</td></tr>
 </table>
 <p>Dort öffnen Sie PDFs oder Bilder oder <b>fügen ein Bildschirmfoto ein</b>: Drücken Sie <kbd>Win</kbd>+<kbd>Umschalt</kbd>+<kbd>S</kbd>,
 markieren Sie die Noten und wählen Sie <span class="menu">Datei ▸ Bildschirmausschnitt einfügen</span> (oder <kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>V</kbd>, um es den Seiten des Projekts hinzuzufügen).
@@ -222,16 +225,8 @@ Das Bild wird vor dem Lesen automatisch vergrößert. Dateien lassen sich auch p
 <p>Die Noten liest <b>HOMR</b>; PartiScan liefert die Struktur und alles Übrige (siehe <a href="#moteurs">Die Erkennungsmodule</a>).
 <b>Zuletzt verwendete Projekte</b> öffnen sich mit einem Klick dort, wo Sie aufgehört haben.</p>
 
-<h2>Projektarten</h2>
-<table>
-<tr><th>Art</th><th>Wann verwenden</th></tr>
-<tr><td>Eine Stimme</td><td>Ein einzelnes Instrument, eine oder mehrere Notenzeilen pro System (Flöte, Klavier, Harfe).</td></tr>
-<tr><td>Mehrere Stimmen hintereinander</td><td>Ein PDF mit mehreren Einzelstimmen. PartiScan findet die Seite, auf der jede Stimme beginnt, und liest ihren Namen.</td></tr>
-<tr><td>Partitur</td><td>Eine Orchester-, Blasorchester- oder Chorpartitur mit mehreren Instrumenten pro System.</td></tr>
-<tr><td>Partitur + Stimmen</td><td>Partitur und Einzelstimmen im selben Dokument: Die Stimmen dienen zur Prüfung der Partitur.</td></tr>
-</table>
-<p>Die Art wird automatisch erkannt. Sie lässt sich in den <b>Partiturinformationen</b>
-(<span class="menu">Datei ▸ Partiturinformationen…</span>, <kbd>Strg</kbd>+<kbd>I</kbd>) und im Instrumentenfenster korrigieren.</p>
+<h2>Projektart ändern</h2>
+<p>Die auf dem Startbildschirm gewählte Art wird direkt angewendet, ohne Bestätigungsfenster; Titel und Komponist werden auf der ersten Seite gelesen. Passt die Erkennung nicht zur gewählten Art, weist eine Meldung darauf hin. Art und Informationen lassen sich unter <span class="menu">Datei ▸ Partiturinformationen…</span> (<kbd>Strg</kbd>+<kbd>I</kbd>) korrigieren, solange die Partitur nicht gelesen ist.</p>
 
 <h2>Speichern</h2>
 <p><span class="menu">Datei ▸ Projekt speichern</span> (<kbd>Strg</kbd>+<kbd>S</kbd>) schreibt die <code>.psproj</code>-Datei,

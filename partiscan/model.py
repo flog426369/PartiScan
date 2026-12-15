@@ -451,8 +451,9 @@ class Score:
     # note recognition engine chosen for this project (empty: default engine)
     engine: str = ""
     read_log: list = field(default_factory=list)  # readings: [{date, pages, seconds, engine}]
-    # parts in sequence: full score rebuilt from the parts (continuous display)
-    rebuild_conductor: bool = False
+    # parts in sequence: full score rebuilt from the parts (continuous display); always on since
+    # 0.54 (the option was removed from the interface: the type itself means "rebuild")
+    rebuild_conductor: bool = True
     # full score + parts: read separate parts (they correct the full score)
     aux_parts: list = field(default_factory=list)
     parts_checked: list = field(default_factory=list)  # full-score measures already compared with the parts (id)
@@ -580,7 +581,7 @@ class Score:
         s.project_type = str(d.get("project_type", "") or "")
         s.engine = str(d.get("engine", "") or "")
         s.read_log = list(d.get("read_log", []) or [])
-        s.rebuild_conductor = bool(d.get("rebuild_conductor", False))
+        s.rebuild_conductor = True   # always rebuilt (option removed; old projects too)
         s.sections = [dict(x) for x in (d.get("sections", []) or []) if isinstance(x, dict)]
         s.ui_state = dict(d.get("ui_state", {}) or {})
         s.staff_groups = [StaffGroup(**{k: v for k, v in g.items() if k in StaffGroup.__dataclass_fields__})

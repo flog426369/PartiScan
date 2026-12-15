@@ -211,10 +211,13 @@ PartiScan lo indica al leer: basta con volver a ejecutar el script.</div>
 <p class="lead">Un proyecto reúne las páginas originales, sus ajustes y la partitura leída. Se guarda en un archivo
 <code>.psproj</code>.</p>
 <h2>Desde la pantalla de inicio</h2>
-<p>La pestaña <b>Inicio</b> (también <span class="menu">Archivo ▸ Nuevo proyecto</span>) propone dos maneras de empezar:</p>
+<p>La pestaña <b>Inicio</b> (también <span class="menu">Archivo ▸ Nuevo proyecto</span>) ofrece un botón por tipo de proyecto, con un esquema de lo que hace cada tipo:</p>
 <table>
-<tr><th>Proyecto rápido</th><td>Para una partitura sencilla y nítida. PartiScan prepara las páginas, lee la música y le lleva directamente al modo Correcciones.</td></tr>
-<tr><th>Proyecto completo</th><td>Para una partitura general, varias partes o un escaneo difícil. Pasa por cada modo y confirma el tipo de proyecto.</td></tr>
+<tr><th>Una parte</th><td>Un solo instrumento, uno o varios pentagramas por sistema (flauta, piano, arpa).</td></tr>
+<tr><th>Una partitura general o una partitura para varios instrumentos</th><td>Una partitura de orquesta, banda o coro, con varios instrumentos por sistema.</td></tr>
+<tr><th>Una partitura desde una captura de pantalla</th><td>Rápido: pegue una captura de pantalla, PartiScan prepara la imagen, lee la música y le lleva directamente al modo Correcciones.</td></tr>
+<tr><th>Una partitura general reconstruida a partir de partes (beta)</th><td>Uno o varios PDF de partes separadas. PartiScan localiza la página donde empieza cada parte, lee su nombre y luego reúne las partes compás a compás en una partitura general.</td></tr>
+<tr><th>Una partitura general mejorada con partes (beta)</th><td>La partitura general y luego sus partes separadas (mismo documento o archivos aparte): las partes sirven para corregir la lectura de la partitura general, la única que se exporta.</td></tr>
 </table>
 <p>Allí puede abrir PDF o imágenes, o <b>pegar una captura de pantalla</b>: pulse <kbd>Win</kbd>+<kbd>Mayús</kbd>+<kbd>S</kbd>,
 seleccione la partitura y luego <span class="menu">Archivo ▸ Pegar una captura de pantalla</span> (o <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>V</kbd> para añadirla a las páginas del proyecto).
@@ -222,16 +225,8 @@ La imagen se amplía automáticamente antes de la lectura. También puede arrast
 <p>Las notas las lee <b>HOMR</b>; PartiScan aporta la estructura y todo lo demás (vea <a href="#moteurs">Los motores</a>).
 Los <b>proyectos recientes</b> se vuelven a abrir con un clic, donde los dejó.</p>
 
-<h2>Tipos de proyecto</h2>
-<table>
-<tr><th>Tipo</th><th>Cuándo usarlo</th></tr>
-<tr><td>Una parte</td><td>Un solo instrumento, uno o varios pentagramas por sistema (flauta, piano, arpa).</td></tr>
-<tr><td>Varias partes seguidas</td><td>Un PDF que reúne partes separadas. PartiScan localiza la página donde empieza cada parte y lee su nombre.</td></tr>
-<tr><td>Partitura general</td><td>Una partitura de orquesta, banda o coro, con varios instrumentos por sistema.</td></tr>
-<tr><td>Partitura general + partes</td><td>La partitura general y las partes separadas en el mismo documento: las partes sirven para comprobar la partitura general.</td></tr>
-</table>
-<p>El tipo se detecta automáticamente. Se corrige en la <b>información de la partitura</b>
-(<span class="menu">Archivo ▸ Información de la partitura…</span>, <kbd>Ctrl</kbd>+<kbd>I</kbd>) y en la ventana de instrumentos.</p>
+<h2>Cambiar de tipo</h2>
+<p>El tipo elegido en la pantalla de inicio se aplica directamente, sin ventana de confirmación; el título y el compositor se leen en la primera página. Si la detección no corresponde al tipo elegido, un mensaje lo indica. El tipo y la información se corrigen en <span class="menu">Archivo ▸ Información de la partitura…</span> (<kbd>Ctrl</kbd>+<kbd>I</kbd>), mientras la partitura no se haya leído.</p>
 
 <h2>Guardar</h2>
 <p><span class="menu">Archivo ▸ Guardar el proyecto</span> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) escribe el archivo <code>.psproj</code>,

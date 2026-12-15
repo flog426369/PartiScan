@@ -2451,7 +2451,7 @@ class PartPanel(QWidget):
             groups = pr.page_groups()
             lst = " ; ".join(f"{k + 1}. {n or 'sans nom'} (p. {g[0].index + 1}–{g[-1].index + 1})"
                              for k, (_gid, n, g) in enumerate(groups))
-            self.state.setText(f"Plusieurs parties à la suite : {len(groups)} partie(s) — {lst}. Chaque partie "
+            self.state.setText(f"Conducteur reconstitué depuis des parties : {len(groups)} partie(s) — {lst}. Chaque partie "
                                "est lue séparément et prend le nom de son groupe de pages (volet Pages, clic droit "
                                "▸ Parties à la suite pour corriger). Les réglages ci-dessous valent pour toutes.")
 
@@ -2687,8 +2687,8 @@ class _GapPlus(QWidget):
 
 class PartsPanel(PartPanel):
     """Recognition mode, "several parts in sequence" project: the page with its staves, the list
-    of parts (name, instrument, staves per system), detection of the part starts and the
-    "Rebuild the full score" option."""
+    of parts (name, instrument, staves per system) and detection of the part starts (the full score
+    is always rebuilt from the parts)."""
 
     def _init_values(self):
         # (no single instrument to guess: each part has its own)
@@ -2708,28 +2708,20 @@ class PartsPanel(PartPanel):
         for lb in self.side.findChildren(QLabel):
             if __import__("partiscan.i18n", fromlist=["is_text"]).is_text(lb.text(), "Instrument :"):
                 lb.hide()
-        self.title_lbl.setText("Plusieurs parties à la suite")
+        from .dialogs import project_type_label
+        self.title_lbl.setText(project_type_label("parts"))
         self.note_lbl.setText("Les portées reconnues sont encadrées sur la page. Corriger les débuts de parties : "
                               "clic droit sur une miniature ▸ Parties à la suite.")
         sl = self.side_layout
         at = sl.indexOf(self.combo)
         self.side.setFixedWidth(380)
-        self.rebuild = QCheckBox("Reconstituer le conducteur à partir des parties")
-        self.rebuild.setToolTip("Une fois lues, les parties sont réunies en un conducteur, affiché en continu "
-                                "(défilement horizontal, sans pages) ; un clic sur une note montre la page de sa "
-                                "partie. Sans cette option, chaque partie s'affiche seule, avec ses pages.")
-        self.rebuild.setStyleSheet(f"color:{c['text']};font-weight:600;")
-        self.rebuild.setChecked(bool(getattr(self.win.project.score, "rebuild_conductor", False)))
-        self.rebuild.toggled.connect(self._rebuild_toggled)
-        sl.insertWidget(at, self.rebuild)
         if self.win.project.is_score_parts():
-            self.rebuild.hide()
-            self.title_lbl.setText("Conducteur + parties")
+            self.title_lbl.setText(project_type_label("score_parts"))
         self.detect_b = QPushButton("Détecter les débuts de parties")
         self.detect_b.setToolTip("Chercher les pages où commence une partie (nom de l'instrument en haut de la "
                                  "page, premier système en retrait ou plus bas, pas de numéro de mesure)")
         self.detect_b.clicked.connect(lambda: self.win.detect_parts(force=True))
-        sl.insertWidget(at + 1, self.detect_b)
+        sl.insertWidget(at, self.detect_b)
         self.rows_area = QScrollArea()
         self.rows_area.setWidgetResizable(True)
         self.rows_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -2830,10 +2822,6 @@ class PartsPanel(PartPanel):
             w.refresh()
         w.refresh_pages()
         w._update_title()
-
-    def _rebuild_toggled(self, on):
-        w = self.win
-        w.set_rebuild_conductor(bool(on))
 
     def objects_result(self):
         # objects to recognise: according to the instrument of each part (per-instrument rules)

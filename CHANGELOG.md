@@ -2,6 +2,12 @@
 
 Changes are listed from the most recent version. Overview and user guide: [README.md](README.md).
 
+## 0.54.0 — in progress
+
+- **New Home screen: choose the project type first**: the Home screen now offers one card per project type, each with a small diagram of what the type does: **One part**, **A full score or a multi-instrument score**, **A score from a screenshot** (the former quick project: the screenshot is read automatically up to Corrections mode), **A full score rebuilt from parts (beta)** and **A full score improved with parts (beta)** (the full score is chosen first, then its separate parts). "Quick project" and "Full project" are gone, and so is the Project information window at the start: the type is applied directly, the title and composer are read on the first page. When the detection does not match the chosen type, a message says so; the type and the information can still be corrected in **File ▸ Score information…** (Ctrl+I).
+- **Project types renamed**: "Several parts in sequence" becomes **A full score rebuilt from parts** and "Full score + parts" becomes **A full score improved with parts**; both are marked beta. The **Rebuild the full score from the parts** option is removed: the full score is now always rebuilt (projects already saved too).
+- **Recent projects**: larger previews of the first page, with the project type and the date.
+
 ## 0.53.0 — 15 December 2026
 
 - **Systems corrected by hand, from the left bar of Recognition mode**: under **Add an undetected staff**, new tools open the systems of the page with the displayed system selected: **select** (drag an edge to enlarge or shrink a system), **add an omitted system**, **split** a system in two (click between two of its staves), **merge** it with the next one, **delete** it (recognised by mistake) and **ignore a staff** detected by mistake. The **Systems of the page** window has the same tools in a vertical bar, with keys (V, A, C, F, Del, P, I) and its own undo (Ctrl+Z / Ctrl+Y). An ignored staff stays visible, crossed out, and can be brought back.

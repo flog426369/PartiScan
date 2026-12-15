@@ -211,10 +211,13 @@ PartiScan le signale à la lecture : relancez simplement le script.</div>
 <p class="lead">Un projet réunit les pages d'origine, leurs réglages et la partition lue. Il s'enregistre dans un fichier
 <code>.psproj</code>.</p>
 <h2>Depuis l'accueil</h2>
-<p>L'onglet <b>Accueil</b> (aussi <span class="menu">Fichier ▸ Nouveau projet</span>) propose deux façons de commencer :</p>
+<p>L'onglet <b>Accueil</b> (aussi <span class="menu">Fichier ▸ Nouveau projet</span>) propose un bouton par type de projet, avec un schéma de ce que fait chaque type :</p>
 <table>
-<tr><th>Projet rapide</th><td>Pour une partition simple et nette. PartiScan prépare les pages, lit la musique et vous amène directement en mode Corrections.</td></tr>
-<tr><th>Projet complet</th><td>Pour un conducteur, plusieurs parties, ou un scan difficile. Vous passez par chaque mode et confirmez le type de projet.</td></tr>
+<tr><th>Une partie</th><td>Un seul instrument, une ou plusieurs portées par système (flûte, piano, harpe).</td></tr>
+<tr><th>Un conducteur ou une partition multi-instruments</th><td>Une partition d'orchestre, d'harmonie ou de chœur, avec plusieurs instruments par système.</td></tr>
+<tr><th>Une partition depuis une copie d'écran</th><td>Rapide : collez une capture d'écran, PartiScan prépare l'image, lit la musique et vous amène directement en mode Corrections.</td></tr>
+<tr><th>Un conducteur reconstitué depuis des parties (beta)</th><td>Un ou plusieurs PDF de parties séparées. PartiScan repère la page où commence chaque partie, lit son nom, puis réunit les parties mesure par mesure en un conducteur.</td></tr>
+<tr><th>Un conducteur amélioré avec des parties (beta)</th><td>Le conducteur, puis ses parties séparées (même document ou fichiers à part) : les parties servent à corriger la lecture du conducteur, seul exporté.</td></tr>
 </table>
 <p>Vous pouvez y ouvrir des PDF ou des images, ou <b>coller une capture d'écran</b> : faites <kbd>Win</kbd>+<kbd>Maj</kbd>+<kbd>S</kbd>,
 sélectionnez la partition, puis <span class="menu">Fichier ▸ Coller une capture d'écran</span> (ou <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>V</kbd> pour l'ajouter aux pages du projet).
@@ -222,16 +225,8 @@ L'image est agrandie automatiquement avant la lecture. Le glisser-déposer de fi
 <p>Les notes sont lues par <b>HOMR</b> ; PartiScan fournit la structure et tout le reste (voir <a href="#moteurs">Les moteurs</a>).
 Les <b>projets récents</b> se rouvrent d'un clic, là où vous les avez laissés.</p>
 
-<h2>Les types de projet</h2>
-<table>
-<tr><th>Type</th><th>Quand l'utiliser</th></tr>
-<tr><td>Une partie</td><td>Un seul instrument, une ou plusieurs portées par système (flûte, piano, harpe).</td></tr>
-<tr><td>Plusieurs parties à la suite</td><td>Un PDF qui réunit des parties séparées. PartiScan repère la page où commence chaque partie et lit son nom.</td></tr>
-<tr><td>Conducteur</td><td>Une partition d'orchestre, d'harmonie ou de chœur, avec plusieurs instruments par système.</td></tr>
-<tr><td>Conducteur + parties</td><td>Le conducteur et les parties séparées dans le même document : les parties servent à vérifier le conducteur.</td></tr>
-</table>
-<p>Le type est détecté automatiquement. Il se corrige dans les <b>Informations du projet</b>
-(<span class="menu">Fichier ▸ Informations sur la partition…</span>, <kbd>Ctrl</kbd>+<kbd>I</kbd>) et dans la fenêtre des instruments.</p>
+<h2>Changer de type</h2>
+<p>Le type choisi à l'accueil est appliqué directement, sans fenêtre à confirmer ; le titre et le compositeur sont lus sur la première page. Si la détection ne correspond pas au type choisi, un message le signale. Le type et les informations se corrigent dans <span class="menu">Fichier ▸ Informations sur la partition…</span> (<kbd>Ctrl</kbd>+<kbd>I</kbd>), tant que la partition n'est pas lue.</p>
 
 <h2>Enregistrer</h2>
 <p><span class="menu">Fichier ▸ Enregistrer le projet</span> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) écrit le fichier <code>.psproj</code>,
