@@ -381,7 +381,7 @@ class _TypeCard(QFrame):
         self.setAttribute(Qt.WA_Hover, True)
         self.setCursor(Qt.PointingHandCursor)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 10, 16, 10)
+        lay.setContentsMargins(10, 9, 14, 9)
         lay.setSpacing(16)
         self.diagram = TypeDiagram(kind)
         lay.addWidget(self.diagram, 0, Qt.AlignVCenter)
@@ -425,8 +425,13 @@ class _TypeCard(QFrame):
         c = self._c
         col = TYPE_COLORS.get(self.kind, _acc())
         acc = _acc()   # hover / selection: main colour of the Preferences
-        border = acc if hot else c["border"]
-        w = 2 if hot else 1
+        # same border width and margins in both states: hovering must not move or rewrap anything
+        rest = QColor(c["border"])
+        base = QColor(c["base"])
+        rest = QColor((rest.red() + base.red()) // 2, (rest.green() + base.green()) // 2,
+                      (rest.blue() + base.blue()) // 2).name()
+        border = acc if hot else rest
+        w = 2
         self.setStyleSheet(
             f"QFrame#typecard{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {_rgba(col, 18)},"
             f"stop:0.55 {c['base']},stop:1 {c['base']});border:{w}px solid {border};"
@@ -443,8 +448,6 @@ class _TypeCard(QFrame):
             self.button.setStyleSheet(
                 f"QPushButton{{background:{c['base']};color:{c['text']};border:1px solid {c['border']};"
                 "border-radius:8px;padding:8px 16px;font-weight:600;font-size:13px;}")
-        m = 9 if hot else 10
-        self.layout().setContentsMargins(m + 2, m, m + 6, m)
         self.diagram.set_active(hot)
 
     def enterEvent(self, ev):  # noqa: N802
