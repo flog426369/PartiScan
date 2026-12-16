@@ -261,7 +261,7 @@ class TypeDiagram(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(_tint_bg(c)))
         p.drawRoundedRect(QRectF(self.rect()), 10, 10)
-        tint.setAlpha(70 if self.active else 38)
+        tint.setAlpha(38)
         p.setBrush(tint)
         p.drawRoundedRect(QRectF(self.rect()), 10, 10)
         p.translate((self.W - 112) / 2, (self.H - 80) / 2 + 1)
@@ -424,10 +424,11 @@ class _TypeCard(QFrame):
     def _style(self, hot: bool):
         c = self._c
         col = TYPE_COLORS.get(self.kind, _acc())
-        border = col if hot else c["border"]
+        acc = _acc()   # hover / selection: main colour of the Preferences
+        border = acc if hot else c["border"]
         w = 2 if hot else 1
         self.setStyleSheet(
-            f"QFrame#typecard{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {_rgba(col, 34 if hot else 18)},"
+            f"QFrame#typecard{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {_rgba(col, 18)},"
             f"stop:0.55 {c['base']},stop:1 {c['base']});border:{w}px solid {border};"
             f"border-left:5px solid {col};border-radius:12px;}}"
             f"QFrame#typecard QLabel{{background:transparent;border:0;}}"
@@ -435,12 +436,12 @@ class _TypeCard(QFrame):
             f"QLabel#typetext{{color:{c['dim']};font-size:13px;}}")
         if hot:
             self.button.setStyleSheet(
-                f"QPushButton{{background:{col};color:white;border:1px solid {col};border-radius:8px;"
+                f"QPushButton{{background:{acc};color:white;border:1px solid {acc};border-radius:8px;"
                 "padding:8px 16px;font-weight:600;font-size:13px;}"
-                f"QPushButton:hover{{background:{QColor(col).lighter(112).name()};}}")
+                f"QPushButton:hover{{background:{QColor(acc).lighter(112).name()};}}")
         else:
             self.button.setStyleSheet(
-                f"QPushButton{{background:{c['base']};color:{col};border:1px solid {_rgba(col, 120)};"
+                f"QPushButton{{background:{c['base']};color:{c['text']};border:1px solid {c['border']};"
                 "border-radius:8px;padding:8px 16px;font-weight:600;font-size:13px;}")
         m = 9 if hot else 10
         self.layout().setContentsMargins(m + 2, m, m + 6, m)
@@ -552,7 +553,7 @@ class HomePane(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.setStyleSheet(f"QPushButton{{background:transparent;color:{c['text']};border:1px solid {c['border']};"
                             "border-radius:8px;padding:8px 14px;text-align:left;font-weight:600;}"
-                            "QPushButton:hover{background:rgba(128,128,128,40);}")
+                            f"QPushButton:hover{{background:{_acc()};border-color:{_acc()};color:white;}}")
             b.clicked.connect(fn)
             links.addWidget(b)
         links.addStretch(1)
