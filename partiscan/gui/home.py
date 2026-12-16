@@ -430,7 +430,7 @@ class _TypeCard(QFrame):
         self.setStyleSheet(
             f"QFrame#typecard{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {_rgba(col, 18)},"
             f"stop:0.55 {c['base']},stop:1 {c['base']});border:{w}px solid {border};"
-            f"border-left:5px solid {col};border-radius:12px;}}"
+            f"border-left:5px solid {acc if hot else col};border-radius:12px;}}"
             f"QFrame#typecard QLabel{{background:transparent;border:0;}}"
             f"QLabel#typetitle{{color:{c['text']};font-size:17px;font-weight:650;}}"
             f"QLabel#typetext{{color:{c['dim']};font-size:13px;}}")
