@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QListView, QListWidg
                                QPushButton, QScrollArea, QSizePolicy, QStyle, QStyledItemDelegate, QVBoxLayout,
                                QWidget)
 
-THUMB_W, THUMB_H = 184, 236   # recent projects: preview of the first page
+THUMB_W, THUMB_H = 150, 200
 
 
 def _c():
@@ -78,88 +78,61 @@ def project_thumbnail(path: str) -> QPixmap | None:
 
 
 class _RecentDelegate(QStyledItemDelegate):
-    """Card of a recent project: large preview of the first page, name, type and date."""
-
-    PREVIEW_H = THUMB_H + 14
-    INFO_H = 58
+    """Card of a recent project: thumbnail, name, folder, date."""
 
     def sizeHint(self, option, index):
-        return QSize(THUMB_W + 64, self.PREVIEW_H + self.INFO_H + 12)
+        return QSize(THUMB_W + 24, THUMB_H + 74)
 
     def paint(self, p, option, index):
         c = _c()
-        dark = QColor(c["window"]).lightness() < 128
         r = QRectF(option.rect).adjusted(6, 6, -6, -6)
         sel = bool(option.state & QStyle.State_Selected)
         hover = bool(option.state & QStyle.State_MouseOver)
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        card = QPainterPath()
-        card.addRoundedRect(r, 12, 12)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 22 if not dark else 60))
-        p.drawRoundedRect(r.translated(0, 2), 12, 12)
-        p.setBrush(QColor(c["base"]))
-        p.drawPath(card)
-        # preview area: the page standing on a tinted background, cut at the bottom
-        prev = QRectF(r.left(), r.top(), r.width(), self.PREVIEW_H)
-        p.setClipPath(card)
-        p.fillRect(prev, QColor(_tint_bg(c)))
-        img = QRectF(prev.center().x() - THUMB_W / 2, prev.top() + 14, THUMB_W, THUMB_H)
-        pm = index.data(Qt.DecorationRole)
-        p.setBrush(QColor(0, 0, 0, 30))
-        p.drawRoundedRect(img.translated(0, 2), 3, 3)
+        p.setBrush(QColor(0, 0, 0, 50))
+        p.drawRoundedRect(r.translated(0, 2), 8, 8)
+        p.setBrush(QColor(c["panel"]))
+        p.drawRoundedRect(r, 8, 8)
+        img = QRectF(r.left() + 6, r.top() + 6, r.width() - 12, THUMB_H)
+        path = QPainterPath()
+        path.addRoundedRect(img, 5, 5)
+        p.setClipPath(path)
         p.fillRect(img, QColor("white"))
+        pm = index.data(Qt.DecorationRole)
         if isinstance(pm, QPixmap) and not pm.isNull():
-            k = img.width() / pm.width()
-            h = pm.height() * k
-            p.save()
-            p.setClipRect(img)
-            p.drawPixmap(QRectF(img.left(), img.top(), img.width(), h), pm, QRectF(pm.rect()))
-            p.restore()
+            k = min(img.width() / pm.width(), img.height() / pm.height())
+            w, h = pm.width() * k, pm.height() * k
+            p.drawPixmap(QRectF(img.center().x() - w / 2, img.top(), w, h), pm, QRectF(pm.rect()))
         else:
             p.setPen(QColor(150, 150, 150))
-            p.drawText(img, Qt.AlignCenter, _tr("Aperçu\nindisponible"))
+            p.drawText(img, Qt.AlignCenter, "Aperçu\nindisponible")
         p.setClipping(False)
-        p.setPen(QPen(QColor(c["border"]), 1))
-        p.drawLine(QPointF(r.left(), prev.bottom()), QPointF(r.right(), prev.bottom()))
         info = index.data(Qt.UserRole + 1) or {}
         f = QFont(p.font())
-        f.setPixelSize(14)
+        f.setPixelSize(13)
         f.setBold(True)
         p.setFont(f)
         p.setPen(QColor(c["text"]))
-        tr = QRectF(r.left() + 12, prev.bottom() + 8, r.width() - 24, 20)
+        tr = QRectF(r.left() + 8, img.bottom() + 6, r.width() - 16, 20)
         p.drawText(tr, Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(info.get("name", ""), Qt.ElideRight, int(tr.width())))
         f.setBold(False)
         f.setPixelSize(11)
         p.setFont(f)
-        fm = p.fontMetrics()
-        row = QRectF(r.left() + 12, tr.bottom() + 5, r.width() - 24, 18)
-        date = info.get("date", "")
-        dw = fm.horizontalAdvance(date)
         p.setPen(QColor(c["dim"]))
-        p.drawText(row, Qt.AlignRight | Qt.AlignVCenter, date)
+        dr = QRectF(r.left() + 8, tr.bottom(), r.width() - 16, 18)
+        p.drawText(dr, Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(info.get("date", ""), Qt.ElideRight, int(dr.width())))
         if not info.get("exists", True):
             p.setPen(QColor("#d64545"))
-            p.drawText(row, Qt.AlignLeft | Qt.AlignVCenter, _tr("Introuvable"))
-        elif info.get("type"):
-            txt = fm.elidedText(info["type"], Qt.ElideRight, int(row.width() - dw - 26))
-            pill = QRectF(row.left(), row.top(), fm.horizontalAdvance(txt) + 16, row.height())
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(c["panel"]))
-            p.drawRoundedRect(pill, 9, 9)
-            p.setPen(QColor(c["text"]))
-            p.drawText(pill, Qt.AlignCenter, txt)
+            p.drawText(QRectF(dr.left(), dr.bottom(), dr.width(), 16), Qt.AlignLeft | Qt.AlignVCenter, "Introuvable")
         p.setBrush(Qt.NoBrush)
         if sel or hover:
-            p.setPen(QPen(QColor(_acc()) if (sel or hover) else QColor(c["border"]), 2))
-            p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 11, 11)
-        else:
-            p.setPen(QPen(QColor(c["border"]), 1))
-            p.drawRoundedRect(r.adjusted(.5, .5, -.5, -.5), 12, 12)
+            p.setPen(QPen(QColor(_acc()) if sel else QColor(128, 128, 128, 160), 2))
+            p.drawRoundedRect(r.adjusted(-2, -2, 2, 2), 9, 9)
         p.restore()
 
 
@@ -198,6 +171,16 @@ def _tint_bg(c: dict) -> str:
     """Background of the diagrams and previews: a little apart from the card."""
     base = QColor(c["base"])
     return (base.darker(104) if base.lightness() > 128 else base.lighter(125)).name()
+
+
+# colour of each project type (card band, diagram background, hover)
+TYPE_COLORS = {"part": "#e5484d", "score": "#6e56cf", "capture": "#0b9fa8", "parts": "#2f9e44",
+               "score_parts": "#e8790c"}
+
+
+def _rgba(color: str, alpha: int) -> str:
+    q = QColor(color)
+    return f"rgba({q.red()},{q.green()},{q.blue()},{alpha})"
 
 
 # colours of the instruments in the diagrams (flute, clarinet, trumpet, violin) and of the corrections
@@ -274,14 +257,13 @@ class TypeDiagram(QWidget):
         acc = _acc()
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        bg = QColor(acc)
-        bg.setAlpha(28)
+        tint = QColor(TYPE_COLORS.get(self.kind, acc))
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(_tint_bg(c)))
         p.drawRoundedRect(QRectF(self.rect()), 10, 10)
-        if self.active:
-            p.setBrush(bg)
-            p.drawRoundedRect(QRectF(self.rect()), 10, 10)
+        tint.setAlpha(70 if self.active else 38)
+        p.setBrush(tint)
+        p.drawRoundedRect(QRectF(self.rect()), 10, 10)
         p.translate((self.W - 112) / 2, (self.H - 80) / 2 + 1)
         fl, cl, tp, vn = _INSTR
         k = self.kind
@@ -440,25 +422,28 @@ class _TypeCard(QFrame):
         self._style(False)
 
     def _style(self, hot: bool):
-        c, acc = self._c, _acc()
-        border = acc if hot else c["border"]
+        c = self._c
+        col = TYPE_COLORS.get(self.kind, _acc())
+        border = col if hot else c["border"]
+        w = 2 if hot else 1
         self.setStyleSheet(
-            f"QFrame#typecard{{background:{c['base']};border:{2 if hot else 1}px solid {border};"
-            f"border-radius:12px;}}"
+            f"QFrame#typecard{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {_rgba(col, 34 if hot else 18)},"
+            f"stop:0.55 {c['base']},stop:1 {c['base']});border:{w}px solid {border};"
+            f"border-left:5px solid {col};border-radius:12px;}}"
             f"QFrame#typecard QLabel{{background:transparent;border:0;}}"
             f"QLabel#typetitle{{color:{c['text']};font-size:17px;font-weight:650;}}"
             f"QLabel#typetext{{color:{c['dim']};font-size:13px;}}")
         if hot:
             self.button.setStyleSheet(
-                f"QPushButton{{background:{acc};color:white;border:1px solid {acc};border-radius:8px;"
+                f"QPushButton{{background:{col};color:white;border:1px solid {col};border-radius:8px;"
                 "padding:8px 16px;font-weight:600;font-size:13px;}"
-                f"QPushButton:hover{{background:{QColor(acc).lighter(112).name()};}}")
+                f"QPushButton:hover{{background:{QColor(col).lighter(112).name()};}}")
         else:
             self.button.setStyleSheet(
-                f"QPushButton{{background:{c['base']};color:{c['text']};border:1px solid {c['border']};"
+                f"QPushButton{{background:{c['base']};color:{col};border:1px solid {_rgba(col, 120)};"
                 "border-radius:8px;padding:8px 16px;font-weight:600;font-size:13px;}")
         m = 9 if hot else 10
-        self.layout().setContentsMargins(m, m, m + 6, m)
+        self.layout().setContentsMargins(m + 2, m, m + 6, m)
         self.diagram.set_active(hot)
 
     def enterEvent(self, ev):  # noqa: N802
@@ -647,7 +632,7 @@ class HomePane(QWidget):
             pm, ptype = self._thumbs[key]
             it = QListWidgetItem()
             it.setData(Qt.DecorationRole, pm if pm is not None else QPixmap())
-            date = time.strftime("%d/%m/%y", time.localtime(key[1])) if exists else ""
+            date = time.strftime("%d/%m/%Y %H:%M", time.localtime(key[1])) if exists else ""
 
             it.setData(Qt.UserRole, path)
             it.setData(Qt.UserRole + 1, {"name": os.path.splitext(os.path.basename(path))[0],
