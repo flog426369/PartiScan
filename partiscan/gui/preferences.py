@@ -435,9 +435,13 @@ class PreferencesDialog(QDialog):
             self._relayout(tabs)
 
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        for b_ in (bb.button(QDialogButtonBox.Ok), bb.button(QDialogButtonBox.Cancel)):
+            b_.setMinimumWidth(110)
+        bb.setContentsMargins(0, 0, 20, 0)   # not glued to the right edge of the window
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
+        self._no_wheel()
 
     def _font_note(self):
         fam = self.text_font.currentText()
@@ -610,45 +614,100 @@ class PreferencesDialog(QDialog):
                     "trills": "trill", "tremolos": "trem3", "graces": "grace", "lyrics": "lyrics",
                     "heads": "notehead", "gliss": "gliss", "breaths": "breath"}
 
+    FIELD_W = 300   # width of the lists and number fields (they no longer stretch over the whole card)
+    LABEL_W = 230   # label column: the fields of a card are aligned
+
     def _card(self, title: str, rows: list, note: str = "") -> QWidget:
         """Section: title in small grey capitals, then the settings; rows: widgets, layouts or
         (label, widget)."""
-        from PySide6.QtWidgets import QFrame
+        from PySide6.QtWidgets import QAbstractSpinBox, QFrame
         from ..theme import colors
         c = colors()
         box = QFrame()
         box.setObjectName("prefcard")
-        box.setStyleSheet(f"QFrame#prefcard{{border:1px solid {c['border']};border-radius:10px;}}")
+        box.setStyleSheet(f"QFrame#prefcard{{background:{c['base']};border:1px solid {c['border']};"
+                          "border-radius:12px;}")
         f = QFormLayout(box)
-        f.setContentsMargins(16, 12, 16, 14)
+        f.setContentsMargins(20, 14, 20, 16)
         f.setVerticalSpacing(10)
         f.setHorizontalSpacing(16)
+        f.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         t = QLabel(__import__("partiscan.i18n", fromlist=["tr"]).tr(title).upper())
-        t.setStyleSheet(f"color:{c['dim']};font-weight:700;font-size:11px;letter-spacing:1px;border:0;")
+        t.setStyleSheet(f"color:{c['dim']};font-weight:700;font-size:11px;letter-spacing:1px;border:0;"
+                        "background:transparent;")
         f.addRow(t)
         for r in rows:
             if isinstance(r, tuple):
                 lab = r[0] if isinstance(r[0], QWidget) else QLabel(r[0])
-                lab.setStyleSheet("border:0;")
-                f.addRow(lab, r[1])
+                lab.setStyleSheet("border:0;background:transparent;")
+                lab.setWordWrap(True)
+                lab.setFixedWidth(self.LABEL_W)
+                fld = r[1]
+                if isinstance(fld, (QComboBox, QAbstractSpinBox)):
+                    fld.setFixedWidth(self.FIELD_W if isinstance(fld, QComboBox)
+                                      else max(150, fld.sizeHint().width() + 10))
+                    h = QHBoxLayout()
+                    h.setContentsMargins(0, 0, 0, 0)
+                    h.addWidget(fld)
+                    h.addStretch(1)
+                    fld = h
+                f.addRow(lab, fld)
+            elif isinstance(r, QCheckBox):
+                f.addRow(self._wrapped_check(r))
+            elif isinstance(r, QPushButton):
+                r.setMinimumWidth(180)   # a lone button keeps its size, on the left
+                h = QHBoxLayout()
+                h.setContentsMargins(0, 0, 0, 0)
+                h.addWidget(r)
+                h.addStretch(1)
+                f.addRow(h)
             else:
+                if isinstance(r, QLabel):
+                    r.setStyleSheet(r.styleSheet() + "background:transparent;")
                 f.addRow(r)
         if note:
             n = QLabel(note)
             n.setWordWrap(True)
-            n.setStyleSheet(f"color:{c['dim']};font-size:12px;border:0;")
+            n.setStyleSheet(f"color:{c['dim']};font-size:12px;border:0;background:transparent;")
             f.addRow(n)
         return box
+
+    @staticmethod
+    def _wrapped_check(cb: "QCheckBox") -> QWidget:
+        """Check box whose long text wraps on several lines (a QCheckBox never wraps: its text
+        widened the page, cut on the right). A click on the text ticks the box."""
+        w = QWidget()
+        w.setStyleSheet("background:transparent;")
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(8)
+        text = cb.text()
+        cb.setText("")
+        cb.setStyleSheet(cb.styleSheet() + "border:0;")
+        h.addWidget(cb, 0, Qt.AlignTop)
+        lb = QLabel(text)
+        lb.setWordWrap(True)
+        lb.setStyleSheet("border:0;" + ("font-weight:600;" if "font-weight:600" in cb.styleSheet() else ""))
+        lb.setToolTip(cb.toolTip())
+        lb.setEnabled(cb.isEnabled())
+        lb.mousePressEvent = lambda ev: cb.toggle() if cb.isEnabled() else None
+        cb.setText = lb.setText   # texts updated later (DirectML state…) go to the label
+        enable = cb.setEnabled
+        cb.setEnabled = lambda on: (enable(on), lb.setEnabled(on))[0]
+        h.addWidget(lb, 1)
+        return w
 
     def _page(self, title: str, sub: str, cards: list, grid: bool = False) -> QWidget:
         from PySide6.QtWidgets import QFrame, QGridLayout, QScrollArea
         from ..theme import colors
         inner = QWidget()
         v = QVBoxLayout(inner)
-        v.setContentsMargins(24, 18, 24, 18)
+        inner.setObjectName("prefpage")
+        inner.setStyleSheet(f"QWidget#prefpage{{background:{colors()['window']};}}")
+        v.setContentsMargins(28, 22, 28, 22)
         v.setSpacing(14)
         h = QLabel(title)
-        h.setStyleSheet("font-size:20px;font-weight:700;")
+        h.setStyleSheet("font-size:22px;font-weight:700;")
         v.addWidget(h)
         if sub:
             sl = QLabel(sub)
@@ -670,6 +729,7 @@ class PreferencesDialog(QDialog):
         sa.setFrameShape(QFrame.NoFrame)
         sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sa.setWidget(inner)
+        sa.setStyleSheet(f"QScrollArea{{background:{colors()['window']};border:0;}}")
         return sa
 
     def _tile(self, label: str, icon_name: str, checked: bool, full: str = ""):
@@ -918,9 +978,12 @@ class PreferencesDialog(QDialog):
         sv.addWidget(self.pref_search)
         self.pref_nav = QListWidget()
         self.pref_nav.setFrameShape(QListWidget.NoFrame)
-        self.pref_nav.setStyleSheet(f"QListWidget{{background:transparent;}}QListWidget::item{{padding:8px 6px;"
-                                    f"border-radius:8px;}}QListWidget::item:selected{{background:{c['base']};"
-                                    f"color:{c['text']};font-weight:600;}}")
+        self.pref_nav.setStyleSheet(f"QListWidget{{background:transparent;outline:0;}}"
+                                    f"QListWidget::item{{padding:8px 6px;margin:1px 0;border-radius:8px;"
+                                    f"border-left:3px solid transparent;}}"
+                                    f"QListWidget::item:hover{{background:{c['base']};}}"
+                                    f"QListWidget::item:selected{{background:{c['base']};color:{c['text']};"
+                                    f"font-weight:600;border-left:3px solid {accent()};}}")
         self.pref_nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.pref_nav.setWordWrap(True)
         self.pref_nav.setTextElideMode(Qt.ElideNone)
@@ -955,12 +1018,35 @@ class PreferencesDialog(QDialog):
         body.addWidget(side)
         body.addWidget(self.pref_stack, 1)
         lay.insertLayout(0, body, 1)
-        lay.setContentsMargins(0, 0, 0, 12)
+        lay.setContentsMargins(0, 0, 0, 14)
+        lay.setSpacing(12)
         last = str(settings.value("prefs_page", "general") or "general")
         self.pref_nav.setCurrentRow(self._pref_keys.index(last) if last in self._pref_keys else 0)
         self.pref_nav.currentRowChanged.connect(
             lambda r: settings.setValue("prefs_page", self._pref_keys[r]) if 0 <= r < len(self._pref_keys) else None)
         self.resize(1120, 760)
+
+    def _no_wheel(self):
+        """Lists and number fields: the mouse wheel scrolls the page instead of changing their value,
+        unless the field was clicked first."""
+        from PySide6.QtCore import QEvent, QObject
+        from PySide6.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QApplication
+
+        class _Filter(QObject):
+            def eventFilter(self, obj, ev):  # noqa: N802
+                if ev.type() == QEvent.Wheel and not obj.hasFocus():
+                    p = obj.parentWidget()
+                    while p is not None and not isinstance(p, QAbstractScrollArea):
+                        p = p.parentWidget()
+                    if p is not None:
+                        QApplication.sendEvent(p.verticalScrollBar(), ev)
+                    return True
+                return False
+        self._wheel_filter = _Filter(self)
+        for w in self.findChildren(QWidget):
+            if isinstance(w, (QComboBox, QAbstractSpinBox)):
+                w.setFocusPolicy(Qt.StrongFocus)
+                w.installEventFilter(self._wheel_filter)
 
     def _pref_filter(self, text: str):
         """Search: only the categories containing the text remain; the first one is shown."""
