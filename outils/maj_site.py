@@ -39,6 +39,8 @@ MANUEL = {
 PAGES = [  # (URL, priorité)
     (BASE, "1.0"),
     (BASE + "fr/", "1.0"),
+    (BASE + "photoscore-alternative/", "0.9"),
+    (BASE + "fr/alternative-photoscore/", "0.9"),
 ] + [(url, "0.8") for _, url, _ in MANUEL.values()]
 MARQUE = "<!-- seo-partiscan -->"
 
