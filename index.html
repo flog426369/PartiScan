@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PartiScan: free optical music recognition (OMR) for full scores, PDF to MusicXML</title>
+<meta name="description" content="PartiScan is free, open-source optical music recognition (OMR) software built for orchestral full scores. Open a PDF or scan, review and correct with the original page in view, then export to MusicXML or MIDI for Dorico, MuseScore or Sibelius. Windows, macOS and Linux.">
+<link rel="canonical" href="https://flog426369.github.io/PartiScan/">
+<link rel="alternate" hreflang="en" href="https://flog426369.github.io/PartiScan/">
+<link rel="alternate" hreflang="fr" href="https://flog426369.github.io/PartiScan/fr/">
+<link rel="alternate" hreflang="x-default" href="https://flog426369.github.io/PartiScan/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PartiScan">
+<meta property="og:title" content="PartiScan: free optical music recognition for full scores">
+<meta property="og:description" content="Scan a full score, correct it with the original in view, export to MusicXML. Free and open source.">
+<meta property="og:url" content="https://flog426369.github.io/PartiScan/">
+<meta property="og:image" content="https://flog426369.github.io/PartiScan/manual/images/accueil.jpg">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="fr_FR">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="stylesheet" href="assets/site.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "PartiScan",
+  "applicationCategory": "MultimediaApplication",
+  "applicationSubCategory": "Optical music recognition",
+  "operatingSystem": "Windows, macOS, Linux",
+  "description": "Free, open-source optical music recognition (OMR) built for orchestral full scores: PDF or scan to MusicXML, with an editor to review and correct.",
+  "url": "https://flog426369.github.io/PartiScan/",
+  "downloadUrl": "https://github.com/flog426369/PartiScan/releases/latest",
+  "softwareHelp": "https://flog426369.github.io/PartiScan/manual/index.en.html",
+  "codeRepository": "https://github.com/flog426369/PartiScan",
+  "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+  "image": "https://flog426369.github.io/PartiScan/manual/images/accueil.jpg",
+  "inLanguage": ["en", "fr", "de", "es"],
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
+}
+</script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./"><span class="logo">♪</span>PartiScan</a>
+  <nav>
+    <a href="manual/index.en.html">Manual</a>
+    <a href="https://github.com/flog426369/PartiScan">GitHub</a>
+    <a href="./" class="on" hreflang="en">EN</a>
+    <a href="fr/" hreflang="fr">FR</a>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>Optical music recognition built for full scores</h1>
+  <p class="lead">PartiScan reads a printed score (PDF, scan, photo), lets you review and correct it with the original page in view, then exports it to MusicXML or MIDI for Dorico, MuseScore or Sibelius.</p>
+  <div class="btns">
+    <a class="btn primary" href="https://github.com/flog426369/PartiScan/releases/latest">Download for free</a>
+    <a class="btn" href="manual/index.en.html">Read the manual</a>
+    <a class="btn" href="https://github.com/flog426369/PartiScan">Source code on GitHub</a>
+  </div>
+  <p class="small">Windows, macOS and Linux · no installation needed · open source (AGPL-3.0)</p>
+</section>
+
+<figure>
+  <img src="manual/images/accueil.jpg" width="1600" height="959" alt="PartiScan home screen with a recognised orchestral full score">
+</figure>
+
+<h2>Why PartiScan?</h2>
+<p>PartiScan was written by an arranger and conductor who transcribed full scores with PhotoScore for years, and needed something that handles complete orchestral scores and makes reviewing and correcting easy, with the original page in front of you. It adds what other music OCR tools lack:</p>
+<ul class="feat">
+  <li><b>more musical objects recognised</b>: tremolos, percussion notation, grace notes, voltas, lyrics;</li>
+  <li><b>recognition guided by musical rules</b>: instrument ranges, playing techniques, repeated patterns, accidentals;</li>
+  <li><b>real handling of variable staff layouts</b> in symphonic full scores (hidden staves, combined players);</li>
+  <li><b>a modern music editor</b> with customisable keyboard shortcuts, so you keep those of your own notation software;</li>
+  <li><b>automatic enhancement of poor-quality scans</b>, with neural-network restoration;</li>
+  <li><b>a cleaner MusicXML export</b> that imports well into Dorico, MuseScore and Sibelius;</li>
+  <li><b>a full score rebuilt from separate parts</b>, or the parts used to check the reading of the full score;</li>
+  <li><b>automatic splitting of instruments written on one staff</b> (two flutes, horns 1-2).</li>
+</ul>
+
+<h2>Two recognition engines combined</h2>
+<p>The <b>PartiScan engine</b> understands the page: systems, staves, instrument names, measures, dynamics, hairpins, articulations, slurs, tremolos, percussion and text. <a href="https://github.com/liebharc/homr">HOMR</a>, one of the best open-source OMR engines, reads the notes of each staff with a transformer neural network. PartiScan keeps the structure of the full score, lets HOMR read the notes, applies musical rules to the result and flags doubtful measures for review.</p>
+<figure>
+  <img src="manual/images/engines_homr_ps.png" alt="Diagram of the HOMR/PS recognition combining the PartiScan engine and HOMR" loading="lazy">
+</figure>
+
+<h2>Four steps from scan to MusicXML</h2>
+<div class="cards">
+  <div class="card"><b>1. Source</b><span>Page preparation: cropping, deskewing, cleaning.</span></div>
+  <div class="card"><b>2. Recognition</b><span>Each staff is assigned to its instrument from the names on the page.</span></div>
+  <div class="card"><b>3. Corrections</b><span>Original and recognised score side by side; doubtful measures in red.</span></div>
+  <div class="card"><b>4. Export</b><span>MusicXML or MIDI, full score or parts, for Dorico, MuseScore, Sibelius.</span></div>
+</div>
+<figure>
+  <img src="manual/images/corrections.jpg" alt="Corrections mode: original page and recognised score side by side" loading="lazy">
+  <figcaption>Corrections mode: the original and the recognised score side by side.</figcaption>
+</figure>
+<figure>
+  <img src="manual/images/vue_ensemble.jpg" alt="Overview of an orchestral full score, system by system, with anomalies to check" loading="lazy">
+  <figcaption>Overview of the full score, system by system, with the anomalies to check.</figcaption>
+</figure>
+<figure>
+  <img src="manual/images/export.jpg" alt="Export mode: MusicXML or MIDI, full score or parts" loading="lazy">
+  <figcaption>Export to MusicXML or MIDI, as a full score or by part.</figcaption>
+</figure>
+
+<h2>Free and open source</h2>
+<p>PartiScan is free software under the AGPL-3.0 licence. Your feedback is welcome in the project's <a href="https://github.com/flog426369/PartiScan/discussions">Discussions</a> and <a href="https://github.com/flog426369/PartiScan/issues">Issues</a>. The full user manual is available in <a href="manual/index.en.html">English</a>, <a href="manual/index.html">French</a>, <a href="manual/index.de.html">German</a> and <a href="manual/index.es.html">Spanish</a>.</p>
+<div class="btns" style="margin-top:24px">
+  <a class="btn primary" href="https://github.com/flog426369/PartiScan/releases/latest">Download PartiScan</a>
+</div>
+</main>
+
+<footer>PartiScan · <a href="https://github.com/flog426369/PartiScan">GitHub</a> · <a href="manual/index.en.html">Manual</a> · <a href="fr/">Français</a></footer>
+</body>
+</html>

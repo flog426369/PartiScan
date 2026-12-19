@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PartiScan : reconnaissance optique de partitions gratuite pour conducteurs, du PDF au MusicXML</title>
+<meta name="description" content="PartiScan est un logiciel libre et gratuit de reconnaissance optique de partitions (OMR) pensé pour les conducteurs d'orchestre. Ouvrez un PDF ou un scan, corrigez avec la page originale sous les yeux, puis exportez en MusicXML ou MIDI vers Dorico, MuseScore ou Sibelius. Windows, macOS et Linux.">
+<link rel="canonical" href="https://flog426369.github.io/PartiScan/fr/">
+<link rel="alternate" hreflang="en" href="https://flog426369.github.io/PartiScan/">
+<link rel="alternate" hreflang="fr" href="https://flog426369.github.io/PartiScan/fr/">
+<link rel="alternate" hreflang="x-default" href="https://flog426369.github.io/PartiScan/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PartiScan">
+<meta property="og:title" content="PartiScan : reconnaissance optique de partitions pour conducteurs">
+<meta property="og:description" content="Scannez un conducteur, corrigez-le avec l'original sous les yeux, exportez en MusicXML. Libre et gratuit.">
+<meta property="og:url" content="https://flog426369.github.io/PartiScan/fr/">
+<meta property="og:image" content="https://flog426369.github.io/PartiScan/manual/images/accueil.jpg">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:locale:alternate" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+<link rel="icon" href="../favicon.ico" sizes="any">
+<link rel="stylesheet" href="../assets/site.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "PartiScan",
+  "applicationCategory": "MultimediaApplication",
+  "applicationSubCategory": "Reconnaissance optique de partitions",
+  "operatingSystem": "Windows, macOS, Linux",
+  "description": "Logiciel libre et gratuit de reconnaissance optique de partitions (OMR) pensé pour les conducteurs d'orchestre : du PDF ou du scan au MusicXML, avec un éditeur pour relire et corriger.",
+  "url": "https://flog426369.github.io/PartiScan/fr/",
+  "downloadUrl": "https://github.com/flog426369/PartiScan/releases/latest",
+  "softwareHelp": "https://flog426369.github.io/PartiScan/manual/",
+  "codeRepository": "https://github.com/flog426369/PartiScan",
+  "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+  "image": "https://flog426369.github.io/PartiScan/manual/images/accueil.jpg",
+  "inLanguage": ["fr", "en", "de", "es"],
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
+}
+</script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./"><span class="logo">♪</span>PartiScan</a>
+  <nav>
+    <a href="../manual/">Manuel</a>
+    <a href="https://github.com/flog426369/PartiScan">GitHub</a>
+    <a href="../" hreflang="en">EN</a>
+    <a href="./" class="on" hreflang="fr">FR</a>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>La reconnaissance optique de partitions pensée pour les conducteurs</h1>
+  <p class="lead">PartiScan lit une partition imprimée (PDF, scan, photo), vous la fait relire et corriger avec la page originale sous les yeux, puis l'exporte en MusicXML ou en MIDI vers Dorico, MuseScore ou Sibelius.</p>
+  <div class="btns">
+    <a class="btn primary" href="https://github.com/flog426369/PartiScan/releases/latest">Télécharger gratuitement</a>
+    <a class="btn" href="../manual/">Lire le manuel</a>
+    <a class="btn" href="https://github.com/flog426369/PartiScan">Code source sur GitHub</a>
+  </div>
+  <p class="small">Windows, macOS et Linux · sans installation · logiciel libre (AGPL-3.0)</p>
+</section>
+
+<figure>
+  <img src="../manual/images/accueil.jpg" width="1600" height="959" alt="Écran d'accueil de PartiScan avec un conducteur d'orchestre reconnu">
+</figure>
+
+<h2>Pourquoi PartiScan ?</h2>
+<p>PartiScan a été écrit par un arrangeur et chef d'orchestre qui a transcrit ses conducteurs avec PhotoScore pendant des années, et qui avait besoin d'un outil capable de lire des conducteurs complets et de faciliter la relecture et la correction, page originale sous les yeux. Il apporte ce qui manquait aux autres logiciels d'OCR musical :</p>
+<ul class="feat">
+  <li><b>plus d'objets musicaux reconnus</b> : trémolos, notation des percussions, petites notes, voltas, paroles ;</li>
+  <li><b>une reconnaissance guidée par des règles musicales</b> : tessitures, techniques instrumentales, répétition des motifs, altérations ;</li>
+  <li><b>une vraie gestion des portées à géométrie variable</b> pour les conducteurs symphoniques (portées masquées, pupitres regroupés) ;</li>
+  <li><b>un éditeur musical moderne</b> avec des raccourcis clavier personnalisables, pour retrouver ceux de votre logiciel de notation ;</li>
+  <li><b>l'amélioration automatique des scans de mauvaise qualité</b>, avec restauration par réseau de neurones ;</li>
+  <li><b>un export MusicXML plus propre</b>, qui passe bien dans Dorico, MuseScore et Sibelius ;</li>
+  <li><b>un conducteur reconstitué à partir des parties séparées</b>, ou les parties utilisées pour vérifier la lecture du conducteur ;</li>
+  <li><b>la séparation automatique des instruments notés sur une même portée</b> (deux flûtes, cors 1-2).</li>
+</ul>
+
+<h2>Deux moteurs de reconnaissance combinés</h2>
+<p>Le <b>moteur PartiScan</b> comprend la page : systèmes, portées, noms d'instruments, mesures, nuances, soufflets, articulations, liaisons, trémolos, percussions et textes. <a href="https://github.com/liebharc/homr">HOMR</a>, l'un des meilleurs moteurs OMR open source, lit les notes de chaque portée avec un réseau de neurones de type transformer. PartiScan garde la structure du conducteur, confie à HOMR la lecture des notes, applique les règles musicales au résultat et signale les mesures douteuses pour la relecture.</p>
+<figure>
+  <img src="../manual/images/moteurs_homr_ps.png" alt="Schéma de la lecture HOMR/PS qui combine le moteur PartiScan et HOMR" loading="lazy">
+</figure>
+
+<h2>Quatre étapes, du scan au MusicXML</h2>
+<div class="cards">
+  <div class="card"><b>1. Source</b><span>Préparation des pages : recadrage, redressement, nettoyage.</span></div>
+  <div class="card"><b>2. Reconnaissance</b><span>Chaque portée est rattachée à son instrument d'après les noms écrits sur la page.</span></div>
+  <div class="card"><b>3. Corrections</b><span>L'original et la partition reconnue côte à côte ; mesures douteuses en rouge.</span></div>
+  <div class="card"><b>4. Export</b><span>MusicXML ou MIDI, conducteur ou parties, vers Dorico, MuseScore, Sibelius.</span></div>
+</div>
+<figure>
+  <img src="../manual/images/corrections.jpg" alt="Mode Corrections : page originale et partition reconnue côte à côte" loading="lazy">
+  <figcaption>Mode Corrections : l'original et la partition reconnue côte à côte.</figcaption>
+</figure>
+<figure>
+  <img src="../manual/images/vue_ensemble.jpg" alt="Vue d'ensemble d'un conducteur d'orchestre, système par système, avec les anomalies à vérifier" loading="lazy">
+  <figcaption>Vue d'ensemble du conducteur, système par système, avec les anomalies à vérifier.</figcaption>
+</figure>
+<figure>
+  <img src="../manual/images/export.jpg" alt="Mode Export : MusicXML ou MIDI, conducteur ou parties" loading="lazy">
+  <figcaption>Export en MusicXML ou en MIDI, par conducteur ou par partie.</figcaption>
+</figure>
+
+<h2>Libre et gratuit</h2>
+<p>PartiScan est un logiciel libre sous licence AGPL-3.0. Vos retours sont les bienvenus dans les <a href="https://github.com/flog426369/PartiScan/discussions">Discussions</a> et les <a href="https://github.com/flog426369/PartiScan/issues">Issues</a> du projet. Le manuel complet existe en <a href="../manual/">français</a>, <a href="../manual/index.en.html">anglais</a>, <a href="../manual/index.de.html">allemand</a> et <a href="../manual/index.es.html">espagnol</a>.</p>
+<div class="btns" style="margin-top:24px">
+  <a class="btn primary" href="https://github.com/flog426369/PartiScan/releases/latest">Télécharger PartiScan</a>
+</div>
+</main>
+
+<footer>PartiScan · <a href="https://github.com/flog426369/PartiScan">GitHub</a> · <a href="../manual/">Manuel</a> · <a href="../">English</a></footer>
+</body>
+</html>

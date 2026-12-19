@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://flog426369.github.io/PartiScan/sitemap.xml
