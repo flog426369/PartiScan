@@ -29,6 +29,9 @@ _P = {
     "wand": '<path d="M15 4V2M15 10V8M11 6h2M17 6h2M4 20L14 10"/><path d="M19 13l1 2 2 1-2 1-1 2-1-2-2-1 2-1z"/>',
     "lock": '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/>',
     "ok": '<path d="M20 6L9 17l-5-5"/>',
+    "sound": '<path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/>',
+    "shot": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5V3M16 5V3M7 13l3-3 3 3 2-2 3 3"/>',
+    "parts": '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="9" rx="1"/><rect x="6" y="14" width="12" height="7" rx="1"/><path d="M6.5 12v2M17.5 12v2"/>',
 }
 
 
@@ -51,12 +54,18 @@ TEXTES = {
   "assure": ["Free", "No subscription", "No page limit", "Nothing leaves your computer"],
   "strip": "Exports to", "stripi": ["Dorico", "MuseScore", "Sibelius", "Finale", "MusicXML", "MIDI"],
   "stats": [("$0", "no subscription, ever"), ("∞", "pages, no quota"), ("100%", "processed on your computer"), ("3", "systems: Windows, macOS, Linux")],
+  "kz": "Proofreading made easy", "h2z": "Designed by an arranger and conductor",
+  "pz": ["PartiScan was born from a real need: that of an arranger and conductor who transcribes many scores, and knows that every score has to be checked. No recognition is perfect, and a missed error is paid for in rehearsal.",
+         "That is why PartiScan is built around proofreading. It helps you find mistakes quickly and fix them with confidence."],
+  "pillars": [("eye", "Compare with the original", "The scanned page and the recognised score side by side, at the same zoom. Every element read is framed on the original."),
+              ("check", "Automatic checks", "Measure durations, ranges, accidentals, consistency between parts: suspicious measures are highlighted in red and listed. F8 takes you to the next one."),
+              ("sound", "Listen to check", "Play the recognised score with the space bar: a wrong note or a shaky rhythm is heard at once.")],
   "k1": "Why PartiScan", "h2a": "Everything you need to digitise a score, nothing you have to pay for",
   "s2a": "A flute part, a piano piece, a choir score or a symphony: PartiScan reads them all accurately. Built by a conductor, it also masters what other scanners struggle with, complete full scores. And it costs nothing.",
   "feats": [
    ("score", "From single parts to full scores", "Separate parts, piano, choir and vocal scores, up to complete orchestral scores with hidden staves. Each staff is matched to its instrument."),
-   ("eye", "Original always in view", "The page and the recognised score are shown together, at the same zoom. You compare without searching."),
-   ("check", "Doubtful measures flagged", "Musical rules check the reading: ranges, rhythms, accidentals, consistency between parts. What is left is highlighted in red."),
+   ("parts", "Parts and full score", "Rebuild a full score from its separate parts, or use the parts to check the full score. Shared staves (flutes 1-2, horns) are split automatically."),
+   ("shot", "From a screenshot too", "Take a screenshot of a score or an excerpt, paste it into PartiScan: it is enlarged and read like a page."),
    ("note", "More than notes", "Dynamics, hairpins, articulations, slurs, tremolos, grace notes, voltas, multi-measure rests, percussion and lyrics."),
    ("key", "Your shortcuts", "A modern editor with Dorico or MuseScore keyboard layouts, fully customisable."),
    ("export", "One-click export", "A clean MusicXML that opens straight in Dorico, MuseScore or Sibelius. Parts or full score, MIDI too."),
@@ -141,12 +150,18 @@ TEXTES = {
   "assure": ["Gratuit", "Sans abonnement", "Sans limite de pages", "Rien ne quitte votre ordinateur"],
   "strip": "Export vers", "stripi": ["Dorico", "MuseScore", "Sibelius", "Finale", "MusicXML", "MIDI"],
   "stats": [("0 €", "et jamais d'abonnement"), ("∞", "pages, sans quota"), ("100 %", "traité sur votre ordinateur"), ("3", "systèmes : Windows, macOS, Linux")],
+  "kz": "La relecture facilitée", "h2z": "Conçu par un arrangeur et chef d'orchestre",
+  "pz": ["PartiScan est né d'un besoin concret : celui d'un arrangeur et chef d'orchestre qui transcrit beaucoup de partitions, et qui sait qu'une partition se contrôle. Aucune reconnaissance n'est parfaite, et une erreur oubliée se paie en répétition.",
+         "C'est pourquoi PartiScan est construit autour de la relecture : il vous aide à trouver les erreurs vite, et à les corriger en toute confiance."],
+  "pillars": [("eye", "Comparer avec l'original", "La page scannée et la partition reconnue côte à côte, au même zoom. Chaque élément lu est encadré sur l'original."),
+              ("check", "Des contrôles automatisés", "Durée des mesures, tessitures, altérations, cohérence entre pupitres : les mesures suspectes sont surlignées en rouge et listées. F8 mène à la suivante."),
+              ("sound", "Écouter pour vérifier", "Écoutez la partition reconnue avec la barre d'espace : une fausse note ou un rythme bancal s'entend tout de suite.")],
   "k1": "Pourquoi PartiScan", "h2a": "Tout pour numériser une partition, rien à payer",
   "s2a": "Une partie de flûte, une pièce pour piano, une partition de chœur ou une symphonie : PartiScan les lit toutes avec précision. Conçu par un chef d'orchestre, il maîtrise aussi ce qui met les autres en difficulté, les conducteurs complets. Et il ne coûte rien.",
   "feats": [
    ("score", "De la partie séparée au conducteur", "Parties séparées, piano, chœur et chant, jusqu'aux conducteurs d'orchestre complets avec portées masquées. Chaque portée est rattachée à son instrument."),
-   ("eye", "L'original toujours sous les yeux", "La page et la partition reconnue s'affichent ensemble, au même zoom. Vous comparez sans chercher."),
-   ("check", "Mesures douteuses signalées", "Des règles musicales contrôlent la lecture : tessitures, rythmes, altérations, cohérence entre pupitres. Le reste est surligné en rouge."),
+   ("parts", "Parties et conducteur", "Reconstituez un conducteur à partir des parties séparées, ou servez-vous des parties pour vérifier le conducteur. Les portées partagées (flûtes 1-2, cors) sont séparées automatiquement."),
+   ("shot", "Même depuis une capture", "Faites une capture d'écran d'une partition ou d'un extrait, collez-la dans PartiScan : elle est agrandie et lue comme une page."),
    ("note", "Bien plus que les notes", "Nuances, soufflets, articulations, liaisons, trémolos, petites notes, voltas, silences multimesures, percussions et paroles."),
    ("key", "Vos raccourcis", "Un éditeur moderne avec les dispositions de clavier de Dorico ou MuseScore, entièrement personnalisables."),
    ("export", "Export en un clic", "Un MusicXML propre qui s'ouvre directement dans Dorico, MuseScore ou Sibelius. Conducteur ou parties, MIDI aussi."),
@@ -343,6 +358,13 @@ def page_home(lang):
 """)
     stats = "".join(f'<div class="stat"><b>{v}</b><span>{l}</span></div>' for v, l in t["stats"])
     feats = "".join(f'<div class="feat"><div class="ico">{ico(i)}</div><h3>{h}</h3><p>{p}</p></div>' for i, h, p in t["feats"])
+    pz = "".join(f"<p>{x}</p>" for x in t["pz"])
+    pil = "".join(f'<div class="pillar"><div class="ico">{ico(i)}</div><div><h3>{h}</h3><p>{p}</p></div></div>' for i, h, p in t["pillars"])
+    o.append(f"""<section class="blk alt" id="relecture"><div class="wrap split">
+  <div><div class="kicker">{t['kz']}</div><h2>{t['h2z']}</h2><div class="prose">{pz}</div></div>
+  <div class="pillars">{pil}</div>
+</div></section>
+""")
     o.append(f"""<section class="blk" id="atouts"><div class="wrap">
   <div class="stats">{stats}</div>
   <div style="height:72px"></div>

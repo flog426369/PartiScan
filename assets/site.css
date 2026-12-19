@@ -166,3 +166,11 @@ footer nav{ display:flex; gap:18px; flex-wrap:wrap; }
 
 @media (prefers-reduced-motion: reduce){ *{ transition:none !important; animation:none !important; } }
 .grid.g3{ grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); }
+.split{ display:grid; grid-template-columns:1.05fr 1fr; gap:48px; align-items:center; }
+.prose p{ color:var(--dim); font-size:18px; margin:0 0 14px; }
+.pillars{ display:flex; flex-direction:column; gap:14px; }
+.pillar{ display:flex; gap:16px; align-items:flex-start; padding:20px; border-radius:var(--radius); background:var(--card); border:1px solid var(--line); }
+.pillar .ico{ margin:0; flex:none; }
+.pillar h3{ margin:0 0 4px; font-size:18px; }
+.pillar p{ margin:0; color:var(--dim); font-size:15.5px; }
+@media (max-width:900px){ .split{ grid-template-columns:1fr; gap:28px; } }
