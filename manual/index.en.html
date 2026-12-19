@@ -185,7 +185,7 @@ to the next step. A greyed-out tab is not useful yet (Corrections opens once the
 <h2>How to use this manual</h2>
 <ul>
 <li>The menu on the left follows the order of the work. Each chapter ends with links to the previous and next ones.</li>
-<li>This manual opens from <span class="menu">Help ▸ User manual</span> (<kbd>Ctrl</kbd>+<kbd>F1</kbd>).</li>
+<li>This manual opens from <span class="menu">Help ▸ User manual</span> (<kbd>F1</kbd>).</li>
 <li>The <b>search</b> box at the top finds a word anywhere in the manual (<kbd>Ctrl</kbd>+<kbd>K</kbd> or <kbd>/</kbd> to jump to it).</li>
 <li>Menu names are written <span class="menu">Menu ▸ Command</span>. The shortcuts shown are those of the
 <b>MuseScore</b> preset (the default); the other presets are chosen in the <a href="#preferences">Preferences</a>.</li>
@@ -219,10 +219,13 @@ PartiScan says so when reading: simply run the script again.</div>
 <p class="lead">A project gathers the original pages, their settings and the score that was read. It is saved in a
 <code>.psproj</code> file.</p>
 <h2>From the Home screen</h2>
-<p>The <b>Home</b> tab (also <span class="menu">File ▸ New project</span>) offers two ways to start:</p>
+<p>The <b>Home</b> tab (also <span class="menu">File ▸ New project</span>) offers one button per project type, with a diagram of what each type does:</p>
 <table>
-<tr><th>Quick project</th><td>For a simple, clean score. PartiScan prepares the pages, reads the music and takes you straight to Corrections mode.</td></tr>
-<tr><th>Full project</th><td>For a full score, several parts, or a difficult scan. You go through each mode and confirm the project type.</td></tr>
+<tr><th>One part</th><td>A single instrument, one or more staves per system (flute, piano, harp).</td></tr>
+<tr><th>A full score or a multi-instrument score</th><td>An orchestral, band or choral score, with several instruments per system.</td></tr>
+<tr><th>A score from a screenshot</th><td>Quick: paste a screenshot, PartiScan prepares the image, reads the music and takes you straight to Corrections mode.</td></tr>
+<tr><th>A full score rebuilt from parts (beta)</th><td>One or more PDFs of separate parts. PartiScan finds the page where each part starts, reads its name, then combines the parts measure by measure into a full score.</td></tr>
+<tr><th>A full score improved with parts (beta)</th><td>The full score, then its separate parts (same document or separate files): the parts are used to correct the reading of the full score, which alone is exported.</td></tr>
 </table>
 <p>You can open PDFs or images there, or <b>paste a screenshot</b>: press <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>,
 select the score, then <span class="menu">File ▸ Paste a screenshot</span> (or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> to add it to the project's pages).
@@ -230,16 +233,8 @@ The image is enlarged automatically before reading. Dragging and dropping files 
 <p>The notes are read by <b>HOMR</b>; PartiScan provides the structure and everything else (see <a href="#moteurs">The engines</a>).
 <b>Recent projects</b> reopen with one click, where you left them.</p>
 
-<h2>Project types</h2>
-<table>
-<tr><th>Type</th><th>When to use it</th></tr>
-<tr><td>One part</td><td>A single instrument, one or more staves per system (flute, piano, harp).</td></tr>
-<tr><td>Several parts in sequence</td><td>A PDF that contains separate parts. PartiScan finds the page where each part starts and reads its name.</td></tr>
-<tr><td>Full score</td><td>An orchestral, wind band or choral score, with several instruments per system.</td></tr>
-<tr><td>Full score + parts</td><td>The full score and the separate parts in the same document: the parts are used to check the full score.</td></tr>
-</table>
-<p>The type is detected automatically. It can be corrected in the <b>score information</b>
-(<span class="menu">File ▸ Score information…</span>, <kbd>Ctrl</kbd>+<kbd>I</kbd>) and in the instruments window.</p>
+<h2>Changing the type</h2>
+<p>The type chosen on the Home screen is applied directly, with no window to confirm; the title and composer are read on the first page. If the detection does not match the chosen type, a message says so. The type and the information can be corrected in <span class="menu">File ▸ Score information…</span> (<kbd>Ctrl</kbd>+<kbd>I</kbd>), as long as the score has not been read.</p>
 
 <h2>Saving</h2>
 <p><span class="menu">File ▸ Save project</span> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) writes the <code>.psproj</code> file,
@@ -260,8 +255,7 @@ thumbnail; a badge shows the number of measures to check.</li>
 <li><b>Notifications</b>: bubbles at the bottom left of the window; the <b>Details</b> button opens the full report (recognition remarks, comparison with the separate parts, conformance of the exported file).</li>
 </ul>
 <h2>Theme and language</h2>
-<p><span class="menu">Preferences ▸ General ▸ Interface</span>: light or dark theme, accent colour, language
-(French, English, German, Spanish), Windows title bar or menus built into the title bar. This manual opens in the
+<p><span class="menu">Preferences ▸ Appearance ▸ Interface</span>: light or dark theme, accent colour, Windows title bar or menus built into the title bar. The language (French, English, German, Spanish) is chosen in <span class="menu">Preferences ▸ General ▸ Language</span>. This manual opens in the
 language of the application.</p>
 <h2>Advanced mode</h2>
 <p>The <b>Learning</b> menu and a few technical settings only appear in <b>advanced mode</b>
@@ -342,6 +336,7 @@ the first group is named “solo”.</li>
 <li>A staff without a readable name is placed from its neighbours and its clef; it is then flagged “to check”.</li>
 </ul>
 <figure><img src="images/vue_ensemble.jpg" alt="Full score overview"><figcaption>The overview: the staves of each instrument, system by system, and the anomalies to check.</figcaption></figure>
+<p>In the overview, before reading, an <b>orange frame</b> marks an uncertain assignment: the name read in front of the staff does not clearly designate this instrument (row) on this system (column). Check it, then right-click ▸ <b>Mark as checked</b>: the assignment of the system is kept as it is and taken up by the reading. The legend at the bottom sums up the marks; its tooltip gives the details.</p>
 
 <h3>Correcting an assignment</h3>
 <ul>
@@ -350,21 +345,27 @@ this staff for the following pages (for example “Vons” → Violin).</li>
 <li>A missed staff can be added (<span class="menu">Recognition ▸ Add an undetected staff</span>; the tool stays on to draw several, Esc to finish); a staff detected by mistake is removed by right-clicking.</li>
 <li>The <b>To check</b> area lists the points to confirm (uncertain instrument, doubtful staff);
 <kbd>F8</kbd> and <kbd>Shift</kbd>+<kbd>F8</kbd> go from one to the next.</li>
-<li>When a page looks right, mark it <b>checked</b>: the purple “?” disappears.</li>
+<li>When a page looks right, mark it <b>checked</b>: the purple eye disappears.</li>
 </ul>
 
 <h3>Correcting the systems</h3>
-<p>When a system is omitted, recognised by mistake or incomplete, the tools under “Add a staff”, in the bar to the left
-of the page, open the <b>systems of the page</b> with the displayed system selected. Each coloured band is a system; the
-same toolbar is on the left:</p>
+<p>When a system is omitted, recognised by mistake or incomplete, correct it on the page itself, in the <b>Page</b>
+tab: each system is framed, with its number (S1, S2…) in a tab above it; its staves are framed in the same colour.
+The cursor becomes a hand over a staff that can be chosen. The tools of the left bar stay greyed as long as they
+cannot be used (no staff or no system chosen).</p>
 <ul>
-<li><b>Select</b> (<kbd>V</kbd>): drag the top or bottom edge of a system to enlarge or shrink it (a staff passes to the neighbouring system).</li>
-<li><b>Add an omitted system</b> (<kbd>A</kbd>): draw its band. If no staff was detected in it, PartiScan looks for them with more tolerant thresholds, otherwise asks how many to create.</li>
-<li><b>Split</b> (<kbd>C</kbd>): click between two staves of a system to make two; <b>Merge</b> (<kbd>F</kbd>) joins it to the next one; <b>Delete</b> (<kbd>Del</kbd>) removes a system recognised by mistake.</li>
-<li><b>Add a staff</b> (<kbd>P</kbd>) and <b>Ignore a staff</b> (<kbd>I</kbd>, click again to bring it back).</li>
+<li><b>Choose the system</b>: click its tab or between its staves. It becomes the active system and the instrument list on the right shows it.</li>
+<li><b>Choose staves</b>: click a staff, <kbd>Ctrl</kbd>+click to add one, or draw a rectangle in the left margin.</li>
+<li><b>Create a system</b> (<kbd>D</kbd>): draw its height on the page, from top to bottom (for an omitted system, or to split a system in two). Without any staff detected in it, PartiScan looks for them, otherwise asks how many to create.</li>
+<li><b>Assign to the system</b> (<kbd>A</kbd>): the chosen staves join the active system (this also merges two systems). The staves between them and the system come too.</li>
+<li><b>Ignore this staff in the system</b> (<kbd>I</kbd>): for a staff detected by mistake. It is also removed from the instruments panel: its instrument loses it and no instrument can be linked to it. On an ignored staff, read it again. <b>Delete the system</b> (<kbd>Del</kbd>) ignores its staves.</li>
 </ul>
-<p><kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes in the window. A page already read is re-read at once: only the changed systems
-are replaced, the others keep their corrections, and a single <kbd>Ctrl</kbd>+<kbd>Z</kbd> goes back to how it was.</p>
+<p>These actions are in the bar to the left of the page, on right-click and in the <span class="menu">Recognition ▸ Systems of the page</span> menu. Each one is undone with <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
+On a page already read, a changed system is shown in orange: <b>Re-read the changed systems</b> (last button of the bar)
+re-reads the page; only the changed systems are replaced, the others keep their corrections.</p>
+<p>A changed system also has the <b>↻</b> button on its tab. Before the reading, it analyses the staves and the instrument
+names of the page again (without reading the notes): the right panel then shows this system with the instruments
+suggested for its staves. On a page already read, it re-reads the changed systems, like the button of the bar.</p>
 
 <h2>Starting the reading</h2>
 <p>The <b>Read</b> button in the mode bar reads the selected pages; its arrow offers the other choices (read from the selected page,
@@ -469,7 +470,8 @@ fermata, barlines and repeats, voltas, text, measures. A palette can be pinned t
 <li>A selected slur or hairpin shows two <b>handles</b> to drag;
 <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> lengthens or shortens it by one note.</li>
 <li>Clef, key signature, time signature: double-click to edit; <kbd>Del</kbd> removes a change in the middle of the piece.</li>
-<li><b>Instrument key change</b> (natural horns and trumpets: “in E”, then “in F”): key signature palette ▸ <b>Instrument key change…</b> on the measure where it happens. The keys of the instrument are declared in the Instrument window (right-click on its name), each with or without a key signature. The written key signature follows the key (same concert key), the indication is written above the staff and the MusicXML export writes the new transposition. For an instrument never written with a key signature (brass), tick <b>Always written without a key signature</b> in the Instrument window: the key is still taken into account, every accidental is written before the notes.</li>
+<li><b>Instrument key change</b> (natural horns and trumpets: “in E”, then “in F”): key signature palette ▸ <b>Change of instrument key…</b> on the measure where it happens. The keys are chosen in the <b>Instrument</b> window (right-click on its name): every key of the instrument is shown as a button (horn in B♭ high, A, A♭, G, F, E… down to B♭ low; trumpet in F… in G; clarinet in B♭, A, C…); a click adds or removes a key, and the <b>starting key</b> is chosen in the list of the keys kept, which also says how each one sounds. “Other key…” adds a rare key. The written key signature follows the key (same concert key), the indication is written above the staff and the MusicXML export writes the new transposition. For an instrument written without a key signature (brass), choose <b>Always without key signature</b>: the setting applies to the whole instrument, whatever its key; the key is still taken into account and every accidental is written before the notes.</li>
+<li><b>Instrument missing from the dictionary</b>: in the Instrument window, choose <b>Other instrument (custom)</b>, then its family, key and octave (a sentence says how the written part sounds). Kept in your instruments, it is recognised in the next projects.</li>
 <li>Rehearsal mark (boxed letter or number): in a full score, it is placed on the top staff only.</li>
 <li>Notehead shape (cross, diamond…) and glissando: right-click the note.</li>
 </ul>
@@ -521,7 +523,7 @@ a forgotten accidental or a wrong octave.</p>
 <li><b>Piano, harp, organ…</b>: a single instrument with several staves.</li>
 <li><b>Full score: hide the staves that are absent</b> from a system of the original, as in the original engraving.</li>
 </ul>
-<p>These options are kept for the next exports (<span class="menu">Preferences ▸ Export</span>).</p>
+<p>These options are kept for the next exports.</p>
 <div class="pager"></div>
 </section>
 
@@ -625,12 +627,20 @@ The pages are listed on the left of the window.</p>
 
 <h2>General</h2>
 <table>
-<tr><th>Opening a PDF</th><td>Start recognition automatically; split sheets that carry several pages; full score: always show the instruments window before reading.</td></tr>
-<tr><th>Performance</th><td>Number of pages read at the same time (depending on the processor cores); network computation on the graphics card; HOMR reading on the graphics card (experimental).</td></tr>
-<tr><th>Score rendering</th><td>Graphics card (fast), Mixed (recommended) or Software (safest). Applied at the next start.</td></tr>
-<tr><th>Interface</th><td>Theme, accent colour, language, Windows title bar.</td></tr>
+<tr><th>Opening a PDF</th><td>Start recognition automatically; split sheets that carry several pages; separate part: ask for the instrument and the objects to recognise; full score: always show the instruments window before reading.</td></tr>
+<tr><th>Recognition mode</th><td>Ask before applying the changes of a system when moving to another system.</td></tr>
+<tr><th>Performance</th><td>Pages read at the same time (depending on the processor cores); network computation on the graphics card; HOMR reading on the graphics card (experimental).</td></tr>
+<tr><th>Language</th><td>Interface language: the system's, French, English, German or Spanish.</td></tr>
 <tr><th>Guided tours</th><td>Offer the tours; see them again.</td></tr>
 <tr><th>Advanced mode</th><td>Learning menu and technical settings.</td></tr>
+</table>
+
+<h2>Appearance</h2>
+<table>
+<tr><th>Interface</th><td>Light or dark theme, accent colour, Windows title bar.</td></tr>
+<tr><th>Score rendering</th><td>Graphics card (fast), Mixed (recommended) or Software (safest). Applied at the next start.</td></tr>
+<tr><th>Fonts</th><td>Text font (Academico by default) and music font (Bravura, Leland, Leipzig, Petaluma, Gootville).</td></tr>
+<tr><th>Spacing</th><td>Space between two systems and between two staves of a system.</td></tr>
 </table>
 
 <h2>Input and shortcuts</h2>
@@ -658,16 +668,9 @@ glissandos in harp and percussion.</p>
 accidentals that differ between parts, accidental repeated within the measure, chords on a monophonic instrument, key signature at
 the start of a line. Option: show on the score the excess or missing value and the notes involved.</p>
 
-<h2>Score display</h2>
-<p>Text font (Academico by default) and music font (Bravura, Leland, Leipzig, Petaluma, Gootville); space between two
-systems and between two staves of a system.</p>
-
-<h2>Export</h2>
-<p>MusicXML file options (see <a href="#export">Export</a>).</p>
-
 <h2>Applications</h2>
 <p>Installed notation programs (found automatically; otherwise point to them) and installed version of MuseScore,
-for copying to the clipboard.</p>
+for copying to the clipboard. The MusicXML file options are set in <b>4. Export</b> mode.</p>
 <div class="pager"></div>
 </section>
 
@@ -717,7 +720,7 @@ learning between computers (<code>.pslearn</code> file), reset or delete a profi
 <section class="chap" id="raccourcis" data-group="Reference" data-title="Keyboard shortcuts">
 <div class="crumb">Reference</div>
 <h1>Keyboard shortcuts</h1>
-<p>The shortcut preset is chosen in <span class="menu">Preferences ▸ Input and shortcuts</span>; here are <b>MuseScore</b> (default) and <b>Sibelius</b>. <kbd>F1</kbd> shows the list of your shortcuts at any time.</p>
+<p>The shortcut preset is chosen in <span class="menu">Preferences ▸ Input and shortcuts</span>; here are <b>MuseScore</b> (default) and <b>Sibelius</b>. <kbd>Ctrl</kbd>+<kbd>F1</kbd> shows the list of your shortcuts at any time.</p>
 <h2>Depending on the preset</h2>
 <table>
 <tr><th>Action</th><th>MuseScore</th><th>Sibelius</th></tr>
@@ -754,8 +757,8 @@ learning between computers (<code>.pslearn</code> file), reset or delete a profi
 <tr><td><kbd>Ctrl</kbd>+<kbd>E</kbd></td><td>Export to MusicXML</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>4</kbd></td><td>Change mode</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td><td>Next step</td></tr>
-<tr><td><kbd>F1</kbd></td><td>List of shortcuts</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>F1</kbd></td><td>This manual</td></tr>
+<tr><td><kbd>F1</kbd></td><td>This manual</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>F1</kbd></td><td>List of shortcuts</td></tr>
 </table>
 <div class="pager"></div>
 </section>

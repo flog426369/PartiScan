@@ -54,61 +54,58 @@
 
 <main>
 <section class="hero">
-  <h1>La reconnaissance optique de partitions pensée pour les conducteurs</h1>
-  <p class="lead">PartiScan lit une partition imprimée (PDF, scan, photo), vous la fait relire et corriger avec la page originale sous les yeux, puis l'exporte en MusicXML ou en MIDI vers Dorico, MuseScore ou Sibelius.</p>
+  <h1>Transformez vos conducteurs imprimés en partitions modifiables</h1>
+  <p class="lead">PartiScan lit le PDF, le scan ou la photo d'une partition, vous la fait corriger avec la page originale sous les yeux, puis l'envoie vers Dorico, MuseScore ou Sibelius en MusicXML ou en MIDI.</p>
   <div class="btns">
     <a class="btn primary" href="https://github.com/flog426369/PartiScan/releases/latest">Télécharger gratuitement</a>
     <a class="btn" href="../manual/">Lire le manuel</a>
     <a class="btn" href="https://github.com/flog426369/PartiScan">Code source sur GitHub</a>
   </div>
-  <p class="small">Windows, macOS et Linux · sans installation · logiciel libre (AGPL-3.0)</p>
+  <p class="small">Windows, macOS et Linux · sans installation · libre et gratuit</p>
 </section>
 
 <figure>
-  <img src="../manual/images/accueil.jpg" width="1600" height="959" alt="Écran d'accueil de PartiScan avec un conducteur d'orchestre reconnu">
+  <img src="../manual/images/accueil.jpg" width="1600" height="959" alt="Écran d'accueil de PartiScan">
 </figure>
 
 <h2>Pourquoi PartiScan ?</h2>
-<p>PartiScan a été écrit par un arrangeur et chef d'orchestre qui a transcrit ses conducteurs avec PhotoScore pendant des années, et qui avait besoin d'un outil capable de lire des conducteurs complets et de faciliter la relecture et la correction, page originale sous les yeux. Il apporte ce qui manquait aux autres logiciels d'OCR musical :</p>
-<ul class="feat">
-  <li><b>plus d'objets musicaux reconnus</b> : trémolos, notation des percussions, petites notes, voltas, paroles ;</li>
-  <li><b>une reconnaissance guidée par des règles musicales</b> : tessitures, techniques instrumentales, répétition des motifs, altérations ;</li>
-  <li><b>une vraie gestion des portées à géométrie variable</b> pour les conducteurs symphoniques (portées masquées, pupitres regroupés) ;</li>
-  <li><b>un éditeur musical moderne</b> avec des raccourcis clavier personnalisables, pour retrouver ceux de votre logiciel de notation ;</li>
-  <li><b>l'amélioration automatique des scans de mauvaise qualité</b>, avec restauration par réseau de neurones ;</li>
-  <li><b>un export MusicXML plus propre</b>, qui passe bien dans Dorico, MuseScore et Sibelius ;</li>
-  <li><b>un conducteur reconstitué à partir des parties séparées</b>, ou les parties utilisées pour vérifier la lecture du conducteur ;</li>
-  <li><b>la séparation automatique des instruments notés sur une même portée</b> (deux flûtes, cors 1-2).</li>
-</ul>
-
-<h2>Deux moteurs de reconnaissance combinés</h2>
-<p>Le <b>moteur PartiScan</b> comprend la page : systèmes, portées, noms d'instruments, mesures, nuances, soufflets, articulations, liaisons, trémolos, percussions et textes. <a href="https://github.com/liebharc/homr">HOMR</a>, l'un des meilleurs moteurs OMR open source, lit les notes de chaque portée avec un réseau de neurones de type transformer. PartiScan garde la structure du conducteur, confie à HOMR la lecture des notes, applique les règles musicales au résultat et signale les mesures douteuses pour la relecture.</p>
-<figure>
-  <img src="../manual/images/moteurs_homr_ps.png" alt="Schéma de la lecture HOMR/PS qui combine le moteur PartiScan et HOMR" loading="lazy">
-</figure>
-
-<h2>Quatre étapes, du scan au MusicXML</h2>
 <div class="cards">
-  <div class="card"><b>1. Source</b><span>Préparation des pages : recadrage, redressement, nettoyage.</span></div>
-  <div class="card"><b>2. Reconnaissance</b><span>Chaque portée est rattachée à son instrument d'après les noms écrits sur la page.</span></div>
-  <div class="card"><b>3. Corrections</b><span>L'original et la partition reconnue côte à côte ; mesures douteuses en rouge.</span></div>
-  <div class="card"><b>4. Export</b><span>MusicXML ou MIDI, conducteur ou parties, vers Dorico, MuseScore, Sibelius.</span></div>
+  <div class="card"><b>Pensé pour les conducteurs</b><span>Lit des conducteurs d'orchestre complets, même quand les portées vides sont masquées ou que plusieurs pupitres partagent une portée. Chaque portée est rattachée à son instrument d'après les noms écrits sur la page.</span></div>
+  <div class="card"><b>Corriger avec l'original sous les yeux</b><span>La page originale et la partition reconnue s'affichent ensemble, au même zoom. Les mesures douteuses sont surlignées en rouge et listées : vous allez droit à ce qu'il faut vérifier.</span></div>
+  <div class="card"><b>Moins d'erreurs à reprendre</b><span>La lecture est contrôlée par des règles musicales : tessitures, techniques instrumentales, motifs répétés, altérations, cohérence entre les pupitres.</span></div>
+  <div class="card"><b>Bien plus que les notes</b><span>Nuances, soufflets, articulations, liaisons, trémolos, petites notes, voltas, percussions et paroles sont aussi reconnus.</span></div>
+  <div class="card"><b>Vos raccourcis, vos habitudes</b><span>Un éditeur musical moderne, avec des dispositions de clavier inspirées de Dorico et MuseScore, entièrement personnalisables.</span></div>
+  <div class="card"><b>Un export propre en un clic</b><span>Un export MusicXML qui passe bien dans Dorico, MuseScore et Sibelius, ouvert directement dans votre logiciel de notation. Export MIDI aussi.</span></div>
+  <div class="card"><b>Sauve les mauvais scans</b><span>Les pages anciennes, de travers ou pâles sont nettoyées et restaurées automatiquement avant la lecture.</span></div>
+  <div class="card"><b>Gratuit et confidentiel</b><span>Libre, gratuit, sans compte ni installation. Tout reste sur votre ordinateur : rien n'est envoyé sur Internet.</span></div>
 </div>
-<figure>
-  <img src="../manual/images/corrections.jpg" alt="Mode Corrections : page originale et partition reconnue côte à côte" loading="lazy">
-  <figcaption>Mode Corrections : l'original et la partition reconnue côte à côte.</figcaption>
-</figure>
-<figure>
-  <img src="../manual/images/vue_ensemble.jpg" alt="Vue d'ensemble d'un conducteur d'orchestre, système par système, avec les anomalies à vérifier" loading="lazy">
-  <figcaption>Vue d'ensemble du conducteur, système par système, avec les anomalies à vérifier.</figcaption>
-</figure>
-<figure>
-  <img src="../manual/images/export.jpg" alt="Mode Export : MusicXML ou MIDI, conducteur ou parties" loading="lazy">
-  <figcaption>Export en MusicXML ou en MIDI, par conducteur ou par partie.</figcaption>
-</figure>
+
+<h2>Pour qui ?</h2>
+<div class="cards">
+  <div class="card"><b>Arrangeurs et orchestrateurs</b><span>Importez un conducteur existant dans votre logiciel de notation pour l'arranger, le réorchestrer ou l'adapter, au lieu de le recopier note à note.</span></div>
+  <div class="card"><b>Chefs d'orchestre et bibliothécaires</b><span>Reconstituez un conducteur à partir des parties séparées quand seules les parties existent, ou tirez les parties d'un conducteur. Les portées partagées (deux flûtes, cors 1-2) sont séparées automatiquement.</span></div>
+  <div class="card"><b>Harmonies, fanfares et ensembles</b><span>Extrayez seulement les instruments utiles, transposez, et imprimez des parties propres adaptées à votre formation.</span></div>
+  <div class="card"><b>Chœurs et chanteurs</b><span>Les paroles sont reconnues avec les notes : les partitions vocales sortent prêtes à modifier et à écouter.</span></div>
+  <div class="card"><b>Professeurs, élèves et chercheurs</b><span>Transformez des partitions du domaine public (IMSLP, éditions anciennes) en partitions numériques pour les étudier, les analyser ou les écouter.</span></div>
+  <div class="card"><b>Utilisateurs de PhotoScore</b><span>La même démarche ouvrir, lire, corriger, avec un éditeur moderne et une bien meilleure gestion des conducteurs.</span></div>
+</div>
+
+<h2>Du scan à la partition en quatre étapes</h2>
+<h3>1. Source</h3>
+<p>Ouvrez un PDF, des images ou une capture d'écran. Les pages sont recadrées, redressées et nettoyées avant la lecture.</p>
+<figure><img src="../manual/images/source.jpg" width="1600" height="959" alt="Mode Source : préparation des pages, avant et après" loading="lazy"></figure>
+<h3>2. Reconnaissance</h3>
+<p>Chaque portée lue est rattachée à son instrument. La vue d'ensemble montre tous les instruments, système par système, avec les anomalies à vérifier.</p>
+<figure><img src="../manual/images/vue_ensemble.jpg" width="1600" height="959" alt="Vue d'ensemble d'un conducteur d'orchestre reconnu, système par système" loading="lazy"></figure>
+<h3>3. Corrections</h3>
+<p>Corrigez à la souris ou au clavier, la page originale au-dessus de la partition reconnue. Les mesures douteuses sont signalées en rouge avec la nature de l'erreur.</p>
+<figure><img src="../manual/images/corrections.jpg" width="1600" height="959" alt="Mode Corrections : page originale et partition reconnue côte à côte" loading="lazy"></figure>
+<h3>4. Export</h3>
+<p>Envoyez le conducteur ou chaque partie vers Dorico, MuseScore ou Sibelius, en MusicXML ou en MIDI.</p>
+<figure><img src="../manual/images/export.jpg" width="1600" height="959" alt="Mode Export : MusicXML ou MIDI, conducteur ou parties" loading="lazy"></figure>
 
 <h2>Libre et gratuit</h2>
-<p>PartiScan est un logiciel libre sous licence AGPL-3.0. Vos retours sont les bienvenus dans les <a href="https://github.com/flog426369/PartiScan/discussions">Discussions</a> et les <a href="https://github.com/flog426369/PartiScan/issues">Issues</a> du projet. Le manuel complet existe en <a href="../manual/">français</a>, <a href="../manual/index.en.html">anglais</a>, <a href="../manual/index.de.html">allemand</a> et <a href="../manual/index.es.html">espagnol</a>.</p>
+<p>PartiScan est un logiciel libre sous licence AGPL-3.0, créé par un arrangeur et chef d'orchestre pour ses propres partitions et partagé avec tous. Vos retours sont les bienvenus dans les <a href="https://github.com/flog426369/PartiScan/discussions">Discussions</a> et les <a href="https://github.com/flog426369/PartiScan/issues">Issues</a> du projet. Le manuel complet existe en <a href="../manual/">français</a>, <a href="../manual/index.en.html">anglais</a>, <a href="../manual/index.de.html">allemand</a> et <a href="../manual/index.es.html">espagnol</a>.</p>
 <div class="btns" style="margin-top:24px">
   <a class="btn primary" href="https://github.com/flog426369/PartiScan/releases/latest">Télécharger PartiScan</a>
 </div>

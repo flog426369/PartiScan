@@ -185,7 +185,7 @@ On va de gauche à droite :</p>
 <h2>Comment lire ce manuel</h2>
 <ul>
 <li>Le menu de gauche suit l'ordre du travail. Chaque chapitre se termine par des liens vers le précédent et le suivant.</li>
-<li>Ce manuel s'ouvre par <span class="menu">Aide ▸ Manuel d'utilisation</span> (<kbd>Ctrl</kbd>+<kbd>F1</kbd>).</li>
+<li>Ce manuel s'ouvre par <span class="menu">Aide ▸ Manuel d'utilisation</span> (<kbd>F1</kbd>).</li>
 <li>La <b>recherche</b>, en haut, trouve un mot dans tout le manuel (<kbd>Ctrl</kbd>+<kbd>K</kbd> ou <kbd>/</kbd> pour y aller).</li>
 <li>Les noms de menus sont écrits <span class="menu">Menu ▸ Commande</span>. Les raccourcis indiqués sont ceux du modèle
 <b>MuseScore</b> (par défaut) ; les autres modèles se choisissent dans les <a href="#preferences">Préférences</a>.</li>
@@ -220,27 +220,22 @@ PartiScan le signale à la lecture : relancez simplement le script.</div>
 <p class="lead">Un projet réunit les pages d'origine, leurs réglages et la partition lue. Il s'enregistre dans un fichier
 <code>.psproj</code>.</p>
 <h2>Depuis l'accueil</h2>
-<p>L'onglet <b>Accueil</b> (aussi <span class="menu">Fichier ▸ Nouveau projet</span>) propose deux façons de commencer :</p>
+<p>L'onglet <b>Accueil</b> (aussi <span class="menu">Fichier ▸ Nouveau projet</span>) propose un bouton par type de projet, avec un schéma de ce que fait chaque type :</p>
 <table>
-<tr><th>Projet rapide</th><td>Pour une partition simple et nette. PartiScan prépare les pages, lit la musique et vous amène directement en mode Corrections.</td></tr>
-<tr><th>Projet complet</th><td>Pour un conducteur, plusieurs parties, ou un scan difficile. Vous passez par chaque mode et confirmez le type de projet.</td></tr>
+<tr><th>Une partie</th><td>Un seul instrument, une ou plusieurs portées par système (flûte, piano, harpe).</td></tr>
+<tr><th>Un conducteur ou une partition multi-instruments</th><td>Une partition d'orchestre, d'harmonie ou de chœur, avec plusieurs instruments par système.</td></tr>
+<tr><th>Une partition depuis une copie d'écran</th><td>Rapide : collez une copie d'écran, PartiScan prépare l'image, lit la musique et vous amène directement en mode Corrections.</td></tr>
+<tr><th>Un conducteur reconstitué depuis des parties (beta)</th><td>Un ou plusieurs PDF de parties séparées. PartiScan repère la page où commence chaque partie, lit son nom, puis réunit les parties mesure par mesure en un conducteur.</td></tr>
+<tr><th>Un conducteur amélioré avec des parties (beta)</th><td>Le conducteur, puis ses parties séparées (même document ou fichiers à part) : les parties servent à corriger la lecture du conducteur, seul exporté.</td></tr>
 </table>
-<p>Vous pouvez y ouvrir des PDF ou des images, ou <b>coller une capture d'écran</b> : faites <kbd>Win</kbd>+<kbd>Maj</kbd>+<kbd>S</kbd>,
-sélectionnez la partition, puis <span class="menu">Fichier ▸ Coller une capture d'écran</span> (ou <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>V</kbd> pour l'ajouter aux pages du projet).
+<p>Vous pouvez y ouvrir des PDF ou des images, ou <b>coller une copie d'écran</b> : faites <kbd>Win</kbd>+<kbd>Maj</kbd>+<kbd>S</kbd>,
+sélectionnez la partition, puis <span class="menu">Fichier ▸ Coller une copie d'écran</span> (ou <kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>V</kbd> pour l'ajouter aux pages du projet).
 L'image est agrandie automatiquement avant la lecture. Le glisser-déposer de fichiers dans la fenêtre fonctionne aussi.</p>
 <p>Les notes sont lues par <b>HOMR</b> ; PartiScan fournit la structure et tout le reste (voir <a href="#moteurs">Les moteurs</a>).
 Les <b>projets récents</b> se rouvrent d'un clic, là où vous les avez laissés.</p>
 
-<h2>Les types de projet</h2>
-<table>
-<tr><th>Type</th><th>Quand l'utiliser</th></tr>
-<tr><td>Une partie</td><td>Un seul instrument, une ou plusieurs portées par système (flûte, piano, harpe).</td></tr>
-<tr><td>Plusieurs parties à la suite</td><td>Un PDF qui réunit des parties séparées. PartiScan repère la page où commence chaque partie et lit son nom.</td></tr>
-<tr><td>Conducteur</td><td>Une partition d'orchestre, d'harmonie ou de chœur, avec plusieurs instruments par système.</td></tr>
-<tr><td>Conducteur + parties</td><td>Le conducteur et les parties séparées dans le même document : les parties servent à vérifier le conducteur.</td></tr>
-</table>
-<p>Le type est détecté automatiquement. Il se corrige dans les <b>Informations du projet</b>
-(<span class="menu">Fichier ▸ Informations sur la partition…</span>, <kbd>Ctrl</kbd>+<kbd>I</kbd>) et dans la fenêtre des instruments.</p>
+<h2>Changer de type</h2>
+<p>Le type choisi à l'accueil est appliqué directement, sans fenêtre à confirmer ; le titre et le compositeur sont lus sur la première page. Si la détection ne correspond pas au type choisi, un message le signale. Le type et les informations se corrigent dans <span class="menu">Fichier ▸ Informations sur la partition…</span> (<kbd>Ctrl</kbd>+<kbd>I</kbd>), tant que la partition n'est pas lue.</p>
 
 <h2>Enregistrer</h2>
 <p><span class="menu">Fichier ▸ Enregistrer le projet</span> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) écrit le fichier <code>.psproj</code>,
@@ -261,8 +256,7 @@ l'avancement s'affiche sur chaque miniature ; une pastille indique le nombre de 
 <li><b>Les notifications</b> : bulles en bas à gauche de la fenêtre ; le bouton <b>Détails</b> ouvre le compte rendu complet (remarques de la reconnaissance, comparaison avec les parties séparées, conformité du fichier exporté).</li>
 </ul>
 <h2>Thème et langue</h2>
-<p><span class="menu">Préférences ▸ Général ▸ Interface</span> : thème clair ou sombre, couleur principale, langue
-(français, anglais, allemand, espagnol), barre de titre de Windows ou menus intégrés à la barre de titre.</p>
+<p><span class="menu">Préférences ▸ Apparence ▸ Interface</span> : thème clair ou sombre, couleur principale, barre de titre de Windows ou menus intégrés à la barre de titre. La langue (français, anglais, allemand, espagnol) se choisit dans <span class="menu">Préférences ▸ Général ▸ Langue</span>.</p>
 <h2>Mode avancé</h2>
 <p>Le menu <b>Apprentissage</b> et quelques réglages techniques n'apparaissent qu'en <b>mode avancé</b>
 (<span class="menu">Préférences ▸ Général ▸ Mode avancé</span>).</p>
@@ -342,6 +336,7 @@ le premier groupe est nommé « solo ».</li>
 <li>Une portée sans nom lisible est placée d'après ses voisines et la clé ; elle est alors signalée « à vérifier ».</li>
 </ul>
 <figure><img src="images/vue_ensemble.jpg" alt="Vue d'ensemble du conducteur"><figcaption>La vue d'ensemble : les portées de chaque instrument, système par système, et les anomalies à vérifier.</figcaption></figure>
+<p>Dans la vue d'ensemble, avant la lecture, un <b>cadre orange</b> marque une attribution incertaine : le nom lu devant la portée ne désigne pas clairement cet instrument (ligne) sur ce système (colonne). Vérifiez-le, puis clic droit ▸ <b>Marquer comme vérifié</b> : l'attribution du système est gardée telle quelle et reprise par la lecture. La légende du bas résume les marques ; son infobulle donne le détail.</p>
 
 <h3>Corriger une attribution</h3>
 <ul>
@@ -350,21 +345,27 @@ cette portée pour les pages suivantes (par exemple « Vons » → Violon).</li>
 <li>Une portée oubliée s'ajoute (« Ajouter une portée » ; l'outil reste actif pour en tracer plusieurs, Échap pour terminer) ; une portée détectée à tort se retire par clic droit.</li>
 <li>La zone <b>À vérifier</b> liste les points à confirmer (instrument incertain, portée douteuse) ;
 <kbd>F8</kbd> et <kbd>Maj</kbd>+<kbd>F8</kbd> passent de l'un à l'autre.</li>
-<li>Quand une page vous paraît juste, marquez-la <b>vérifiée</b> : le « ? » violet disparaît.</li>
+<li>Quand une page vous paraît juste, marquez-la <b>vérifiée</b> : l'œil violet disparaît.</li>
 </ul>
 
 <h3>Corriger les systèmes</h3>
-<p>Quand un système est omis, reconnu à tort ou incomplet, les outils placés sous « Ajouter une portée », dans la barre
-à gauche de la page, ouvrent les <b>systèmes de la page</b> avec le système affiché sélectionné. Chaque bande colorée est
-un système ; la même barre d'outils s'y retrouve à gauche :</p>
+<p>Quand un système est omis, reconnu à tort ou incomplet, on le corrige directement sur la page, dans l'onglet
+<b>Page</b> : chaque système est encadré, avec son numéro (S1, S2…) dans un onglet au-dessus ; ses portées sont
+encadrées de la même couleur. Le curseur devient une main sur une portée qu'on peut choisir. Les outils de la barre de
+gauche restent grisés tant qu'ils ne peuvent pas servir (aucune portée ou aucun système choisi).</p>
 <ul>
-<li><b>Sélectionner</b> (<kbd>V</kbd>) : glisser le bord haut ou bas d'un système pour l'agrandir ou le rétrécir (une portée passe au système voisin).</li>
-<li><b>Ajouter un système omis</b> (<kbd>A</kbd>) : tracer sa bande. Si aucune portée n'y a été détectée, PartiScan les cherche avec des seuils plus tolérants, sinon demande combien en créer.</li>
-<li><b>Couper</b> (<kbd>C</kbd>) : cliquer entre deux portées d'un système pour en faire deux ; <b>Fusionner</b> (<kbd>F</kbd>) le réunit au suivant ; <b>Supprimer</b> (<kbd>Suppr</kbd>) retire un système reconnu à tort.</li>
-<li><b>Ajouter une portée</b> (<kbd>P</kbd>) et <b>Ignorer une portée</b> (<kbd>I</kbd>, cliquer à nouveau pour la rétablir).</li>
+<li><b>Choisir le système</b> : cliquer sur son onglet ou entre ses portées. Il devient le système actif et la liste des instruments à droite l'affiche.</li>
+<li><b>Choisir des portées</b> : cliquer sur une portée, <kbd>Ctrl</kbd>+clic pour en ajouter, ou tracer un rectangle dans la marge gauche.</li>
+<li><b>Créer un système</b> (<kbd>D</kbd>) : tracer sa hauteur sur la page, de haut en bas (pour un système omis, ou pour couper un système en deux). Sans portée détectée dedans, PartiScan les cherche, sinon demande combien en créer.</li>
+<li><b>Affecter au système</b> (<kbd>A</kbd>) : les portées choisies rejoignent le système actif (cela sert aussi à fusionner deux systèmes). Les portées placées entre elles et le système suivent aussi.</li>
+<li><b>Ignorer cette portée dans le système</b> (<kbd>I</kbd>) : pour une portée détectée à tort. Elle est aussi retirée du panneau des instruments : son instrument la perd et aucun instrument ne peut s'y rattacher. Sur une portée ignorée, la lire à nouveau. <b>Supprimer le système</b> (<kbd>Suppr</kbd>) ignore ses portées.</li>
 </ul>
-<p><kbd>Ctrl</kbd>+<kbd>Z</kbd> annule dans la fenêtre. Une page déjà lue est relue aussitôt : seuls les systèmes modifiés
-sont remplacés, les autres gardent leurs corrections, et un seul <kbd>Ctrl</kbd>+<kbd>Z</kbd> revient à l'état d'avant.</p>
+<p>Ces actions sont dans la barre à gauche de la page, au clic droit et dans le menu <span class="menu">Reconnaissance ▸ Systèmes de la page</span>. Chacune s'annule avec <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
+Sur une page déjà lue, un système modifié apparaît en orange : <b>Relire les systèmes modifiés</b> (dernier bouton de la
+barre) relit la page ; seuls les systèmes modifiés sont remplacés, les autres gardent leurs corrections.</p>
+<p>Un système modifié porte aussi le bouton <b>↻</b> sur son onglet. Avant la lecture, il analyse à nouveau les portées et
+les noms des instruments de la page (sans lire les notes) : le panneau de droite montre alors ce système avec les
+instruments proposés pour ses portées. Sur une page déjà lue, il relit les systèmes modifiés, comme le bouton de la barre.</p>
 
 <h2>Lancer la lecture</h2>
 <p>Le bouton <b>Lire</b> de la barre du mode lit les pages sélectionnées ; sa flèche propose les autres choix (lire à partir de la page sélectionnée, relire toutes les pages, tout relire depuis le début, portées et instruments compris). <span class="menu">Reconnaissance ▸ Lire les pages non lues</span> (<kbd>Ctrl</kbd>+<kbd>R</kbd>) lit tout ce qui ne l'a pas encore été. Pour un document de
@@ -467,7 +468,8 @@ point d'orgue, barres et reprises, voltas, textes, mesures. Une palette peut êt
 <li>Une liaison ou un soufflet sélectionné montre deux <b>poignées</b> à faire glisser ;
 <kbd>Alt</kbd>+<kbd>Maj</kbd>+<kbd>←</kbd> <kbd>→</kbd> l'allonge ou le raccourcit d'une note.</li>
 <li>Clé, armure, chiffrage : double-clic pour modifier ; <kbd>Suppr</kbd> retire un changement en cours de morceau.</li>
-<li><b>Changement de ton d'instrument</b> (cors, trompettes naturels : « in Mi », puis « in Fa ») : palette des armures ▸ <b>Changement de ton d'instrument…</b> sur la mesure où il a lieu. Les tons de l'instrument se déclarent dans la fenêtre Instrument (clic droit sur son nom), chacun avec ou sans armure. L'armure écrite suit le ton (même tonalité réelle), l'indication s'inscrit au-dessus de la portée et l'export MusicXML écrit la nouvelle transposition. Pour un instrument jamais écrit avec une armure (cuivres), cochez <b>Toujours écrit sans armure</b> dans la fenêtre Instrument : la tonalité reste prise en compte, toutes les altérations s'écrivent devant les notes.</li>
+<li><b>Changement de ton d'instrument</b> (cors, trompettes naturels : « in Mi », puis « in Fa ») : palette des armures ▸ <b>Changement de ton d'instrument…</b> sur la mesure où il a lieu. Les tons se choisissent dans la fenêtre <b>Instrument</b> (clic droit sur son nom) : tous les tons possibles de l'instrument s'affichent en boutons (cor en Si♭ aigu, La, La♭, Sol, Fa, Mi… jusqu'à Si♭ grave ; trompette en Fa… en Sol ; clarinette en Si♭, La, Do…), un clic ajoute ou retire un ton, et le <b>ton de départ</b> se choisit dans la liste des tons gardés, qui dit aussi comment chacun sonne. « Autre ton… » ajoute un ton rare. L'armure écrite suit le ton (même tonalité réelle), l'indication s'inscrit au-dessus de la portée et l'export MusicXML écrit la nouvelle transposition. Pour un instrument écrit sans armure (cuivres), choisissez <b>Toujours sans armure</b> : le réglage vaut pour tout l'instrument, quel que soit le ton ; la tonalité reste prise en compte et toutes les altérations s'écrivent devant les notes.</li>
+<li><b>Instrument absent du dictionnaire</b> : dans la fenêtre Instrument, choisissez <b>Autre instrument (personnalisé)</b>, puis sa famille, son ton et son octave (une phrase dit comment l'écrit sonne). Gardé dans vos instruments, il est reconnu dans les projets suivants.</li>
 <li>Repère (lettre ou chiffre encadré) : dans un conducteur, il est placé sur la portée du haut seulement.</li>
 <li>Forme de tête (croix, losange…) et glissando : clic droit sur la note.</li>
 </ul>
@@ -519,7 +521,7 @@ une altération oubliée ou une octave fausse.</p>
 <li><b>Piano, harpe, orgue…</b> : un seul instrument à plusieurs portées.</li>
 <li><b>Conducteur : masquer les portées absentes</b> d'un système de l'original, comme dans la gravure d'origine.</li>
 </ul>
-<p>Ces options sont gardées pour les exports suivants (<span class="menu">Préférences ▸ Export</span>).</p>
+<p>Ces options sont gardées pour les exports suivants.</p>
 <div class="pager"></div>
 </section>
 
@@ -623,12 +625,20 @@ Les pages sont listées à gauche de la fenêtre.</p>
 
 <h2>Général</h2>
 <table>
-<tr><th>Ouverture d'un PDF</th><td>Lancer la reconnaissance automatiquement ; découper les feuilles qui portent plusieurs pages ; conducteur : toujours montrer la fenêtre des instruments avant la lecture.</td></tr>
-<tr><th>Performances</th><td>Nombre de pages lues en même temps (selon les cœurs du processeur) ; calcul des réseaux sur la carte graphique ; lecture HOMR sur la carte graphique (expérimental).</td></tr>
-<tr><th>Rendu de la partition</th><td>Carte graphique (rapide), Mixte (recommandé) ou Logiciel (le plus sûr). Pris en compte au prochain démarrage.</td></tr>
-<tr><th>Interface</th><td>Thème, couleur principale, langue, barre de titre de Windows.</td></tr>
+<tr><th>Ouverture d'un PDF</th><td>Lancer la reconnaissance automatiquement ; découper les feuilles qui portent plusieurs pages ; partie séparée : demander l'instrument et les objets à reconnaître ; conducteur : toujours montrer la fenêtre des instruments avant la lecture.</td></tr>
+<tr><th>Mode Reconnaissance</th><td>Demander avant d'appliquer les modifications d'un système quand on passe à un autre système.</td></tr>
+<tr><th>Performances</th><td>Pages lues en même temps (selon les cœurs du processeur) ; calcul des réseaux sur la carte graphique ; lecture HOMR sur la carte graphique (expérimental).</td></tr>
+<tr><th>Langue</th><td>Langue de l'interface : selon le système, français, anglais, allemand ou espagnol.</td></tr>
 <tr><th>Visites guidées</th><td>Proposer les visites ; les revoir.</td></tr>
 <tr><th>Mode avancé</th><td>Menu Apprentissage et réglages techniques.</td></tr>
+</table>
+
+<h2>Apparence</h2>
+<table>
+<tr><th>Interface</th><td>Thème clair ou sombre, couleur principale, barre de titre de Windows.</td></tr>
+<tr><th>Rendu de la partition</th><td>Carte graphique (rapide), Mixte (recommandé) ou Logiciel (le plus sûr). Pris en compte au prochain démarrage.</td></tr>
+<tr><th>Polices</th><td>Police du texte (Academico par défaut) et police musicale (Bravura, Leland, Leipzig, Petaluma, Gootville).</td></tr>
+<tr><th>Espacements</th><td>Espace entre deux systèmes et entre deux portées d'un système.</td></tr>
 </table>
 
 <h2>Saisie et raccourcis</h2>
@@ -656,16 +666,9 @@ glissandos pour la harpe et les percussions.</p>
 altérations différentes entre parties, altération répétée dans la mesure, accords sur un instrument monodique, armure de début
 de ligne. Option : afficher sur la partition la valeur en trop ou manquante et les notes en cause.</p>
 
-<h2>Affichage de la partition</h2>
-<p>Police du texte (Academico par défaut) et police musicale (Bravura, Leland, Leipzig, Petaluma, Gootville) ; espace entre deux
-systèmes et entre deux portées d'un système.</p>
-
-<h2>Export</h2>
-<p>Options du fichier MusicXML (voir <a href="#export">Export</a>).</p>
-
 <h2>Applications</h2>
 <p>Programmes de notation installés (trouvés automatiquement ; indiquez-les sinon) et version de MuseScore installée,
-pour la copie dans le presse-papiers.</p>
+pour la copie dans le presse-papiers. Les options du fichier MusicXML se règlent dans le mode <b>4. Export</b>.</p>
 <div class="pager"></div>
 </section>
 
@@ -715,7 +718,7 @@ l'apprentissage entre ordinateurs (fichier <code>.pslearn</code>), de réinitial
 <section class="chap" id="raccourcis" data-group="Référence" data-title="Raccourcis clavier">
 <div class="crumb">Référence</div>
 <h1>Raccourcis clavier</h1>
-<p>Le modèle de raccourcis se choisit dans <span class="menu">Préférences ▸ Saisie et raccourcis</span> ; voici <b>MuseScore</b> (par défaut) et <b>Sibelius</b>. <kbd>F1</kbd> affiche à tout moment la liste de vos raccourcis.</p>
+<p>Le modèle de raccourcis se choisit dans <span class="menu">Préférences ▸ Saisie et raccourcis</span> ; voici <b>MuseScore</b> (par défaut) et <b>Sibelius</b>. <kbd>Ctrl</kbd>+<kbd>F1</kbd> affiche à tout moment la liste de vos raccourcis.</p>
 <h2>Selon le modèle</h2>
 <table>
 <tr><th>Action</th><th>MuseScore</th><th>Sibelius</th></tr>
@@ -752,7 +755,8 @@ l'apprentissage entre ordinateurs (fichier <code>.pslearn</code>), de réinitial
 <tr><td><kbd>Ctrl</kbd>+<kbd>E</kbd></td><td>Exporter en MusicXML</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>1</kbd> … <kbd>4</kbd></td><td>Changer de mode</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Entrée</kbd></td><td>Étape suivante</td></tr>
-<tr><td><kbd>F1</kbd></td><td>Liste des raccourcis</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>F1</kbd></td><td>Liste des raccourcis</td></tr>
+<tr><td><kbd>F1</kbd></td><td>Manuel d’utilisation</td></tr>
 </table>
 <div class="pager"></div>
 </section>

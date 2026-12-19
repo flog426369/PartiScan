@@ -185,7 +185,7 @@ a la etapa siguiente. Una pestaña atenuada todavía no es útil (Correcciones s
 <h2>Cómo usar este manual</h2>
 <ul>
 <li>El menú de la izquierda sigue el orden del trabajo. Cada capítulo termina con enlaces al anterior y al siguiente.</li>
-<li>Este manual se abre con <span class="menu">Ayuda ▸ Manual de usuario</span> (<kbd>Ctrl</kbd>+<kbd>F1</kbd>).</li>
+<li>Este manual se abre con <span class="menu">Ayuda ▸ Manual de usuario</span> (<kbd>F1</kbd>).</li>
 <li>La <b>búsqueda</b>, arriba, encuentra una palabra en todo el manual (<kbd>Ctrl</kbd>+<kbd>K</kbd> o <kbd>/</kbd> para ir a ella).</li>
 <li>Los nombres de menú se escriben <span class="menu">Menú ▸ Comando</span>. Los atajos indicados son los del modelo
 <b>MuseScore</b> (predeterminado); los demás modelos se eligen en las <a href="#preferences">Preferencias</a>.</li>
@@ -220,10 +220,13 @@ PartiScan lo indica al leer: basta con volver a ejecutar el script.</div>
 <p class="lead">Un proyecto reúne las páginas originales, sus ajustes y la partitura leída. Se guarda en un archivo
 <code>.psproj</code>.</p>
 <h2>Desde la pantalla de inicio</h2>
-<p>La pestaña <b>Inicio</b> (también <span class="menu">Archivo ▸ Nuevo proyecto</span>) propone dos maneras de empezar:</p>
+<p>La pestaña <b>Inicio</b> (también <span class="menu">Archivo ▸ Nuevo proyecto</span>) ofrece un botón por tipo de proyecto, con un esquema de lo que hace cada tipo:</p>
 <table>
-<tr><th>Proyecto rápido</th><td>Para una partitura sencilla y nítida. PartiScan prepara las páginas, lee la música y le lleva directamente al modo Correcciones.</td></tr>
-<tr><th>Proyecto completo</th><td>Para una partitura general, varias partes o un escaneo difícil. Pasa por cada modo y confirma el tipo de proyecto.</td></tr>
+<tr><th>Una parte</th><td>Un solo instrumento, uno o varios pentagramas por sistema (flauta, piano, arpa).</td></tr>
+<tr><th>Una partitura general o una partitura para varios instrumentos</th><td>Una partitura de orquesta, banda o coro, con varios instrumentos por sistema.</td></tr>
+<tr><th>Una partitura desde una captura de pantalla</th><td>Rápido: pegue una captura de pantalla, PartiScan prepara la imagen, lee la música y le lleva directamente al modo Correcciones.</td></tr>
+<tr><th>Una partitura general reconstruida a partir de partes (beta)</th><td>Uno o varios PDF de partes separadas. PartiScan localiza la página donde empieza cada parte, lee su nombre y luego reúne las partes compás a compás en una partitura general.</td></tr>
+<tr><th>Una partitura general mejorada con partes (beta)</th><td>La partitura general y luego sus partes separadas (mismo documento o archivos aparte): las partes sirven para corregir la lectura de la partitura general, la única que se exporta.</td></tr>
 </table>
 <p>Allí puede abrir PDF o imágenes, o <b>pegar una captura de pantalla</b>: pulse <kbd>Win</kbd>+<kbd>Mayús</kbd>+<kbd>S</kbd>,
 seleccione la partitura y luego <span class="menu">Archivo ▸ Pegar una captura de pantalla</span> (o <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>V</kbd> para añadirla a las páginas del proyecto).
@@ -231,16 +234,8 @@ La imagen se amplía automáticamente antes de la lectura. También puede arrast
 <p>Las notas las lee <b>HOMR</b>; PartiScan aporta la estructura y todo lo demás (vea <a href="#moteurs">Los motores</a>).
 Los <b>proyectos recientes</b> se vuelven a abrir con un clic, donde los dejó.</p>
 
-<h2>Tipos de proyecto</h2>
-<table>
-<tr><th>Tipo</th><th>Cuándo usarlo</th></tr>
-<tr><td>Una parte</td><td>Un solo instrumento, uno o varios pentagramas por sistema (flauta, piano, arpa).</td></tr>
-<tr><td>Varias partes seguidas</td><td>Un PDF que reúne partes separadas. PartiScan localiza la página donde empieza cada parte y lee su nombre.</td></tr>
-<tr><td>Partitura general</td><td>Una partitura de orquesta, banda o coro, con varios instrumentos por sistema.</td></tr>
-<tr><td>Partitura general + partes</td><td>La partitura general y las partes separadas en el mismo documento: las partes sirven para comprobar la partitura general.</td></tr>
-</table>
-<p>El tipo se detecta automáticamente. Se corrige en la <b>información de la partitura</b>
-(<span class="menu">Archivo ▸ Información de la partitura…</span>, <kbd>Ctrl</kbd>+<kbd>I</kbd>) y en la ventana de instrumentos.</p>
+<h2>Cambiar de tipo</h2>
+<p>El tipo elegido en la pantalla de inicio se aplica directamente, sin ventana de confirmación; el título y el compositor se leen en la primera página. Si la detección no corresponde al tipo elegido, un mensaje lo indica. El tipo y la información se corrigen en <span class="menu">Archivo ▸ Información de la partitura…</span> (<kbd>Ctrl</kbd>+<kbd>I</kbd>), mientras la partitura no se haya leído.</p>
 
 <h2>Guardar</h2>
 <p><span class="menu">Archivo ▸ Guardar el proyecto</span> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) escribe el archivo <code>.psproj</code>,
@@ -261,8 +256,7 @@ el avance se muestra en cada miniatura; una insignia indica el número de compas
 <li><b>Las notificaciones</b>: burbujas abajo a la izquierda de la ventana; el botón <b>Detalles</b> abre el informe completo (observaciones del reconocimiento, comparación con las partes separadas, conformidad del archivo exportado).</li>
 </ul>
 <h2>Tema e idioma</h2>
-<p><span class="menu">Preferencias ▸ General ▸ Interfaz</span>: tema claro u oscuro, color principal, idioma
-(francés, inglés, alemán, español), barra de título de Windows o menús integrados en la barra de título. Este manual se abre
+<p><span class="menu">Preferencias ▸ Apariencia ▸ Interfaz</span>: tema claro u oscuro, color principal, barra de título de Windows o menús integrados en la barra de título. El idioma (francés, inglés, alemán, español) se elige en <span class="menu">Preferencias ▸ General ▸ Idioma</span>. Este manual se abre
 en el idioma de la aplicación.</p>
 <h2>Modo avanzado</h2>
 <p>El menú <b>Aprendizaje</b> y algunos ajustes técnicos solo aparecen en <b>modo avanzado</b>
@@ -343,6 +337,7 @@ el primer grupo recibe el nombre «solo».</li>
 <li>Un pentagrama sin nombre legible se sitúa según sus vecinos y su clave; entonces se marca «por revisar».</li>
 </ul>
 <figure><img src="images/vue_ensemble.jpg" alt="Vista de conjunto de la partitura general"><figcaption>La vista de conjunto: los pentagramas de cada instrumento, sistema por sistema, y las anomalías por revisar.</figcaption></figure>
+<p>En la vista de conjunto, antes de la lectura, un <b>marco naranja</b> señala una asignación incierta: el nombre leído delante del pentagrama no designa claramente este instrumento (fila) en este sistema (columna). Verifíquelo y luego clic derecho ▸ <b>Marcar como verificado</b>: la asignación del sistema se conserva tal cual y la lectura la retoma. La leyenda de abajo resume las marcas; su información sobre herramientas da el detalle.</p>
 
 <h3>Corregir una asignación</h3>
 <ul>
@@ -351,21 +346,29 @@ ese pentagrama para las páginas siguientes (por ejemplo «Vons» → Violín).<
 <li>Un pentagrama no detectado se añade (<span class="menu">Reconocimiento ▸ Añadir un pentagrama no detectado</span>; la herramienta sigue activa para trazar varios, Esc para terminar); uno detectado por error se quita con el clic derecho.</li>
 <li>La zona <b>Por revisar</b> enumera los puntos que hay que confirmar (instrumento dudoso, pentagrama dudoso);
 <kbd>F8</kbd> y <kbd>Mayús</kbd>+<kbd>F8</kbd> pasan de uno a otro.</li>
-<li>Cuando una página le parezca correcta, márquela como <b>revisada</b>: el «?» violeta desaparece.</li>
+<li>Cuando una página le parezca correcta, márquela como <b>revisada</b>: el ojo violeta desaparece.</li>
 </ul>
 
 <h3>Corregir los sistemas</h3>
-<p>Cuando un sistema se ha omitido, se ha reconocido por error o está incompleto, las herramientas situadas bajo «Añadir
-un pentagrama», en la barra a la izquierda de la página, abren los <b>sistemas de la página</b> con el sistema mostrado
-seleccionado. Cada banda de color es un sistema; la misma barra de herramientas está a la izquierda:</p>
+<p>Cuando un sistema se ha omitido, se ha reconocido por error o está incompleto, se corrige directamente en la página,
+en la pestaña <b>Página</b>: cada sistema está enmarcado, con su número (S1, S2…) en una pestaña encima; sus
+pentagramas están enmarcados del mismo color. El cursor se convierte en una mano sobre un pentagrama que se puede elegir.
+Las herramientas de la barra izquierda quedan en gris mientras no pueden usarse (ningún pentagrama o sistema elegido).</p>
 <ul>
-<li><b>Seleccionar</b> (<kbd>V</kbd>): arrastrar el borde superior o inferior de un sistema para ampliarlo o reducirlo.</li>
-<li><b>Añadir un sistema omitido</b> (<kbd>A</kbd>): trazar su banda. Si no se detectó ningún pentagrama en ella, PartiScan los busca con umbrales más tolerantes; si no, pregunta cuántos crear.</li>
-<li><b>Cortar</b> (<kbd>C</kbd>): hacer clic entre dos pentagramas; <b>Fusionar</b> (<kbd>F</kbd>) con el siguiente; <b>Eliminar</b> (<kbd>Supr</kbd>) quita un sistema reconocido por error.</li>
-<li><b>Añadir un pentagrama</b> (<kbd>P</kbd>) e <b>Ignorar un pentagrama</b> (<kbd>I</kbd>, volver a hacer clic para restablecerlo).</li>
+<li><b>Elegir el sistema</b>: hacer clic en su pestaña o entre sus pentagramas. Pasa a ser el sistema activo y la lista de instrumentos de la derecha lo muestra.</li>
+<li><b>Elegir pentagramas</b>: hacer clic en un pentagrama, <kbd>Ctrl</kbd>+clic para añadir otros, o trazar un rectángulo en el margen izquierdo.</li>
+<li><b>Crear un sistema</b> (<kbd>D</kbd>): trazar su altura en la página, de arriba abajo (para un sistema omitido o para cortar un sistema en dos). Sin pentagrama detectado dentro, PartiScan los busca; si no, pregunta cuántos crear.</li>
+<li><b>Asignar al sistema</b> (<kbd>A</kbd>): los pentagramas elegidos pasan al sistema activo (sirve también para fusionar dos sistemas). Los pentagramas situados entre ellos y el sistema también pasan.</li>
+<li><b>Ignorar este pentagrama en el sistema</b> (<kbd>I</kbd>): para un pentagrama detectado por error. También se retira del panel de instrumentos: su instrumento lo pierde y ningún instrumento puede asociarse a él. En un pentagrama ignorado, volver a leerlo. <b>Eliminar el sistema</b> (<kbd>Supr</kbd>) ignora sus pentagramas.</li>
 </ul>
-<p><kbd>Ctrl</kbd>+<kbd>Z</kbd> deshace en la ventana. Una página ya leída se relee enseguida: solo se sustituyen los
-sistemas modificados, los demás conservan sus correcciones, y un solo <kbd>Ctrl</kbd>+<kbd>Z</kbd> vuelve al estado anterior.</p>
+<p>Estas acciones están en la barra a la izquierda de la página, en el clic derecho y en el menú <span class="menu">Reconocimiento ▸ Sistemas de la página</span>. Cada una se deshace con
+<kbd>Ctrl</kbd>+<kbd>Z</kbd>. En una página ya leída, un sistema modificado aparece en naranja: <b>Releer los sistemas
+modificados</b> (último botón de la barra) relee la página; solo se sustituyen los sistemas modificados, los demás
+conservan sus correcciones.</p>
+<p>Un sistema modificado lleva además el botón <b>↻</b> en su pestaña. Antes de la lectura, analiza de nuevo los
+pentagramas y los nombres de los instrumentos de la página (sin leer las notas): el panel derecho muestra entonces ese
+sistema con los instrumentos propuestos para sus pentagramas. En una página ya leída, relee los sistemas modificados,
+como el botón de la barra.</p>
 
 <h2>Lanzar la lectura</h2>
 <p>El botón <b>Leer</b> de la barra del modo lee las páginas seleccionadas; su flecha ofrece las demás opciones (leer a partir de la página seleccionada,
@@ -470,7 +473,8 @@ calderón, barras y repeticiones, casillas de repetición, textos, compases. Una
 <li>Una ligadura o un regulador seleccionado muestra dos <b>tiradores</b> que se pueden arrastrar;
 <kbd>Alt</kbd>+<kbd>Mayús</kbd>+<kbd>←</kbd> <kbd>→</kbd> lo alarga o lo acorta una nota.</li>
 <li>Clave, armadura, compás: doble clic para modificar; <kbd>Supr</kbd> quita un cambio en mitad de la obra.</li>
-<li><b>Cambio de tono del instrumento</b> (trompas y trompetas naturales: «in Mi», luego «in Fa»): paleta de armaduras ▸ <b>Cambio de tono del instrumento…</b> en el compás donde ocurre. Los tonos del instrumento se declaran en la ventana Instrumento (clic derecho en su nombre), cada uno con o sin armadura. La armadura escrita sigue el tono (misma tonalidad real), la indicación se escribe encima del pentagrama y la exportación MusicXML escribe la nueva transposición. Para un instrumento que nunca se escribe con armadura (metales), marque <b>Siempre escrito sin armadura</b> en la ventana Instrumento: la tonalidad se sigue teniendo en cuenta y todas las alteraciones se escriben delante de las notas.</li>
+<li><b>Cambio de tono del instrumento</b> (trompas y trompetas naturales: «in Mi», luego «in Fa»): paleta de armaduras ▸ <b>Cambio de tono del instrumento…</b> en el compás donde ocurre. Los tonos se eligen en la ventana <b>Instrumento</b> (clic derecho en su nombre): todos los tonos del instrumento aparecen como botones (trompa en Si♭ agudo, La, La♭, Sol, Fa, Mi… hasta Si♭ grave; trompeta en Fa… en Sol; clarinete en Si♭, La, Do…); un clic añade o quita un tono, y el <b>tono inicial</b> se elige en la lista de los tonos guardados, que también dice cómo suena cada uno. «Otro tono…» añade un tono poco frecuente. La armadura escrita sigue el tono (misma tonalidad real), la indicación se escribe encima del pentagrama y la exportación MusicXML escribe la nueva transposición. Para un instrumento escrito sin armadura (metales), elija <b>Siempre sin armadura</b>: el ajuste vale para todo el instrumento, sea cual sea el tono; la tonalidad se sigue teniendo en cuenta y todas las alteraciones se escriben delante de las notas.</li>
+<li><b>Instrumento que no está en el diccionario</b>: en la ventana Instrumento, elija <b>Otro instrumento (personalizado)</b>, luego su familia, su tono y su octava (una frase dice cómo suena lo escrito). Guardado en sus instrumentos, se reconoce en los próximos proyectos.</li>
 <li>Letra de ensayo (letra o número enmarcado): en una partitura general, solo se coloca en el pentagrama superior.</li>
 <li>Forma de cabeza (cruz, rombo…) y glissando: clic derecho en la nota.</li>
 </ul>
@@ -522,7 +526,7 @@ una alteración olvidada o una octava errónea.</p>
 <li><b>Piano, arpa, órgano…</b>: un solo instrumento con varios pentagramas.</li>
 <li><b>Partitura general: ocultar los pentagramas ausentes</b> de un sistema del original, como en el grabado original.</li>
 </ul>
-<p>Estas opciones se conservan para las exportaciones siguientes (<span class="menu">Preferencias ▸ Exportar</span>).</p>
+<p>Estas opciones se conservan para las siguientes exportaciones.</p>
 <div class="pager"></div>
 </section>
 
@@ -626,12 +630,20 @@ Las páginas aparecen a la izquierda de la ventana.</p>
 
 <h2>General</h2>
 <table>
-<tr><th>Apertura de un PDF</th><td>Lanzar el reconocimiento automáticamente; dividir las hojas que llevan varias páginas; partitura general: mostrar siempre la ventana de instrumentos antes de la lectura.</td></tr>
-<tr><th>Rendimiento</th><td>Número de páginas leídas a la vez (según los núcleos del procesador); cálculo de las redes en la tarjeta gráfica; lectura de HOMR en la tarjeta gráfica (experimental).</td></tr>
-<tr><th>Renderizado de la partitura</th><td>Tarjeta gráfica (rápido), Mixto (recomendado) o Software (el más seguro). Se aplica en el siguiente inicio.</td></tr>
-<tr><th>Interfaz</th><td>Tema, color principal, idioma, barra de título de Windows.</td></tr>
+<tr><th>Apertura de un PDF</th><td>Iniciar el reconocimiento automáticamente; dividir las hojas que llevan varias páginas; parte separada: preguntar el instrumento y los objetos a reconocer; partitura general: mostrar siempre la ventana de instrumentos antes de la lectura.</td></tr>
+<tr><th>Modo Reconocimiento</th><td>Preguntar antes de aplicar los cambios de un sistema al pasar a otro sistema.</td></tr>
+<tr><th>Rendimiento</th><td>Páginas leídas a la vez (según los núcleos del procesador); cálculo de las redes en la tarjeta gráfica; lectura HOMR en la tarjeta gráfica (experimental).</td></tr>
+<tr><th>Idioma</th><td>Idioma de la interfaz: el del sistema, francés, inglés, alemán o español.</td></tr>
 <tr><th>Visitas guiadas</th><td>Proponer las visitas; volver a verlas.</td></tr>
 <tr><th>Modo avanzado</th><td>Menú Aprendizaje y ajustes técnicos.</td></tr>
+</table>
+
+<h2>Apariencia</h2>
+<table>
+<tr><th>Interfaz</th><td>Tema claro u oscuro, color principal, barra de título de Windows.</td></tr>
+<tr><th>Renderizado de la partitura</th><td>Tarjeta gráfica (rápido), Mixto (recomendado) o Software (el más seguro). Se aplica en el próximo inicio.</td></tr>
+<tr><th>Fuentes</th><td>Fuente del texto (Academico por defecto) y fuente musical (Bravura, Leland, Leipzig, Petaluma, Gootville).</td></tr>
+<tr><th>Espaciados</th><td>Espacio entre dos sistemas y entre dos pentagramas de un sistema.</td></tr>
 </table>
 
 <h2>Entrada y atajos</h2>
@@ -659,16 +671,9 @@ glissandos en el arpa y la percusión.</p>
 alteraciones distintas entre partes, alteración repetida en el compás, acordes en un instrumento monódico, armadura de comienzo
 de línea. Opción: mostrar en la partitura el valor sobrante o que falta y las notas implicadas.</p>
 
-<h2>Visualización de la partitura</h2>
-<p>Fuente del texto (Academico por defecto) y fuente musical (Bravura, Leland, Leipzig, Petaluma, Gootville); espacio entre dos
-sistemas y entre dos pentagramas de un sistema.</p>
-
-<h2>Exportar</h2>
-<p>Opciones del archivo MusicXML (vea <a href="#export">Exportar</a>).</p>
-
 <h2>Aplicaciones</h2>
 <p>Programas de notación instalados (encontrados automáticamente; si no, indíquelos) y versión de MuseScore instalada,
-para la copia en el portapapeles.</p>
+para la copia en el portapapeles. Las opciones del archivo MusicXML se ajustan en el modo <b>4. Exportar</b>.</p>
 <div class="pager"></div>
 </section>
 
@@ -718,7 +723,7 @@ el aprendizaje entre ordenadores (archivo <code>.pslearn</code>), restablecer o 
 <section class="chap" id="raccourcis" data-group="Referencia" data-title="Atajos de teclado">
 <div class="crumb">Referencia</div>
 <h1>Atajos de teclado</h1>
-<p>El modelo de atajos se elige en <span class="menu">Preferencias ▸ Entrada y atajos</span>; aquí están <b>MuseScore</b> (predeterminado) y <b>Sibelius</b>. <kbd>F1</kbd> muestra en todo momento la lista de sus atajos.</p>
+<p>El modelo de atajos se elige en <span class="menu">Preferencias ▸ Entrada y atajos</span>; aquí están <b>MuseScore</b> (predeterminado) y <b>Sibelius</b>. <kbd>Ctrl</kbd>+<kbd>F1</kbd> muestra en todo momento la lista de sus atajos.</p>
 <h2>Según el modelo</h2>
 <table>
 <tr><th>Acción</th><th>MuseScore</th><th>Sibelius</th></tr>
@@ -755,8 +760,8 @@ el aprendizaje entre ordenadores (archivo <code>.pslearn</code>), restablecer o 
 <tr><td><kbd>Ctrl</kbd>+<kbd>E</kbd></td><td>Exportar a MusicXML</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>1</kbd> … <kbd>4</kbd></td><td>Cambiar de modo</td></tr>
 <tr><td><kbd>Ctrl</kbd>+<kbd>Intro</kbd></td><td>Etapa siguiente</td></tr>
-<tr><td><kbd>F1</kbd></td><td>Lista de atajos</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>F1</kbd></td><td>Este manual</td></tr>
+<tr><td><kbd>F1</kbd></td><td>Este manual</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>F1</kbd></td><td>Lista de atajos</td></tr>
 </table>
 <div class="pager"></div>
 </section>

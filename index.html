@@ -54,61 +54,58 @@
 
 <main>
 <section class="hero">
-  <h1>Optical music recognition built for full scores</h1>
-  <p class="lead">PartiScan reads a printed score (PDF, scan, photo), lets you review and correct it with the original page in view, then exports it to MusicXML or MIDI for Dorico, MuseScore or Sibelius.</p>
+  <h1>Turn printed full scores into editable scores</h1>
+  <p class="lead">PartiScan reads a PDF, a scan or a photo of a score, lets you correct it with the original page in view, then sends it to Dorico, MuseScore or Sibelius as MusicXML or MIDI.</p>
   <div class="btns">
     <a class="btn primary" href="https://github.com/flog426369/PartiScan/releases/latest">Download for free</a>
     <a class="btn" href="manual/index.en.html">Read the manual</a>
     <a class="btn" href="https://github.com/flog426369/PartiScan">Source code on GitHub</a>
   </div>
-  <p class="small">Windows, macOS and Linux · no installation needed · open source (AGPL-3.0)</p>
+  <p class="small">Windows, macOS and Linux · no installation needed · free and open source</p>
 </section>
 
 <figure>
-  <img src="manual/images/accueil.jpg" width="1600" height="959" alt="PartiScan home screen with a recognised orchestral full score">
+  <img src="manual/images/accueil.jpg" width="1600" height="959" alt="PartiScan home screen">
 </figure>
 
 <h2>Why PartiScan?</h2>
-<p>PartiScan was written by an arranger and conductor who transcribed full scores with PhotoScore for years, and needed something that handles complete orchestral scores and makes reviewing and correcting easy, with the original page in front of you. It adds what other music OCR tools lack:</p>
-<ul class="feat">
-  <li><b>more musical objects recognised</b>: tremolos, percussion notation, grace notes, voltas, lyrics;</li>
-  <li><b>recognition guided by musical rules</b>: instrument ranges, playing techniques, repeated patterns, accidentals;</li>
-  <li><b>real handling of variable staff layouts</b> in symphonic full scores (hidden staves, combined players);</li>
-  <li><b>a modern music editor</b> with customisable keyboard shortcuts, so you keep those of your own notation software;</li>
-  <li><b>automatic enhancement of poor-quality scans</b>, with neural-network restoration;</li>
-  <li><b>a cleaner MusicXML export</b> that imports well into Dorico, MuseScore and Sibelius;</li>
-  <li><b>a full score rebuilt from separate parts</b>, or the parts used to check the reading of the full score;</li>
-  <li><b>automatic splitting of instruments written on one staff</b> (two flutes, horns 1-2).</li>
-</ul>
-
-<h2>Two recognition engines combined</h2>
-<p>The <b>PartiScan engine</b> understands the page: systems, staves, instrument names, measures, dynamics, hairpins, articulations, slurs, tremolos, percussion and text. <a href="https://github.com/liebharc/homr">HOMR</a>, one of the best open-source OMR engines, reads the notes of each staff with a transformer neural network. PartiScan keeps the structure of the full score, lets HOMR read the notes, applies musical rules to the result and flags doubtful measures for review.</p>
-<figure>
-  <img src="manual/images/engines_homr_ps.png" alt="Diagram of the HOMR/PS recognition combining the PartiScan engine and HOMR" loading="lazy">
-</figure>
-
-<h2>Four steps from scan to MusicXML</h2>
 <div class="cards">
-  <div class="card"><b>1. Source</b><span>Page preparation: cropping, deskewing, cleaning.</span></div>
-  <div class="card"><b>2. Recognition</b><span>Each staff is assigned to its instrument from the names on the page.</span></div>
-  <div class="card"><b>3. Corrections</b><span>Original and recognised score side by side; doubtful measures in red.</span></div>
-  <div class="card"><b>4. Export</b><span>MusicXML or MIDI, full score or parts, for Dorico, MuseScore, Sibelius.</span></div>
+  <div class="card"><b>Made for full scores</b><span>Reads complete orchestral scores, even when empty staves are hidden or several players share a staff. Each staff is matched to its instrument from the names on the page.</span></div>
+  <div class="card"><b>Correct with the original in view</b><span>The original page and the recognised score are shown together at the same zoom. Doubtful measures are highlighted in red and listed, so you go straight to what needs checking.</span></div>
+  <div class="card"><b>Fewer errors to fix</b><span>Recognition is checked against musical rules: instrument ranges, playing techniques, repeated patterns, accidentals, consistency between parts.</span></div>
+  <div class="card"><b>More than notes</b><span>Dynamics, hairpins, articulations, slurs, tremolos, grace notes, voltas, percussion notation and lyrics are recognised too.</span></div>
+  <div class="card"><b>Your shortcuts, your habits</b><span>A modern music editor with keyboard layouts inspired by Dorico and MuseScore, all customisable.</span></div>
+  <div class="card"><b>Clean export in one click</b><span>A MusicXML export that imports well into Dorico, MuseScore and Sibelius, opened directly in your notation software. MIDI export too.</span></div>
+  <div class="card"><b>Rescues poor scans</b><span>Old, skewed or faded pages are cleaned and restored automatically before reading.</span></div>
+  <div class="card"><b>Free and private</b><span>Free, open source, no account and no installation. Everything stays on your computer: nothing is sent over the Internet.</span></div>
 </div>
-<figure>
-  <img src="manual/images/corrections.jpg" alt="Corrections mode: original page and recognised score side by side" loading="lazy">
-  <figcaption>Corrections mode: the original and the recognised score side by side.</figcaption>
-</figure>
-<figure>
-  <img src="manual/images/vue_ensemble.jpg" alt="Overview of an orchestral full score, system by system, with anomalies to check" loading="lazy">
-  <figcaption>Overview of the full score, system by system, with the anomalies to check.</figcaption>
-</figure>
-<figure>
-  <img src="manual/images/export.jpg" alt="Export mode: MusicXML or MIDI, full score or parts" loading="lazy">
-  <figcaption>Export to MusicXML or MIDI, as a full score or by part.</figcaption>
-</figure>
+
+<h2>Who is it for?</h2>
+<div class="cards">
+  <div class="card"><b>Arrangers and orchestrators</b><span>Bring an existing full score into your notation software to arrange, re-orchestrate or adapt it, instead of copying it note by note.</span></div>
+  <div class="card"><b>Conductors and orchestra librarians</b><span>Rebuild a full score from the separate parts when only the parts exist, or extract parts from a full score. Split shared staves (two flutes, horns 1-2) automatically.</span></div>
+  <div class="card"><b>Bands and ensembles</b><span>Extract just the instruments you need, transpose, and print clean new parts adapted to your group.</span></div>
+  <div class="card"><b>Choirs and singers</b><span>Lyrics are recognised with the notes, so vocal scores come out ready to edit and play back.</span></div>
+  <div class="card"><b>Teachers, students and researchers</b><span>Turn public-domain scores (IMSLP and old editions) into digital scores to study, analyse or listen to.</span></div>
+  <div class="card"><b>PhotoScore users</b><span>The same open, read, correct workflow, with a modern editor and better handling of full scores.</span></div>
+</div>
+
+<h2>From scan to score in four steps</h2>
+<h3>1. Source</h3>
+<p>Open a PDF, images or a screenshot. Pages are cropped, deskewed and cleaned before reading.</p>
+<figure><img src="manual/images/source.jpg" width="1600" height="959" alt="Source mode: page preparation before and after" loading="lazy"></figure>
+<h3>2. Recognition</h3>
+<p>Each staff read is assigned to its instrument. The overview shows every instrument system by system, with the anomalies to check.</p>
+<figure><img src="manual/images/vue_ensemble.jpg" width="1600" height="959" alt="Overview of a recognised orchestral full score, system by system" loading="lazy"></figure>
+<h3>3. Corrections</h3>
+<p>Correct with the mouse or the keyboard, the original page above the recognised score. Doubtful measures are flagged in red with the kind of error.</p>
+<figure><img src="manual/images/corrections.jpg" width="1600" height="959" alt="Corrections mode: original page and recognised score side by side" loading="lazy"></figure>
+<h3>4. Export</h3>
+<p>Send the full score or each part to Dorico, MuseScore or Sibelius, as MusicXML or MIDI.</p>
+<figure><img src="manual/images/export.jpg" width="1600" height="959" alt="Export mode: MusicXML or MIDI, full score or parts" loading="lazy"></figure>
 
 <h2>Free and open source</h2>
-<p>PartiScan is free software under the AGPL-3.0 licence. Your feedback is welcome in the project's <a href="https://github.com/flog426369/PartiScan/discussions">Discussions</a> and <a href="https://github.com/flog426369/PartiScan/issues">Issues</a>. The full user manual is available in <a href="manual/index.en.html">English</a>, <a href="manual/index.html">French</a>, <a href="manual/index.de.html">German</a> and <a href="manual/index.es.html">Spanish</a>.</p>
+<p>PartiScan is free software under the AGPL-3.0 licence, made by an arranger and conductor for his own scores and shared with everyone. Your feedback is welcome in the project's <a href="https://github.com/flog426369/PartiScan/discussions">Discussions</a> and <a href="https://github.com/flog426369/PartiScan/issues">Issues</a>. The full user manual is available in <a href="manual/index.en.html">English</a>, <a href="manual/index.html">French</a>, <a href="manual/index.de.html">German</a> and <a href="manual/index.es.html">Spanish</a>.</p>
 <div class="btns" style="margin-top:24px">
   <a class="btn primary" href="https://github.com/flog426369/PartiScan/releases/latest">Download PartiScan</a>
 </div>
