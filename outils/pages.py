@@ -71,7 +71,7 @@ TEXTES = {
    ("corrections", "3. Corrections", "Original above, recognised score below. Doubtful measures in red, one click away."),
    ("export", "4. Export", "Full score or parts, to Dorico, MuseScore, Sibelius, MusicXML or MIDI."),
   ],
-  "k3": "Who is it for", "h2c": "Made for musicians who work with real scores",
+  "k3": "Who is it for", "h2c": "For every kind of score, from the simplest to complex orchestral full scores",
   "uses": [
    ("Arrangers and orchestrators", "Bring an existing full score into your notation software to arrange or re-orchestrate it, instead of copying it note by note."),
    ("Conductors and librarians", "Rebuild a full score from the separate parts, extract parts from a full score, split shared staves automatically."),
@@ -161,7 +161,7 @@ TEXTES = {
    ("corrections", "3. Corrections", "L'original en haut, la partition reconnue en bas. Les mesures douteuses en rouge, à un clic."),
    ("export", "4. Export", "Conducteur ou parties, vers Dorico, MuseScore, Sibelius, en MusicXML ou en MIDI."),
   ],
-  "k3": "Pour qui", "h2c": "Pour les musiciens qui travaillent sur de vraies partitions",
+  "k3": "Pour qui", "h2c": "Pour tout type de partitions, de la plus simple aux conducteurs d'orchestre complexes",
   "uses": [
    ("Arrangeurs et orchestrateurs", "Importez un conducteur existant dans votre logiciel pour l'arranger ou le réorchestrer, au lieu de le recopier note à note."),
    ("Chefs et bibliothécaires", "Reconstituez un conducteur à partir des parties, tirez les parties d'un conducteur, séparez automatiquement les portées partagées."),
