@@ -3,7 +3,7 @@ instruments) and confirmation when starting the recognition of a part."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
                                QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from .. import dictionaries as dic
@@ -118,7 +118,7 @@ class InstrumentRulesDialog(QDialog):
         rl.setSpacing(10)
         hrow = QHBoxLayout()
         self.title = QLabel("")
-        self.title.setStyleSheet("font-size:22px;font-weight:700;")
+        self.title.setStyleSheet("font-size:20px;font-weight:700;")
         hrow.addWidget(self.title)
         self.badge = QLabel("Modifié")
         self.badge.setStyleSheet(f"background:{self._acc};color:white;border-radius:9px;padding:2px 10px;"
@@ -326,78 +326,3 @@ class InstrumentRulesDialog(QDialog):
         for name, e in self.entries.items():
             out.set_allowed(name, set(self.state[name]), default_allowed(e))
         return out
-
-
-def ask_objects(parent, part_name: str, rules: Rules, staves: int | None = None):
-    """Separate part, when starting the recognition: instrument and objects to recognise.
-    Returns (objects, entry, remember, do not ask again, one line, staves per system) or None
-    (cancelled). staves: number of staves per system detected (first reading); the window then
-    also offers to switch to a full score, and returns "score" if chosen."""
-    instruments = dic.load().get("instruments", [])
-    entry, _, _ = dic.match_instrument(part_name or "", instruments) if part_name else (None, "", [])
-    dlg = QDialog(parent)
-    dlg.setWindowTitle("Objets à reconnaître")
-    form = QFormLayout(dlg)
-    lab = QLabel(f"Partie séparée{' : « ' + part_name + ' »' if part_name else ''}. Choisissez l'instrument "
-                 "et les objets à reconnaître (les autres sont ignorés : ils ne produiraient que des erreurs).")
-    lab.setWordWrap(True)
-    form.addRow(lab)
-    from .instrument_picker import InstrumentCombo
-    combo = InstrumentCombo()
-    combo.addItem("(" + tr("instrument non identifié") + ")", None)
-    for ins in instruments:
-        combo.addItem(f"{ui_name(ins['name'])}  ({ui_family(ins.get('family', ''))})", ins["name"])
-    if entry is not None:
-        combo.setCurrentIndex(max(0, combo.findData(entry["name"])))
-    form.addRow("Instrument :", combo)
-    boxes = {}
-    for key, lbl in OBJECTS:
-        cb = QCheckBox(lbl)
-        boxes[key] = cb
-        form.addRow(cb)
-
-    def entry_of():
-        name = combo.currentData()
-        return next((i for i in instruments if i["name"] == name), None)
-
-    def refresh():
-        allowed = rules.allowed(entry_of())
-        for key, cb in boxes.items():
-            cb.setChecked(key in allowed)
-    combo.currentIndexChanged.connect(lambda _i: (refresh(), one_line.setChecked(bool(rules.one_line_default(entry_of())))))
-    refresh()
-    one_line = QCheckBox("Portée de percussion à une ligne")
-    one_line.setToolTip("Une seule ligne par portée (triangle, caisse claire, grosse caisse…) : les portées "
-                        "sont cherchées comme des lignes isolées.")
-    one_line.setChecked(bool(rules.one_line_default(entry)))
-    form.addRow(one_line)
-    remember = QCheckBox("Mémoriser ce choix pour cet instrument")
-    form.addRow(remember)
-    noask = QCheckBox("Ne plus demander (réglages par instrument : Reconnaissance ▸ Objets reconnus par instrument)")
-    form.addRow(noask)
-    spin = None
-    if staves is not None:
-        from PySide6.QtWidgets import QSpinBox
-        spin = QSpinBox()
-        spin.setRange(1, 4)
-        spin.setValue(max(1, min(4, int(staves or 1))))
-        spin.setToolTip("1 pour la plupart des instruments ; 2 pour piano, harpe, orgue manuel…")
-        form.addRow("Portées de l'instrument par système :", spin)
-    bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-    bb.button(QDialogButtonBox.Ok).setText("Lancer la reconnaissance")
-    bb.accepted.connect(dlg.accept)
-    bb.rejected.connect(dlg.reject)
-    if staves is not None:
-        # wrong detection: the score has several instruments
-        sb = bb.addButton("Plusieurs instruments (conducteur)…", QDialogButtonBox.ActionRole)
-        sb.setToolTip("Ouvre le choix du type de partition et des instruments du conducteur.")
-        sb.clicked.connect(lambda: dlg.done(2))
-    form.addRow(bb)
-    res = dlg.exec()
-    if res == 2:
-        return "score"
-    if res != QDialog.Accepted:
-        return None
-    allowed = {k for k, cb in boxes.items() if cb.isChecked()}
-    return (allowed, entry_of(), remember.isChecked(), noask.isChecked(), one_line.isChecked(),
-            spin.value() if spin is not None else None)

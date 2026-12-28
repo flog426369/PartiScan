@@ -122,11 +122,9 @@ def guess_clefs(binary: np.ndarray, ps, idxs: list) -> dict:
 def _nd():
     """scipy.ndimage if installed, otherwise OpenCV equivalents (scipy is not a dependency of
     PartiScan: score type detection used to crash without it)."""
-    import os
     try:
-        if not os.environ.get("PS_NOSCIPY"):
-            from scipy import ndimage
-            return ndimage
+        from scipy import ndimage
+        return ndimage
     except ImportError:
         pass
     import cv2

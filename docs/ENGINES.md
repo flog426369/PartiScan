@@ -3,13 +3,13 @@
 PartiScan uses two optical music recognition engines that do different jobs:
 
 - **PartiScan engine** (`partiscan/omr/`): understands the page. It finds systems and staves, reads instrument names, assigns each staff to its part (also when the engraver hides empty staves), cuts measures, and recognizes everything HOMR does not: dynamics, hairpins, articulations, slurs, tremolos, percussion, text.
-- **[HOMR](https://github.com/liebharc/homr)** 0.7.1 (`partiscan/omr/homr/`, AGPL-3.0, ONNX models in `partiscan/omr/homr/transformer/`): reads one staff like a sentence. Its transformer network writes the sequence of notes (pitch, duration, accidental), taking into account what it has already written. It is very good at reading a single staff, including old or damaged engravings, but HOMR is not optimized for reading orchestral full scores.
+- **[HOMR](https://github.com/liebharc/homr)** 1.0.0 (`partiscan/omr/homr/`, AGPL-3.0, ONNX models in `partiscan/omr/homr/transformer/`): reads one staff like a sentence. Its transformer network writes the sequence of notes (pitch, duration, accidental), taking into account what it has already written. It is very good at reading a single staff, including old or damaged engravings, but HOMR is not optimized for reading orchestral full scores.
 
 PartiScan therefore always keeps its own structure (systems, parts, measures) and uses HOMR as a staff reader. The glue code is `partiscan/omr/homr_reader.py`.
 
 ## The three engine settings
 
-The engine is chosen on the home screen, in *Recognition ▸ Engine*, or in *Preferences ▸ Recognition* (`ENGINE_CHOICES` in `partiscan/gui/main_window.py`).
+PartiScan always reads with HOMR/PS. The two other settings are for tests: they are offered in debug mode only (hold Ctrl while PartiScan starts, or set `PS_DEBUG=1`), on the Home screen and in the *Recognition* menu (`ENGINE_CHOICES` in `partiscan/gui/main_window.py`).
 
 | Setting | Key | `homr_reader` flags | Use for |
 |---|---|---|---|
@@ -25,7 +25,8 @@ If the HOMR models are missing (`homr_reader.models_present()`), only *PS only* 
 
 After PartiScan has read and assembled the pages, `homr_reader.reread_bad_measures(project, pages, everything=True)` runs:
 
-1. **Every staff line** (one staff of one system) is cropped, neighbouring staves erased, and read by HOMR (`_line_crop`, `_read_line`; grand staves through `_read_grand`). One-line percussion staves and multi-measure rests are skipped.
+1. **Every staff line** (one staff of one system) is cropped, neighbouring staves erased, and read by HOMR (`_line_crop`, `_read_line`). One-line percussion staves and multi-measure rests are skipped.
+   - The two staves of a keyboard or a harp are also read in one image (`_grand_jobs`, `grand_staff.two_lines`): when the hands alternate under a common beam, only this reading knows when each chord is played. Its measures are taken where they have the exact length and agree with the place of the chords on the page (`grand_staff.solve_measure`); a staff that is silent while the other hand plays gets hidden rests.
 2. HOMR's symbols are split into measures (`_syms_to_measures`). **If HOMR finds the same number of measures as PartiScan on that line**, every measure of the line is replaced by HOMR's, correct or not. Positions on the original, lyrics and beams are carried over (`_give_positions`, `_give_lyrics`, `give_beams`), as are the dynamics, articulations and slurs that PartiScan attached to the measure.
 3. **Otherwise the line keeps PartiScan's reading**, and the line is remembered as "split".
 4. **System rescue** (`_take_homr_measures`): for a system where PartiScan cut the measures differently from HOMR (missed or extra barline), HOMR's barlines and notes are adopted only if *every* staff of the system has a HOMR reading with the same number of measures, each of the right length (`_homr_measure_ok`). Markings, repeats and positions are carried over. Otherwise the system is flagged as to be checked.

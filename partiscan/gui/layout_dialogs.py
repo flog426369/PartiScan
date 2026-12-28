@@ -6,11 +6,13 @@ import copy
 
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout,
-                               QHeaderView, QLabel, QMessageBox, QPushButton, QRadioButton, QSpinBox, QTableWidget,
-                               QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+                               QHeaderView, QLabel, QMessageBox, QPushButton, QRadioButton, QSpinBox, QStyledItemDelegate,
+                               QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import dictionaries as dic
+from ..i18n import tr
 from ..layout import PartSpec
+from .ask import ask
 
 INTERVAL_NAMES = {0: "unisson", 1: "2de mineure", 2: "2de majeure", 3: "3ce mineure", 4: "3ce majeure",
                   5: "4te juste", 6: "triton", 7: "5te juste", 8: "6te mineure", 9: "6te majeure",
@@ -108,14 +110,14 @@ class InstrumentsDialog(QDialog):
                                   "(crochet de reprise, hampe) en relie deux. Avec 2 portées ou plus, chaque "
                                   "portée devient une partie (main droite, main gauche…).")
         self.staves_note.setWordWrap(True)
-        self.staves_note.setStyleSheet("color:#555; margin-left:24px;")
+        self.staves_note.setStyleSheet("color:palette(placeholder-text); margin-left:24px;")
         lay.addWidget(self.staves_note)
         lay.addWidget(self.rb_score)
         self.note = QLabel("Les armures de chaque portée sont recalculées d'après la tonalité des instruments "
                            "(ex. : concert en Si♭ majeur → clarinette en Si♭ en Do majeur, saxophone alto en "
                            "Sol majeur, cor en Fa en Fa majeur).")
         self.note.setWordWrap(True)
-        self.note.setStyleSheet("color:#555;")
+        self.note.setStyleSheet("color:palette(placeholder-text);")
         lay.addWidget(self.note)
         self.table = QTableWidget(0, len(self.COLS))
         self.table.setHorizontalHeaderLabels(self.COLS)
@@ -293,8 +295,8 @@ class InstrumentsDialog(QDialog):
 # ---------------------------------------------------------------- dictionnaires
 COLUMNS = {
     "dynamics": [("", "Nuance")],
-    "dynamic_words": [("term", "Terme"), ("type", "Effet (crescendo / diminuendo)")],
-    "tempos": [("term", "Terme"), ("lang", "Langue (it, fr, de, en)"), ("type", "Type (relative / gradual)"),
+    "dynamic_words": [("term", "Terme"), ("type", "Effet")],
+    "tempos": [("term", "Terme"), ("lang", "Langue"), ("type", "Type"),
                ("bpm", "Tempo indicatif (♩/min)")],
     "techniques": [("term", "Terme"), ("lang", "Langue")],
     "texts": [("term", "Texte")],
@@ -304,13 +306,54 @@ COLUMNS = {
 HELP = {
     "dynamics": "Seules ces nuances sont reconnues (signes de nuance des polices musicales ou lettres isolées).",
     "dynamic_words": "Mots de nuance reconnus dans le texte de la partition.",
-    "tempos": "Indications de tempo reconnues. « relative » : mouvement (Allegro, Lent) ; « gradual » : "
-              "changement graduel (rit., accel.). Le tempo indicatif est exporté pour la lecture MIDI.",
+    "tempos": "Indications de tempo reconnues. Indication de tempo : Allegro, Lent… ; changement graduel : rit., accel. "
+              "Le tempo indicatif est exporté pour la lecture MIDI.",
     "techniques": "Techniques de jeu reconnues (pizz., arco, sourdine…).",
     "texts": "Textes libres reconnus (Solo, Tutti…).",
-    "instruments": "Instruments proposés pour les conducteurs. La tonalité est celle de l'instrument "
-                   "(Bb, F, Eb…) ; l'octave ajoute un décalage (ex. : saxophone ténor : Bb, -1).",
+    "instruments": "Instruments proposés pour les conducteurs. La tonalité est celle de l'instrument ; "
+                   "l'octave ajoute un décalage (ex. : saxophone ténor : Si♭, -1).",
 }
+
+
+def dictionary_choices(key: str) -> dict:
+    """{value of the file: text shown} of a column with a fixed list of values ({}: free text)."""
+    if key == "lang":
+        got = {"it": "Italien", "fr": "Français", "de": "Allemand", "en": "Anglais", "": ""}
+    elif key == "type":
+        got = {"relative": "Indication de tempo", "gradual": "Changement graduel"}
+    elif key == "effect":
+        got = {"crescendo": "Crescendo", "diminuendo": "Diminuendo"}
+    elif key == "family":
+        got = dic.FAMILY_LABELS
+    elif key == "key":
+        from ..i18n_instruments import ui_key
+        return {k: ui_key(k) for k in dic.TRANSPOSING_KEYS}
+    else:
+        return {}
+    return {k: tr(v) for k, v in got.items()}
+
+
+class _ChoiceDelegate(QStyledItemDelegate):
+    """Cell of a column with a fixed list of values: its texts in a list, the value of the file kept as data."""
+
+    def __init__(self, choices: dict, parent=None):
+        super().__init__(parent)
+        self.choices = choices
+
+    def createEditor(self, parent, _option, _index):  # noqa: N802
+        cb = QComboBox(parent)
+        for value, text in self.choices.items():
+            cb.addItem(text, value)
+        cb.activated.connect(lambda _i: (self.commitData.emit(cb), self.closeEditor.emit(cb)))
+        return cb
+
+    def setEditorData(self, cb, index):  # noqa: N802
+        cb.setCurrentIndex(max(0, cb.findData(index.data(Qt.UserRole))))
+
+    def setModelData(self, cb, model, index):  # noqa: N802
+        model.setData(index, cb.currentText(), Qt.EditRole)
+        model.setData(index, cb.currentData(), Qt.UserRole)
+        model.setData(index, cb.currentText(), Qt.UserRole + 1)
 
 
 class DictionariesDialog(QDialog):
@@ -321,10 +364,9 @@ class DictionariesDialog(QDialog):
         self.data = copy.deepcopy(dic.load())
         lay = QVBoxLayout(self)
         intro = QLabel("La reconnaissance des indications se limite aux termes de ces listes. "
-                       "Les modifications sont enregistrées dans votre profil :<br><code>"
-                       f"{dic.user_file()}</code>")
+                       "Les modifications sont enregistrées dans votre profil.")
         intro.setWordWrap(True)
-        intro.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        intro.setToolTip(dic.user_file())
         lay.addWidget(intro)
         self.tabs = QTabWidget()
         self.tables = {}
@@ -333,7 +375,7 @@ class DictionariesDialog(QDialog):
             v = QVBoxLayout(w)
             h = QLabel(HELP[cat])
             h.setWordWrap(True)
-            h.setStyleSheet("color:#555;")
+            h.setStyleSheet("color:palette(placeholder-text);")
             v.addWidget(h)
             t = QTableWidget(0, len(cols))
             t.setHorizontalHeaderLabels([c[1] for c in cols])
@@ -349,6 +391,10 @@ class DictionariesDialog(QDialog):
             hb.addWidget(b2)
             hb.addStretch(1)
             v.addLayout(hb)
+            for c, (key, _) in enumerate(cols):
+                choices = self._choices(cat, key)
+                if choices:
+                    t.setItemDelegateForColumn(c, _ChoiceDelegate(choices, t))
             self.tables[cat] = t
             self.tabs.addTab(w, dic.CATEGORY_LABELS[cat])
             self._fill(cat)
@@ -360,6 +406,29 @@ class DictionariesDialog(QDialog):
         bb.rejected.connect(self.reject)
         bb.button(QDialogButtonBox.RestoreDefaults).clicked.connect(self._defaults)
         lay.addWidget(bb)
+
+    @staticmethod
+    def _choices(cat: str, key: str) -> dict:
+        return dictionary_choices("effect" if (cat, key) == ("dynamic_words", "type") else key)
+
+    def _cell(self, cat: str, key: str, val) -> QTableWidgetItem:
+        """Cell of a value of the file: the text shown, and the value as data where they differ."""
+        text = self._choices(cat, key).get(val, val)
+        if (cat, key) == ("instruments", "name"):
+            from ..i18n_instruments import ui_name
+            text = ui_name(val)
+        it = QTableWidgetItem(str(text))
+        it.setData(Qt.UserRole, val)
+        it.setData(Qt.UserRole + 1, str(text))
+        return it
+
+    @staticmethod
+    def _value(it) -> str:
+        """Value of the file of a cell: the one it was filled with, unless its text was typed since."""
+        if it is None:
+            return ""
+        text, val = it.text().strip(), it.data(Qt.UserRole)
+        return str(val) if val is not None and text == (it.data(Qt.UserRole + 1) or "").strip() else text
 
     def _fill(self, cat):
         t = self.tables[cat]
@@ -376,7 +445,7 @@ class DictionariesDialog(QDialog):
                     val = item.get(key, "")
                     if isinstance(val, list):
                         val = "; ".join(val)
-                t.setItem(r, c, QTableWidgetItem(str(val)))
+                t.setItem(r, c, self._cell(cat, key, val))
         t.resizeColumnsToContents()
         t.horizontalHeader().setStretchLastSection(True)
 
@@ -393,7 +462,7 @@ class DictionariesDialog(QDialog):
             t.removeRow(r)
 
     def _defaults(self):
-        if QMessageBox.question(self, "Dictionnaires", "Revenir aux valeurs par défaut (toutes les listes) ?") \
+        if ask(self, "Dictionnaires", "Revenir aux valeurs par défaut (toutes les listes) ?", yes="Rétablir les valeurs par défaut", no="Annuler", danger=True) \
                 != QMessageBox.Yes:
             return
         self.data = dic.defaults()
@@ -406,7 +475,7 @@ class DictionariesDialog(QDialog):
             t = self.tables[cat]
             rows = []
             for r in range(t.rowCount()):
-                vals = [(t.item(r, c).text().strip() if t.item(r, c) else "") for c in range(len(cols))]
+                vals = [self._value(t.item(r, c)) for c in range(len(cols))]
                 if not vals[0]:
                     continue
                 if not cols[0][0]:

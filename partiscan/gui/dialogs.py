@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QSpinBox,
                                QVBoxLayout)
 
-from ..model import Clef
+from ..model import FREE_TIME, Clef, is_free
 
 CLEFS = [("Sol", Clef("G", 2)), ("Sol 8vb (ténor)", Clef("G", 2, -1)), ("Fa 4e ligne", Clef("F", 4)),
          ("Fa 3e ligne", Clef("F", 3)), ("Ut 3e ligne (alto)", Clef("C", 3)), ("Ut 4e ligne (ténor)", Clef("C", 4)),
@@ -69,6 +69,14 @@ def ask_time(parent, current=(4, 4), pickup=None, pickup_note: str = ""):
     bt.setCurrentText(str(current[1]))
     form.addRow("Nombre de temps :", b)
     form.addRow("Unité :", bt)
+    free = QCheckBox("X : mesures de longueur libre, jusqu'au chiffrage suivant")
+    free.setToolTip("Cadence, récitatif… : ces mesures n'ont plus de longueur prévue. Une voix plus courte que les "
+                    "autres y reste signalée.")
+    free.toggled.connect(lambda on: (b.setEnabled(not on), bt.setEnabled(not on)))
+    free.setChecked(is_free(current))
+    if is_free(current):
+        b.setValue(4)
+    form.addRow(free)
     pk = None
     if pickup is not None:
         from PySide6.QtWidgets import QLabel
@@ -78,13 +86,12 @@ def ask_time(parent, current=(4, 4), pickup=None, pickup_note: str = ""):
         if pickup_note:
             lab = QLabel(pickup_note)
             lab.setWordWrap(True)
-            lab.setStyleSheet("color:#555;")
+            lab.setStyleSheet("color:palette(placeholder-text);")
             form.addRow(lab)
     form.addRow(_buttons(dlg))
     if dlg.exec() == QDialog.Accepted:
-        if pk is not None:
-            return b.value(), bt.currentData(), pk.isChecked()
-        return b.value(), bt.currentData()
+        t = FREE_TIME if free.isChecked() else (b.value(), bt.currentData())
+        return (*t, pk.isChecked()) if pk is not None else t
     return None
 
 
@@ -203,15 +210,23 @@ def ask_transpose(parent, part_names: list[str], selection: bool = False, start_
 
 
 PROJECT_TYPES = (
-    ("part", "Une partie", "Un seul instrument (une ou plusieurs portées : flûte, piano…)."),
-    ("parts", "Plusieurs parties à la suite", "Un document qui enchaîne les parties séparées de plusieurs "
-                                              "instruments (flûte, puis clarinette, puis trompette…)."),
-    ("score", "Conducteur / partition multi-instruments", "Tous les instruments sur chaque système."),
-    ("score_parts", "Conducteur + parties", "Le conducteur suivi des parties séparées (même document, ou "
-                                            "parties ajoutées par Ouvrir ▸ « Ajouter comme parties séparées ») : "
-                                            "les parties sont lues pour corriger le conducteur, qui seul est "
-                                            "corrigé et exporté."),
+    ("part", "Une partie", "Un seul instrument, sur une ou plusieurs portées (flûte, piano…)."),
+    ("score", "Un conducteur ou une partition multi-instruments", "Tous les instruments sur chaque système."),
+    ("parts", "Un conducteur reconstitué depuis des parties",
+     "Les parties séparées sont réunies, mesure par mesure, en un conducteur."),
+    ("score_parts", "Un conducteur amélioré avec des parties",
+     "Les parties séparées corrigent la lecture du conducteur, seul corrigé et exporté."),
 )
+BETA_TYPES = ("parts", "score_parts")
+
+
+def project_type_label(key: str) -> str:
+    """Name of a project type, with "(beta)" for the types still in test (translated)."""
+    from ..i18n import tr as _tr_
+    label = next((lb for k, lb, _ in PROJECT_TYPES if k == key), "")
+    if not label:
+        return ""
+    return _tr_(label) + (" (beta)" if key in BETA_TYPES else "")
 
 
 def ask_info(parent, score, project_type: str = "", detected: str = "", note: str = ""):
@@ -220,7 +235,7 @@ def ask_info(parent, score, project_type: str = "", detected: str = "", note: st
     Returns ({field: text}, type) or None."""
     from PySide6.QtWidgets import QButtonGroup, QGroupBox, QLabel, QRadioButton, QVBoxLayout
     dlg = QDialog(parent)
-    dlg.setWindowTitle("Informations du projet")
+    dlg.setWindowTitle("Informations sur la partition")
     outer = QVBoxLayout(dlg)
     if note:
         n = QLabel(note)
@@ -242,8 +257,8 @@ def ask_info(parent, score, project_type: str = "", detected: str = "", note: st
     radios = {}
     cur = project_type or detected or "part"
     read = bool(score.parts)
-    for key, label, tip in PROJECT_TYPES:
-        rb = QRadioButton(label + ("   (détecté)" if key == detected else ""))
+    for key, _label, tip in PROJECT_TYPES:
+        rb = QRadioButton(project_type_label(key) + ("   (détecté)" if key == detected else ""))
         rb.setToolTip(tip)
         rb.setChecked(key == cur)
         rb.setEnabled(not read)
@@ -254,21 +269,9 @@ def ask_info(parent, score, project_type: str = "", detected: str = "", note: st
         d.setWordWrap(True)
         d.setStyleSheet("color:gray;margin-left:24px;font-size:12px;")
         bl.addWidget(d)
-        if key == "parts":
-            from PySide6.QtWidgets import QCheckBox
-            rebuild = QCheckBox("Reconstituer le conducteur à partir des parties")
-            rebuild.setToolTip("Une fois lues, les parties sont réunies en un conducteur affiché en continu "
-                               "(défilement horizontal, sans pages) ; un clic sur une note montre la page de sa "
-                               "partie. Sans cette option, chaque partie s'affiche seule.")
-            rebuild.setChecked(bool(getattr(score, "rebuild_conductor", False)))
-            rebuild.setStyleSheet("margin-left:24px;")
-            rebuild.setEnabled(cur == "parts")
-            rb.toggled.connect(rebuild.setEnabled)
-            bl.addWidget(rebuild)
-            dlg._rebuild = rebuild
     if read:
-        t = QLabel("Partition lue : le type ne change qu'en relisant tout (mode 2. Reconnaissance ▸ Lire ▾ ▸ "
-                   "Tout relire depuis le début).")
+        t = QLabel("Partition lue : le type ne change qu'en relisant tout (mode 2. Reconnaissance ▸ "
+                   "Relire toute la partition…, puis Tout recommencer).")
         t.setWordWrap(True)
         t.setStyleSheet("color:gray;")
         bl.addWidget(t)
@@ -277,8 +280,6 @@ def ask_info(parent, score, project_type: str = "", detected: str = "", note: st
     if dlg.exec() == QDialog.Accepted:
         ptype = next((k for k, rb in radios.items() if rb.isChecked()), cur)
         out = {k: v.text().strip() for k, v in fields.items()}
-        if ptype == "parts" and getattr(dlg, "_rebuild", None) is not None:
-            out["rebuild_conductor"] = dlg._rebuild.isChecked()
         return out, ptype
     return None
 
@@ -313,10 +314,11 @@ def _pick_tone(parent, key: str = "F", octave: int = 0):
     return ton.currentData() or "C", octv.value()
 
 
-def ask_tone(parent, tones: list, current: dict, always_no_key: bool = False):
+def ask_tone(parent, tones: list, current: dict, always_no_key: bool = False, chosen: dict | None = None):
     """Change of key of the instrument at the selected measure: one of the keys of the instrument
-    (or another one), written with or without a key signature. tones: [{"key", "octave",
-    "no_key"}] (the starting key first). Returns (key, octave, no_key) or None."""
+    (or another one). tones: [{"key", "octave",
+    "no_key"}] (the starting key first). chosen: key of the change being edited. Returns (key, octave, None) or None: being written with or
+    without a key signature is set for the whole instrument, in the Instrument window."""
     from PySide6.QtWidgets import QComboBox, QLabel, QPushButton
     dlg = QDialog(parent)
     dlg.setWindowTitle("Changement de ton d'instrument")
@@ -343,27 +345,20 @@ def ask_tone(parent, tones: list, current: dict, always_no_key: bool = False):
     fill()
     cur = next((k for k, t in enumerate(items) if t["key"] == current.get("key")
                 and int(t["octave"]) == int(current.get("octave", 0))), 0)
-    # proposed: the next key after the one in force
-    box.setCurrentIndex((cur + 1) % len(items) if len(items) > 1 else 0)
+    # proposed: the key of the change edited, otherwise the next key after the one in force
+    now = next((k for k, t in enumerate(items) if chosen and t["key"] == chosen.get("key")
+                and int(t["octave"]) == int(chosen.get("octave", 0))), None)
+    box.setCurrentIndex(now if now is not None else (cur + 1) % len(items) if len(items) > 1 else 0)
     form.addRow("Ton :", box)
     other = QPushButton("Autre ton…")
     form.addRow("", other)
-    nk = QCheckBox("Écrit sans armure (altérations devant les notes)")
-    nk.setToolTip("Cors et trompettes naturels : souvent écrits sans altération à la clé, selon le contexte. "
-                  "Le réglage vaut pour ce ton dans toute la pièce.")
-    form.addRow("", nk)
-
     if always_no_key:
-        # instrument always written without a key signature (Instrument window)
-        nk.setChecked(True)
-        nk.setEnabled(False)
+        note = QLabel("L'instrument est écrit sans armure dans toute la pièce (fenêtre Instrument).")
+        note.setWordWrap(True)
+        form.addRow("", note)
 
     def sync(_=None):
-        k = box.currentData()
-        if k is not None and 0 <= k < len(items) and not always_no_key:
-            nk.setChecked(bool(items[k].get("no_key")))
-    box.currentIndexChanged.connect(sync)
-    sync()
+        pass
 
     def add_other():
         r = _pick_tone(dlg)
@@ -381,162 +376,15 @@ def ask_tone(parent, tones: list, current: dict, always_no_key: bool = False):
     if dlg.exec() != QDialog.Accepted:
         return None
     t = items[box.currentData() or 0]
-    return t["key"], int(t["octave"]), (None if always_no_key else nk.isChecked())
+    return t["key"], int(t["octave"]), None   # (with or without a key signature: Instrument window, global)
 
 
 def ask_part(parent, name: str, chromatic: int, diatonic: int, label: str = "", tones: list | None = None,
-             no_key: bool = False):
-    """Instrument of a staff: displayed name, dictionary instrument (which gives the
-    transposition), key and octave, a free label (opera character…), the keys of the instrument in
-    the piece (natural horns…) and whether it is always written without a key signature. Returns
-    (name, semitones, steps, label, tones, no_key) or None."""
-    from PySide6.QtWidgets import QComboBox, QLabel, QSpinBox
-    from .. import dictionaries as dic
-    from .layout_dialogs import describe_transposition
-    dlg = QDialog(parent)
-    dlg.setWindowTitle("Instrument")
-    form = QFormLayout(dlg)
-    le = QLineEdit(name)
-    le.setMinimumWidth(300)
-    form.addRow("Nom affiché :", le)
-    lab = QLineEdit(label or "")
-    lab.setPlaceholderText("vide : nom de l'instrument")
-    lab.setToolTip("Libellé affiché devant la portée et exporté à la place du nom de l'instrument "
-                   "(personnage d'opéra, rôle, soliste…). L'instrument reste celui du nom ci-dessus "
-                   "(transposition, tessiture, règles).")
-    form.addRow("Libellé personnalisé :", lab)
-    instruments = dic.load().get("instruments", [])
-    from .instrument_picker import InstrumentCombo
-    ins_box = InstrumentCombo()
-    ins_box.addItem("(inchangé)", None)
-    from ..i18n_instruments import ui_key, ui_name
-    for ins in instruments:
-        ins_box.addItem(ui_name(ins["name"]), ins)   # data: the dictionary entry
-    form.addRow("Instrument :", ins_box)
-    ton = QComboBox()
-    for t_ in dic.TRANSPOSING_KEYS:
-        ton.addItem(ui_key(t_), t_)
-    octv = QSpinBox()
-    octv.setRange(-3, 3)
-    # current key / octave deduced from the transposition
-    cur = next(((t, o) for t in dic.TRANSPOSING_KEYS for o in range(-3, 4)
-                if dic.transposition_of(t, o) == (chromatic, diatonic)), ("C", 0))
-    ton.setCurrentIndex(max(0, ton.findData(cur[0])))
-    octv.setValue(cur[1])
-    form.addRow("Instrument en :", ton)
-    form.addRow("Octave de transposition :", octv)
-    info = QLabel()
-    info.setStyleSheet("color:#555;")
-    form.addRow("", info)
-    nk_all = QCheckBox("Toujours écrit sans armure (altérations devant les notes)")
-    nk_all.setToolTip("Cors, trompettes et autres cuivres écrits sans altération à la clé : la tonalité reste "
-                      "prise en compte, mais toutes les altérations sont écrites devant les notes, sur toute la pièce.")
-    nk_all.setChecked(bool(no_key))
-    form.addRow("", nk_all)
-    # keys of the instrument in the piece (natural horns, trumpets: in E, then in F…)
-    from PySide6.QtWidgets import QHBoxLayout, QListWidget, QListWidgetItem, QPushButton, QWidget
-    from PySide6.QtCore import Qt as _Qt
-    tl = QListWidget()
-    tl.setMaximumHeight(110)
-    tl.setToolTip("Tons dans lesquels l'instrument joue au cours de la pièce (le premier : ton de départ, "
-                  "réglé ci-dessus). Case cochée : ce ton est écrit sans armure. Le changement se place "
-                  "sur une mesure avec « Changement de ton d'instrument » (palette des armures).")
-    start = (tones or [{}])[0] if tones else {}
-
-    def add_item(key_, octv_, no_key_):
-        it = QListWidgetItem(_tone_text(key_, octv_))
-        it.setData(_Qt.UserRole, (key_, int(octv_)))
-        it.setFlags(it.flags() | _Qt.ItemIsUserCheckable)
-        it.setCheckState(_Qt.Checked if no_key_ else _Qt.Unchecked)
-        tl.addItem(it)
-        return it
-    add_item(cur[0], cur[1], bool(start.get("no_key")))
-    for t in (tones or [])[1:]:
-        add_item(t.get("key", "C"), int(t.get("octave", 0) or 0), bool(t.get("no_key")))
-    row = QWidget()
-    rl = QHBoxLayout(row)
-    rl.setContentsMargins(0, 0, 0, 0)
-    b_add = QPushButton("Ajouter un ton…")
-    b_del = QPushButton("Retirer")
-    rl.addWidget(b_add)
-    rl.addWidget(b_del)
-    rl.addStretch(1)
-    form.addRow("Tons dans la pièce :", tl)
-    form.addRow("", row)
-    hint = QLabel("Case cochée : ton écrit sans armure.")
-    hint.setStyleSheet("color:#555;")
-    form.addRow("", hint)
-
-    def on_all(_=None):
-        # always without a key signature: the setting of each key no longer matters
-        hint.setVisible(not nk_all.isChecked())
-        for k in range(tl.count()):
-            it = tl.item(k)
-            fl = it.flags()
-            it.setFlags(fl & ~_Qt.ItemIsUserCheckable if nk_all.isChecked() else fl | _Qt.ItemIsUserCheckable)
-    nk_all.toggled.connect(on_all)
-    on_all()
-
-    def on_add():
-        r = _pick_tone(dlg)
-        if not r:
-            return
-        if any(tl.item(k).data(_Qt.UserRole) == (r[0], r[1]) for k in range(tl.count())):
-            return
-        add_item(r[0], r[1], False)
-        on_all()
-    b_add.clicked.connect(on_add)
-
-    def on_del():
-        k = tl.currentRow()
-        if k > 0:   # the starting key stays (it is chosen above)
-            tl.takeItem(k)
-    b_del.clicked.connect(on_del)
-
-    def sync_start():
-        it = tl.item(0)
-        key_, octv_ = ton.currentData() or "C", octv.value()
-        it.setData(_Qt.UserRole, (key_, octv_))
-        it.setText(_tone_text(key_, octv_))
-
-    def upd():
-        c, _ = dic.transposition_of(ton.currentData() or "C", octv.value())
-        from ..i18n import tr as _tr_
-        # (sentence put together: each piece translated, the whole is not in the catalogue)
-        info.setText(f"{_tr_("L'écrit")} {_tr_(describe_transposition(c))} "
-                     f"{_tr_('(les notes écrites ne changent pas).')}")
-
-    def on_ins(_):
-        ins = ins_box.currentData()
-        if ins:
-            ton.setCurrentIndex(max(0, ton.findData(ins.get("key", "C"))))
-            octv.setValue(int(ins.get("octave", 0)))
-            if not le.text().strip() or le.text().strip() == name:
-                num = " ".join(str(n) for n in dic.parse_label(name)[2]) if name else ""
-                le.setText(f"{dic.display_name(ins['name'])} {num}".strip())
-    ins_box.currentIndexChanged.connect(on_ins)
-    ton.currentIndexChanged.connect(lambda _: (upd(), sync_start()))
-    octv.valueChanged.connect(lambda _: (upd(), sync_start()))
-    match = dic.match_instrument(name)[0] if name else None
-    if match is not None:
-        i = next((k for k in range(ins_box.count()) if (ins_box.itemData(k) or {}).get("name") == match["name"]), -1)
-        if i >= 0:
-            ins_box.blockSignals(True)
-            ins_box.setCurrentIndex(i)
-            ins_box.blockSignals(False)
-    upd()
-    form.addRow(_buttons(dlg))
-    if dlg.exec() != QDialog.Accepted:
-        return None
-    c, d = dic.transposition_of(ton.currentData() or "C", octv.value())
-    sync_start()
-    out_tones = []
-    for k in range(tl.count()):
-        key_, octv_ = tl.item(k).data(_Qt.UserRole)
-        out_tones.append({"key": key_, "octave": int(octv_), "no_key": tl.item(k).checkState() == _Qt.Checked})
-    if len(out_tones) == 1 and not out_tones[0]["no_key"]:
-        out_tones = []   # a single key, with a key signature: nothing to keep
-    return le.text().strip() or name, c, d, lab.text().strip(), out_tones, nk_all.isChecked()
+             no_key: bool = False, **sound_kw):
+    """Instrument of a staff (Instrument window, see instrument_dialog). Returns (name, semitones,
+    steps, label, tones, no_key) or None. sound_kw: sound, part, preview, preset_names (Sound card)."""
+    from .instrument_dialog import ask_part as _ask
+    return _ask(parent, name, chromatic, diatonic, label, tones, no_key, **sound_kw)
 
 
 def ask_start(parent, time, pickup, time_missing: bool, first_q: str = "", expected_q: str = ""):
@@ -552,7 +400,7 @@ def ask_start(parent, time, pickup, time_missing: bool, first_q: str = "", expec
         form.addRow(lab)
     num = QSpinBox()
     num.setRange(1, 32)
-    num.setValue(int(time[0]))
+    num.setValue(int(time[0]) or 4)
     den = QComboBox()
     for v in ("1", "2", "4", "8", "16", "32"):
         den.addItem(v)
@@ -564,7 +412,7 @@ def ask_start(parent, time, pickup, time_missing: bool, first_q: str = "", expec
     form.addRow(pk)
     if first_q:
         info = QLabel(f"Durée lue dans la première mesure : {first_q} (une mesure complète : {expected_q}).")
-        info.setStyleSheet("color:#555;")
+        info.setStyleSheet("color:palette(placeholder-text);")
         info.setWordWrap(True)
         form.addRow(info)
     form.addRow(_buttons(dlg))
@@ -622,7 +470,7 @@ def ask_page_range(parent, n: int, label: str = "", heading: str = "Pages à rec
     lay.addSpacing(4)
     bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
     ok = bb.button(QDialogButtonBox.Ok)
-    ok.setText("Lancer la reconnaissance" if heading == "Pages à reconnaître" else "Ouvrir")
+    ok.setText("Lire" if heading == "Pages à reconnaître" else "Ouvrir")
     ok.setObjectName("primary")
     ok.setDefault(True)
     bb.accepted.connect(dlg.accept)
@@ -635,226 +483,3 @@ def ask_page_range(parent, n: int, label: str = "", heading: str = "Pages à rec
     lo, hi = sorted((a.value(), b.value()))
     return lo, hi
 
-
-def _tr_stage(part: str) -> str:
-    """"portée 5/24" → "staff 5/24"; the other stages: catalogue."""
-    from ..i18n import tr
-    if part.startswith("portée"):
-        return tr("portée") + part[len("portée"):]
-    return tr(part)
-
-
-class ScanAnimation:
-    """Builds (on call) the small animation of the recognition window: a stylised staff
-    ("flat" style) swept by a reading line; the notes appear as it passes, in the accent
-    colour, then the cycle starts again."""
-
-    @staticmethod
-    def make(parent=None):
-        import math
-        from PySide6.QtCore import QRectF, Qt, QTimer
-        from PySide6.QtGui import QColor, QPainter, QPen
-        from PySide6.QtWidgets import QWidget
-
-        class _W(QWidget):
-            NOTES = [(0.10, 2), (0.19, 4), (0.28, 3), (0.37, 6), (0.46, 5), (0.55, 7),
-                     (0.64, 4), (0.73, 2), (0.82, 3), (0.91, 5)]  # (abscisse, position)
-
-            def __init__(self, parent=None):
-                super().__init__(parent)
-                self.setMinimumHeight(96)
-                self.t = 0.0
-                self.timer = QTimer(self)
-                self.timer.timeout.connect(self._tick)
-                self.timer.start(33)
-
-            def _tick(self):
-                self.t = (self.t + 0.006) % 1.25  # sweep, then short pause
-                self.update()
-
-            def paintEvent(self, _ev):  # noqa: N802
-                p = QPainter(self)
-                p.setRenderHint(QPainter.Antialiasing)
-                pal = self.palette()
-                txt = pal.color(pal.ColorRole.WindowText)
-                acc = pal.color(pal.ColorRole.Highlight)
-                w, h = self.width(), self.height()
-                card = QRectF(1, 1, w - 2, h - 2)
-                bg = QColor(acc)
-                bg.setAlpha(18)
-                p.setPen(Qt.NoPen)
-                p.setBrush(bg)
-                p.drawRoundedRect(card, 12, 12)
-                sp = min(10.0, (h - 36) / 4)
-                y0 = (h - 4 * sp) / 2
-                x0, x1 = 28.0, w - 28.0
-                line = QColor(txt)
-                line.setAlpha(70)
-                p.setPen(QPen(line, 1.4, Qt.SolidLine, Qt.RoundCap))
-                for k in range(5):
-                    y = y0 + k * sp
-                    p.drawLine(int(x0), int(y), int(x1), int(y))
-                scan = x0 + (x1 - x0) * min(1.0, self.t)
-                for fx, pos in self.NOTES:
-                    x = x0 + (x1 - x0) * fx
-                    y = y0 + 4 * sp - pos * sp / 2
-                    seen = x <= scan
-                    c = QColor(acc if seen else txt)
-                    c.setAlpha(255 if seen else 45)
-                    p.setPen(Qt.NoPen)
-                    p.setBrush(c)
-                    if seen and scan - x < 40:  # small bounce when appearing
-                        k = 1.0 + 0.35 * math.sin(math.pi * (scan - x) / 40)
-                    else:
-                        k = 1.0
-                    rw, rh = sp * 0.68 * k, sp * 0.5 * k
-                    p.save()
-                    p.translate(x, y)
-                    p.rotate(-20)
-                    p.drawEllipse(QRectF(-rw, -rh, 2 * rw, 2 * rh))
-                    p.restore()
-                    p.setPen(QPen(c, 1.6, Qt.SolidLine, Qt.RoundCap))
-                    p.drawLine(int(x + rw * 0.9), int(y), int(x + rw * 0.9), int(y - 3.2 * sp))
-                if self.t <= 1.0:
-                    glow = QColor(acc)
-                    for k, a in ((10, 25), (5, 50), (1.5, 230)):
-                        glow.setAlpha(a)
-                        p.setPen(Qt.NoPen)
-                        p.setBrush(glow)
-                        p.drawRoundedRect(QRectF(scan - k, y0 - 12, 2 * k, 4 * sp + 24), k, k)
-                p.end()
-
-        return _W(parent)
-
-
-class ReadProgressDialog(QDialog):
-    """Recognition progress: an overall gauge and one gauge per page being read (several pages
-    at once with parallel reading)."""
-    from PySide6.QtCore import Signal as _Signal
-    canceled = _Signal()
-
-    def __init__(self, parent, n_pages: int):
-        from PySide6.QtCore import Qt
-        from PySide6.QtWidgets import QLabel, QProgressBar, QPushButton, QVBoxLayout
-        super().__init__(parent)
-        self.setWindowTitle("Reconnaissance des pages")
-        self.setWindowModality(Qt.WindowModal)
-        self.setMinimumWidth(560)
-        # application theme colours (light or dark): palette roles
-        pal = self.palette()
-        txt = pal.color(pal.ColorRole.WindowText)
-        dim = f"rgba({txt.red()},{txt.green()},{txt.blue()},150)"
-        track = f"rgba({txt.red()},{txt.green()},{txt.blue()},28)"
-        self.setStyleSheet(
-            "QLabel{font-size:13px;}"
-            "QLabel#title{font-size:16px;font-weight:600;}"
-            f"QLabel#sub{{color:{dim};font-size:12px;}}"
-            f"QLabel#pct{{color:{dim};font-size:12px;}}"
-            f"QLabel#pageLabel{{color:{dim};font-size:11px;padding-top:2px;}}"
-            f"QProgressBar{{border:0;border-radius:3px;background:{track};max-height:6px;min-height:6px;}}"
-            "QProgressBar::chunk{border-radius:3px;background:palette(highlight);}"
-            "QProgressBar#total{max-height:10px;min-height:10px;border-radius:5px;}"
-            "QProgressBar#total::chunk{border-radius:5px;background:palette(highlight);}"
-            "QPushButton{padding:6px 18px;border-radius:6px;}")
-        self.n = max(1, n_pages)
-        self.done_pages = 0
-        self._finished = False
-        self.fracs: dict = {}
-        self.rows: dict = {}
-        from PySide6.QtWidgets import QHBoxLayout
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(28, 24, 28, 22)
-        lay.setSpacing(12)
-        title = QLabel("Reconnaissance en cours")
-        title.setObjectName("title")
-        lay.addWidget(title)
-        self.anim = ScanAnimation.make(self)
-        lay.addWidget(self.anim)
-        lay.addSpacing(4)
-        self.label = QLabel("Reconnaissance…")
-        self.label.setObjectName("sub")
-        self.label.setWordWrap(True)
-        row = QHBoxLayout()
-        row.setSpacing(12)
-        row.addWidget(self.label, 1)
-        self.pct = QLabel("0 %")
-        self.pct.setObjectName("pct")
-        row.addWidget(self.pct, 0, Qt.AlignRight)
-        lay.addLayout(row)
-        self.total = QProgressBar()
-        self.total.setObjectName("total")
-        self.total.setTextVisible(False)
-        self.total.setRange(0, 100 * self.n)
-        lay.addWidget(self.total)
-        lay.addSpacing(10)
-        self.pages_box = QVBoxLayout()
-        self.pages_box.setSpacing(6)
-        lay.addLayout(self.pages_box)
-        lay.addSpacing(10)
-        self.cancel_btn = QPushButton("Annuler")
-        self.cancel_btn.clicked.connect(self._cancel)
-        lay.addWidget(self.cancel_btn, 0, Qt.AlignRight)
-        self._QLabel, self._QProgressBar = QLabel, QProgressBar
-
-    def _cancel(self):
-        self.cancel_btn.setEnabled(False)
-        self.label.setText("Annulation…")
-        self.canceled.emit()
-
-    def reject(self):  # Escape or closing the window (QDialog.close also goes through here)
-        if self._finished:
-            super().reject()
-        else:
-            self._cancel()
-
-    def finish(self):
-        """Closing at the end of the reading (without asking for cancellation)."""
-        self._finished = True
-        try:
-            self.anim.timer.stop()
-        except Exception:  # noqa: BLE001
-            pass
-        self.close()
-
-    # QProgressDialog interface used by the main window
-    def setMaximum(self, b):
-        if b and b != self.n:
-            self.n = b
-            self.total.setRange(0, 100 * b)
-
-    def setValue(self, a):
-        self.done_pages = a
-        self._update_total()
-
-    def setLabelText(self, msg):
-        self.label.setText(msg)
-
-    def set_page(self, idx: int, frac: float, stage: str = ""):
-        self.fracs[idx] = frac
-        if frac >= 1.0:
-            row = self.rows.pop(idx, None)
-            if row is not None:
-                for w in row:
-                    self.pages_box.removeWidget(w)
-                    w.deleteLater()
-        else:
-            row = self.rows.get(idx)
-            if row is None:
-                lab, bar = self._QLabel(), self._QProgressBar()
-                lab.setObjectName("pageLabel")
-                bar.setRange(0, 100)
-                bar.setTextVisible(False)
-                self.pages_box.addWidget(lab)
-                self.pages_box.addWidget(bar)
-                row = self.rows[idx] = (lab, bar)
-            from ..i18n import tr
-            st = ", ".join(_tr_stage(part.strip()) for part in stage.split(",")) if stage else ""
-            row[0].setText(f"{tr('Page')} {idx + 1}" + (f"  ·  {st}" if st else "") + f"  —  {int(100 * frac)} %")
-            row[1].setValue(int(100 * frac))
-        self._update_total()
-
-    def _update_total(self):
-        v = max(100 * self.done_pages, int(100 * sum(self.fracs.values())))
-        self.total.setValue(min(v, 100 * self.n))
-        if hasattr(self, "pct"):
-            self.pct.setText(f"{min(100, int(v / max(1, self.n)))} %")

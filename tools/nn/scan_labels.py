@@ -1,4 +1,4 @@
-"""Training data derived from real scans (e.g. IMSLP) and their MusicXML.
+"""Training data derived from real scans and their MusicXML.
 
 PartiScan reads the scan; each staff-measure whose read rhythm is that of a measure of the
 reference (any part, or two parts merged into chords — sections grouped on one staff) is

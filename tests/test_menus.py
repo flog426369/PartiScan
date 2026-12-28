@@ -53,10 +53,10 @@ def test_order_of_menus(window):
 
 
 def test_shortcuts_kept_and_unique(window):
-    seqs = [a.shortcut().toString() for top in window.menuBar().actions()
-            for _, a in _leaves(top.menu()) if not a.shortcut().isEmpty()]
-    # (commands moved out of the menus — exports, opening PDFs: window shortcuts)
-    seqs += [a.shortcut().toString() for a in window.actions() if a.text() and not a.shortcut().isEmpty()]
+    acts = {id(a): a for top in window.menuBar().actions() for _, a in _leaves(top.menu())}
+    # (window shortcuts — exports, opening PDFs — also shown in a mode menu: the same action, counted once)
+    acts.update({id(a): a for a in window.actions() if a.text()})
+    seqs = [s.toString() for a in acts.values() for s in a.shortcuts()]
     assert SHORTCUTS <= set(seqs), SHORTCUTS - set(seqs)
     dup = [s for s, n in collections.Counter(seqs).items() if n > 1]
     assert not dup, dup

@@ -28,8 +28,8 @@ pkg = os.path.join(ROOT, "partiscan")
 for dp, dns, fns in os.walk(pkg):
     dns[:] = [d for d in dns if d != "__pycache__"]
     for fn in fns:
-        if fn.endswith((".py", ".pyc")) or fn == "third_party_bundle.json":
-            continue
+        if fn.endswith((".py", ".pyc", ".c", ".h")) or fn == "third_party_bundle.json" or fn.endswith(".part"):
+            continue    # (sources of the TinySoundFont library: partiscan/native/src)
         src = os.path.join(dp, fn)
         datas.append((src, os.path.relpath(dp, ROOT)))
 datas.append((os.path.join(ROOT, "LICENSE"), "partiscan"))
@@ -39,6 +39,12 @@ for mod in ("verovio", "pymupdf", "rapidocr"):
     datas += d
     binaries += b
     hidden += h
+# audio playback: Qt audio output (QAudioSink) and the SoundFont synthesiser (ctypes, partiscan/native);
+# the SoundFont itself (partiscan/sound/*.sf3, tools/get_soundfont.py) is one of the data files above
+hidden += ["PySide6.QtMultimedia", "partiscan.tsf", "partiscan.audio", "partiscan.playback"]
+if not any(f.endswith((".sf2", ".sf3")) for f in os.listdir(os.path.join(pkg, "sound"))):
+    print("ATTENTION : aucune banque de sons dans partiscan/sound (python tools/get_soundfont.py) : "
+          "la lecture audio utilisera le synthétiseur MIDI du système")
 hidden += ["partiscan.i18n_runtime", "partiscan.i18n_complements", "partiscan.i18n_extra",
            "partiscan.omr.homr_reader", "partiscan.omr.homr.transformer.staff2score",
            "partiscan.omr.homr.music_xml_generator"]
@@ -110,6 +116,12 @@ def _add_licence(dest_dir, src):
 
 _add_licence("PartiScan", os.path.join(ROOT, "LICENSE"))
 _add_licence("HOMR", os.path.join(ROOT, "partiscan", "omr", "homr", "LICENSE"))
+_add_licence("HOMR", os.path.join(ROOT, "partiscan", "omr", "homr", "LICENSE_WEIGHTS.md"))
+_add_licence("TinySoundFont (MIT)", os.path.join(ROOT, "partiscan", "native", "src", "LICENSE-TinySoundFont.txt"))
+for nm in ("MuseScore_General_License.md", "LISEZMOI.md"):
+    p = os.path.join(ROOT, "partiscan", "sound", nm)
+    if os.path.exists(p):
+        _add_licence("Banque de sons MuseScore_General (MIT)", p)
 for nm in ("LICENSE.txt", "LICENSE"):
     p = os.path.join(sys.base_prefix, nm)
     if os.path.exists(p):

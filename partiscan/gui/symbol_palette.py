@@ -11,6 +11,7 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton,
                                QVBoxLayout, QWidget)
 
@@ -53,7 +54,7 @@ class SymbolPalette(QFrame):
             f"border-radius:4px;padding:4px 8px;text-align:left;}}"
             f"QPushButton:hover{{background:{c['bar_hover']};border-color:{c['bar_hover_border']};}}"
             f"QToolButton#sym{{background:{c['bar_hover']};border:1px solid {c['bar_hover_border']};padding:1px;"
-            f"font-size:10px;}}"
+            f"font-size:11px;}}"
             f"QToolButton#sym:hover{{border-color:#3d8bfd;background:{c['bar']};}}")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 6, 8, 8)
@@ -105,7 +106,8 @@ class SymbolPalette(QFrame):
                 else:
                     b.setFixedSize(self.ICON + 8, self.ICON + 8)
                 tip = a.text().split("\t")[0].replace("&", "")
-                sc = a.shortcut().toString()
+                from .shortcuts_help import display_key
+                sc = display_key(a.shortcut().toString(QKeySequence.PortableText))   # "Maj", as everywhere else
                 b.setToolTip(tip + (f" ({sc})" if sc else ""))
                 b.setEnabled(a.isEnabled())
                 b.clicked.connect(lambda _=False, a=a: self._fire(a))

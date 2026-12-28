@@ -7,8 +7,9 @@ The time signatures in force are noted after each refresh (time_map); an edit co
 current ones (check_edit) before the refresh that follows it."""
 from __future__ import annotations
 
-import os
 import threading
+
+from ..model import is_free
 
 
 def time_map(score) -> dict:
@@ -34,8 +35,6 @@ def note_base(win) -> None:
 
 def check_edit(win) -> None:
     """After an edit (before the refresh): pages whose time signature changed → re-check planned."""
-    if os.environ.get("PS_NOTIMERECHECK"):
-        return
     base = getattr(win, "_time_base", None)
     if not base or base[0] is not win.project:
         return
@@ -46,7 +45,7 @@ def check_edit(win) -> None:
     pages = set()
     for mid, (t, pg) in cur.items():
         old = base[1].get(mid)
-        if old is not None and old[0] != t and pg is not None:
+        if old is not None and old[0] != t and pg is not None and not is_free(t):   # (free: any length is right)
             pages.add(pg)
     pr = win.project
     pages = {i for i in pages if 0 <= i < len(pr.pages) and pr.pages[i].read}
@@ -79,21 +78,20 @@ def _read_copy(page) -> dict:
 def candidates(project, pages) -> set:
     """Measures of these pages wrong for their time signature and as the reading gave them (notes not
     corrected by the user): (part index, measure index)."""
-    from ..timing import bad_timing
+    from ..model import attributes_memo
+    from ..timing import check_measure
     score = project.score
     pages = set(pages)
     copies = {i: _read_copy(project.pages[i]) for i in pages}
     out = set()
-    for iss in bad_timing(score):
-        try:
-            m = score.parts[iss.part_index].measures[iss.measure_index]
-        except IndexError:
-            continue
-        if m.bbox is None or m.bbox.page not in pages:
-            continue
-        o = copies.get(m.bbox.page, {}).get(m.id)
-        if o is not None and _tokens(o) == _tokens(m):
-            out.add((iss.part_index, iss.measure_index))
+    with attributes_memo():   # read only: time signatures in force computed once per part
+        for pi, part in enumerate(score.parts):
+            for mi, m in enumerate(part.measures):
+                if m.bbox is None or m.bbox.page not in pages or not check_measure(score, pi, mi):
+                    continue
+                o = copies.get(m.bbox.page, {}).get(m.id)
+                if o is not None and _tokens(o) == _tokens(m):
+                    out.add((pi, mi))
     return out
 
 
@@ -126,9 +124,7 @@ def _where(pages) -> str:
 
 
 def _ask(win, n: int, pages) -> bool:
-    """The re-check by HOMR is optional: the user is asked first (PS_TIMERECHECK=1: without asking)."""
-    if os.environ.get("PS_TIMERECHECK"):
-        return True
+    """The re-check by HOMR is optional: the user is asked first."""
     from PySide6.QtWidgets import QMessageBox
     box = QMessageBox(win)
     box.setWindowTitle("Changement de chiffrage")
@@ -146,11 +142,16 @@ def _ask(win, n: int, pages) -> bool:
     return False
 
 
-def recheck(win, pages) -> None:
+def recheck(win, pages, tries: int = 50) -> None:
     """Re-check by HOMR of the wrong measures of these pages (new time signature)."""
     from ..omr import homr_reader as HR
     pr = win.project
     if not pages or not HR.available():
+        return
+    if getattr(win, "_checks_pending", False) and tries:
+        # list of the errors not up to date yet: first (the question would open on a frozen window)
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(60, lambda: win.project is pr and recheck(win, pages, tries - 1))
         return
     if getattr(win, "bg", None) is not None or getattr(win, "worker", None) is not None:
         # reading in progress: done at its end (pages still to read are checked with the new time signature)

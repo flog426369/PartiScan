@@ -42,6 +42,20 @@ def _is_music(span) -> bool:
     return any(0xE000 <= ord(ch) <= 0xF8FF or 0x1D100 <= ord(ch) <= 0x1D1FF for ch in t)
 
 
+def _printed_once(items, key) -> list:
+    """Without the texts written several times at the same place in the PDF (object doubled in the engraving
+    program, false bold): a single one is seen on the page. key(item): (text, x, y, size)."""
+    out, seen = [], {}
+    for it in items:
+        t, x, y, size = key(it)
+        same = seen.setdefault(t, [])
+        if any(abs(x - x2) <= 0.08 * size and abs(y - y2) <= 0.08 * size for x2, y2 in same):
+            continue
+        same.append((x, y))
+        out.append(it)
+    return out
+
+
 def _page_text_spans(pdf_path: str, page: int, dpi: int = 300) -> list[TextSpan]:
     """Text of the page in pixels (at the rendering resolution)."""
     import pymupdf
@@ -86,7 +100,7 @@ def _page_text_spans(pdf_path: str, page: int, dpi: int = 300) -> list[TextSpan]
                     else:
                         cur.append(ch)
                 out.append(ts)
-    return out
+    return _printed_once(out, lambda s: (s.text, s.x0, s.y0, s.size))
 
 
 @dataclass
@@ -127,7 +141,7 @@ def _page_music_chars(pdf_path: str, page: int, dpi: int = 300) -> list[MusicCha
                     ox, oy = ch.get("origin", (x0, y1))
                     out.append(MusicChar(c, x0 * k, y0 * k, x1 * k, y1 * k, ox * k, oy * k,
                                          sp.get("size", 10) * k, font))
-    return out
+    return _printed_once(out, lambda c: ((c.char, c.font), c.ox, c.oy, c.size))
 
 
 def guess_metadata(spans: list[TextSpan], page_width: float, first_staff_top: float | None):
@@ -198,16 +212,29 @@ def _span_owners(spans, staves):
     """Staff (or staves) of each margin text: the one whose zone contains the middle of the
     text; text centred in the space between two staves of the same system ("4 Cors en Fa"
     written between the two horn staves): both. None: disabled."""
-    import os
-    if os.environ.get("PS_NOSPANOWN"):
-        return None
     from .. import dictionaries as _dic
     sts = sorted(staves, key=lambda st: _band(st)[2])
     bands = [_band(st) for st in sts]
     own = {}
+    # "Celli" and "geth." under it, "1.Viol." / "4 fach" / "geth.": one text, placed by its middle
+    middle = {}
+    x_left = min(st.x0 for st in staves) + 2 if staves else 0
+    marg = sorted([s for s in spans if s.x0 < x_left], key=lambda s: s.y0)
+    for k, sp in enumerate(marg):
+        if _dic.match_instrument(sp.text)[0] is None:
+            continue
+        block = [sp]
+        for o in marg[k + 1:k + 4]:
+            if _dic.is_playing_text(o.text) and o.y0 - block[-1].y1 < 0.6 * (sp.y1 - sp.y0) \
+                        and o.x0 < sp.x1 and sp.x0 < o.x1:
+                block.append(o)
+            else:
+                break
+        if len(block) > 1:
+            middle.update({id(o): (block[0].y0 + block[-1].y1) / 2 for o in block})
     for sp in spans:
-        c = (sp.y0 + sp.y1) / 2
-        can_share = _dic.match_instrument(sp.text)[0] is not None
+        c = middle.get(id(sp), (sp.y0 + sp.y1) / 2)
+        can_share = id(sp) in middle or _dic.match_instrument(sp.text)[0] is not None
         inside = [k for k, b in enumerate(bands) if b[0] <= c <= b[1]]
         if inside:
             k = min(inside, key=lambda k: abs((bands[k][2] + bands[k][3]) / 2 - c))
@@ -240,9 +267,40 @@ def _span_owners(spans, staves):
     return own
 
 
+def _voice_letter(name: str) -> bool:
+    """Voice written as its initial alone ("T.", "B.", "S", "A.", "Bar.", "C.")."""
+    import re as _re
+    return bool(_re.fullmatch(r"\s*(?:S|A|T|B|C|Bar|Br|Ms|Mz|Sop|Ten|Bs)\.?\s*(?:[0-9IV]+)?\s*", name or ""))
+
+
 def instrument_names(spans: list[TextSpan], staves) -> dict[int, str]:
     """Name written to the left of each staff (staff index → name)."""
     names = {}
+    if staves:
+        # margin: a short word much smaller than the names (OCR of the brace or of a dynamic between the two
+        # staves of a harp, "pon.." read as "Pistons") is not a name
+        x_left = min(st.x0 for st in staves) + 2
+        marg = [s for s in spans if s.x1 <= x_left and any(ch.isalpha() for ch in s.text)]
+        if len(marg) >= 4:
+            hs = sorted(s.y1 - s.y0 for s in marg)
+            h_med = hs[len(hs) // 2]
+            spans = [s for s in spans if s not in marg or s.y1 - s.y0 >= 0.55 * h_med
+                     or sum(ch.isalpha() for ch in s.text) > 4]
+            # the lower half of a name read a second time ("narie" inside "Harfe")
+            def inside(s, o):
+                return o is not s and o.y0 <= s.y0 and s.y1 <= o.y1 + 0.2 * (o.y1 - o.y0) and s.x0 < o.x1 and o.x0 < s.x1 \
+                    and s.y1 - s.y0 < 0.6 * (o.y1 - o.y0)
+            spans = [s for s in spans if not (s in marg and any(inside(s, o) for o in marg))]
+    gone = getattr(staves[0], "dropped", None) if staves else None
+    if gone:
+        # name in front of a staff deleted by hand: not the name of its neighbour
+        left = min(st.x0 for st in staves) + 2
+
+        def on(s, a, b):
+            return a - (b - a) / 4 <= (s.y0 + s.y1) / 2 <= b + (b - a) / 4
+        spans = [s for s in spans if s.x1 > left or not any(on(s, a, b) for a, b in gone)
+                 or any(on(s, float(st.top((st.x0 + st.x1) / 2)), float(st.bottom((st.x0 + st.x1) / 2)))
+                        for st in staves)]
     owners = _span_owners(spans, staves)
     for st in staves:
         xm = (st.x0 + st.x1) / 2
@@ -324,7 +382,13 @@ def instrument_names(spans: list[TextSpan], staves) -> dict[int, str]:
                 cur = names.get(i, "")
                 if not cur:
                     names[i] = t
+                elif _dic.is_playing_text(t):
+                    names[i] = f"{cur} {t}"
                 elif _no_instrument(cur) or _dic.match_instrument(cur)[0] is None:
+                    names[i] = f"{t} {cur}"
+                elif _voice_letter(cur) and _dic.match_instrument(t)[0] is None:
+                    # "T." / "B." on either side of "Dragons" (chorus, character): voices of that group, not
+                    # the timpani or the bassoons their letter abbreviates
                     names[i] = f"{t} {cur}"
     # piano, harp: name centred on the brace, between the two staves of the instrument
     sts = sorted(staves, key=lambda st: float(st.top((st.x0 + st.x1) / 2)))
@@ -332,7 +396,8 @@ def instrument_names(spans: list[TextSpan], staves) -> dict[int, str]:
         if getattr(a, "system", 0) != getattr(b, "system", 0):
             continue
         na, nb = names.get(a.index), names.get(b.index)
-        if (na or nb) and not (na and nb and _no_instrument(na) and _no_instrument(nb)):
+        voices_ = bool(na and nb and _voice_letter(na) and _voice_letter(nb))
+        if (na or nb) and not (na and nb and _no_instrument(na) and _no_instrument(nb)) and not voices_:
             continue
         ya = float(a.bottom((a.x0 + a.x1) / 2))
         yb = float(b.top((b.x0 + b.x1) / 2))
@@ -340,7 +405,10 @@ def instrument_names(spans: list[TextSpan], staves) -> dict[int, str]:
                and any(ch.isalpha() for ch in s.text)]
         if len(mid) == 1:
             from ..dictionaries import repair_display
+            from .. import dictionaries as _dic2
             t = repair_display(mid[0].text).strip()
+            if voices_ and _dic2.match_instrument(t)[0] is not None:
+                continue   # instrument name of a neighbouring staff, not a chorus or a character
             if na and nb:
                 # "4 Hörner" centred between "in C 1/2" and "in Es 3/4": common name
                 names[a.index], names[b.index] = f"{t} {na}", f"{t} {nb}"
@@ -376,8 +444,7 @@ def check_layer_names(names: dict, staves, gray) -> tuple:
     wrong — mangled names, shifted from one staff to another. If staves remain without a
     recognised instrument, the margin is re-read by our OCR; its names are kept if they
     recognise clearly more staves. Returns (names, True if the OCR was preferred)."""
-    import os
-    if os.environ.get("PS_NOLAYERCHECK") or gray is None or not staves or len(staves) < 3:
+    if gray is None or not staves or len(staves) < 3:
         return names, False
     n = len(staves)
     k0 = _named_count(names, staves)
@@ -474,7 +541,7 @@ def ocr_available() -> bool:
                       "Det.limit_side_len": 1600, "Global.max_side_len": 4000}
             import os as _os
             nt = _os.environ.get("PS_ORT_THREADS")
-            if nt and not _os.environ.get("PS_NOTHREADCAP"):
+            if nt:
                 # parallel reading process: the OCR limits itself to its share of the cores
                 params["EngineConfig.onnxruntime.intra_op_num_threads"] = max(1, int(nt))
                 params["EngineConfig.onnxruntime.inter_op_num_threads"] = 1
@@ -493,8 +560,7 @@ def _zoom(d: float) -> float:
     """Enlargement of the small zones passed to the OCR: 2 times (small characters), less when
     the staff space is already large (page rendered at a high scale: needlessly heavy images,
     the OCR reduces them anyway)."""
-    import os
-    if os.environ.get("PS_NOOCRZOOM") or d <= 24:
+    if d <= 24:
         return 2.0
     return max(1.0, 48.0 / d)
 
@@ -523,6 +589,23 @@ def _ocr_stacked(imgs, pad: int = 24) -> list:
     return out
 
 
+def _margin_name(sp, right: float, d: float):
+    """Name read in the margin, cut at right (px): the frame given by the OCR goes a little beyond the
+    image it was given, and a name reaching over the start of the staff was not taken for its name. A small
+    brace stuck to a short name is read with it ("ve.1|" for "Vc." before a brace): the frame is then much
+    taller than a line of text (d: staff space), and the strokes at the end are removed."""
+    if sp.x1 >= right - d and sp.y1 - sp.y0 > 5 * d:
+        t = re.sub(r"(?<=[A-Za-zÀ-ÿ]\.)\s*[1lI]?\s*[|{}\[\]()!]+$", "", sp.text)
+        if t != sp.text:
+            sp.text = t
+            sp.words = []
+    if sp.x1 > right > sp.x0:
+        sp.x1 = float(right)
+        sp.words = [(t, a, b, min(c, sp.x1), e) for t, a, b, c, e in sp.words]
+    sp.words = sp.words or [(sp.text, sp.x0, sp.y0, sp.x1, sp.y1)]
+    return sp
+
+
 def _ocr_region(img, x0: int, y0: int) -> list:
     eng = _ocr_engine[0]
     if img.size == 0 or min(img.shape[:2]) < 20:
@@ -544,6 +627,92 @@ def _ocr_region(img, x0: int, y0: int) -> list:
     return out
 
 
+def _vertical_blocks(margin, d: float) -> list:
+    """Blocks of text written at 90° in the margin of a system (d: staff space): [(x0, y0, x1, y1)]. Its letters follow one
+    another from top to bottom without a hole over several staff spaces, whereas the horizontal names leave a hole
+    at each staff. No OCR here: a few milliseconds per page."""
+    import cv2
+    ink = (margin < 160).astype(np.uint8)
+    n, _lab, st, _c = cv2.connectedComponentsWithStats(ink, connectivity=8)
+    letters = np.zeros_like(ink)
+    boxes = []
+    for x, y, w, h, a in st[1:n]:
+        # letters only: neither the brace and the bracket, nor the specks
+        if max(w, h) <= 2.6 * d and max(w, h) >= 0.25 * d and a >= 0.03 * d * d:
+            letters[y:y + h, x:x + w] = 1
+            boxes.append((x, y, w, h))
+    if len(boxes) < 6:
+        return []
+    kv = np.ones((max(3, int(1.1 * d)) | 1, 1), np.uint8)   # joins the letters and the words of a column
+    col = cv2.morphologyEx(cv2.copyMakeBorder(letters, 2 * int(d), 2 * int(d), 0, 0, cv2.BORDER_CONSTANT, value=0),
+                           cv2.MORPH_CLOSE, kv)[2 * int(d):-2 * int(d) or None]
+    n, lab, st, _c = cv2.connectedComponentsWithStats(col, connectivity=4)
+    lines = []
+    for k in range(1, n):
+        x, y, w, h = (int(v) for v in st[k][:4])
+        inside = [b for b in boxes if x <= b[0] + b[2] / 2 < x + w and y <= b[1] + b[3] / 2 < y + h]
+        # letters one above the other: horizontal lines ("Horn / in F / 2.4.") are much further apart
+        steps, low = 0, -1.0
+        for b in sorted(inside, key=lambda b: b[1] + b[3] / 2):
+            if b[1] + b[3] / 2 > low:
+                steps, low = steps + 1, b[1] + b[3]
+        if h >= 4.5 * d and 0.6 * d <= w <= 0.75 * h and steps >= 5 and h <= 1.8 * d * steps \
+                and len(inside) <= 1.5 * steps:
+            lines.append([x, y, x + w, y + h])
+    # lines of the same text, side by side; a shorter first line ("Viol. I.") next to a long one
+    out = []
+    for ln in sorted(lines, key=lambda b: b[1] - b[3]):
+        for o in out:
+            if ln[0] - o[2] < 1.5 * d and o[0] - ln[2] < 1.5 * d and min(ln[3], o[3]) - max(ln[1], o[1]) > 0:
+                o[:] = [min(o[0], ln[0]), min(o[1], ln[1]), max(o[2], ln[2]), max(o[3], ln[3])]
+                break
+        else:
+            out.append(list(ln))
+    for o in out:
+        grown = True
+        while grown:
+            grown = False
+            for x, y, w, h in boxes:
+                if o[1] <= y + h / 2 <= o[3] and x < o[2] + 1.2 * d and x + w > o[0] - 1.2 * d \
+                        and not (o[0] <= x and x + w <= o[2]):
+                    o[0], o[2], grown = min(o[0], x), max(o[2], x + w), True
+    return [tuple(o) for o in out]
+
+
+def _vertical_names(gray, xl: int, ya: int, yb: int, d: float) -> list:
+    """Names written at 90° in the margin ("Viol. I. / in 4 gleich stark besetzten Partien.", from bottom to top along a
+    brace): [(block (x0, y0, x1, y1), TextSpan)]. The span is upright, in the middle of its block, as a name
+    printed horizontally at the middle of the brace; only the line of the instrument is kept."""
+    import cv2
+    from .. import dictionaries as dic
+    m = gray[ya:yb, :xl]
+    out = []
+    for x0, y0, x1, y1 in _vertical_blocks(m, d):
+        pad = int(0.4 * d)
+        crop = m[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad]
+        fz = _zoom(d)
+        best = None
+        for turn in (cv2.ROTATE_90_CLOCKWISE, cv2.ROTATE_90_COUNTERCLOCKWISE):
+            img = cv2.resize(cv2.rotate(crop, turn), None, fx=fz, fy=fz, interpolation=cv2.INTER_CUBIC)
+            img = cv2.copyMakeBorder(img, 24, 24, 24, 24, cv2.BORDER_CONSTANT, value=255)
+            rows = sorted(_ocr_region(img, 0, 0), key=lambda sp: ((sp.y0 + sp.y1) / 2, sp.x0))
+            texts = [sp.text for sp in rows if any(ch.isalpha() for ch in sp.text)]
+            named = next((t for t in texts if dic.match_instrument(t)[0] is not None), None)
+            val = (named is not None, sum(ch.isalpha() for t in texts for ch in t))
+            if best is None or val > best[0]:
+                best = (val, named or " ".join(texts))
+            if named:
+                break   # from bottom to top: the usual direction
+        (named, n), t = best[0], best[1].strip()
+        if not named and n < 6:
+            continue   # not a text: left to the usual OCR
+        c, h = ya + (y0 + y1) / 2, 0.9 * d
+        box = (float(x0), c - h, float(x1), c + h)
+        sp = TextSpan(t, *box, 2 * h, False, False, words=[(t, *box)])
+        out.append(((int(x0), int(ya + y0), int(x1), int(ya + y1)), sp))
+    return out
+
+
 _ocr_cache: dict = {}
 
 
@@ -555,6 +724,7 @@ def ocr_spans(gray, staves, top: bool = True, small: bool = True) -> list:
     if not ocr_available() or not staves:
         return []
     import hashlib
+    from .. import dictionaries as dic
     H, W = gray.shape[:2]
     d = float(staves[0].space)
     x_left = int(min(st.x0 for st in staves) - 0.3 * d)
@@ -579,6 +749,15 @@ def ocr_spans(gray, staves, top: bool = True, small: bool = True) -> list:
         # slices of a few staves, cut between two staves (the OCR reduces images that are too tall, and a name
         # cut in two is misread)
         sts = sorted(sts, key=lambda st: float(st.top((st.x0 + st.x1) / 2)))
+        up, level = [], []
+        mid = [(st.x0 + st.x1) / 2 for st in (sts[0], sts[-1])]
+        up = _vertical_names(gray, xl, int(max(0, float(sts[0].top(mid[0])) - 2.5 * d)),
+                             int(min(H, float(sts[-1].bottom(mid[1])) + 2.5 * d)), d)
+        if up:
+            # text at 90°: hidden from the OCR of the horizontal names, which read scraps of it
+            gray = gray.copy()
+            for (bx0, by0, bx1, by1), _sp in up:
+                gray[by0:by1, bx0:bx1] = 255
         chunks, cur = [], []
         for st in sts:
             cur.append(st)
@@ -591,9 +770,18 @@ def ocr_spans(gray, staves, top: bool = True, small: bool = True) -> list:
         for ch in chunks:
             ya = int(max(0, float(ch[0].top((ch[0].x0 + ch[0].x1) / 2)) - 2.5 * d))
             yb = int(min(H, float(ch[-1].bottom((ch[-1].x0 + ch[-1].x1) / 2)) + 2.5 * d))
-            for sp in _ocr_region(gray[ya:yb, :xl], 0, ya):
+            found = _ocr_region(gray[ya:yb, :xl], 0, ya)
+            level += found
+            for sp in found:
+                sp = _margin_name(sp, xl, d)
+                sp.x1 = min(sp.x1, float(xl))   # (box a little wider than the margin: the name was lost)
                 if not any(abs(o.x0 - sp.x0) < d and abs(o.y0 - sp.y0) < d for o in spans):
                     spans.append(sp)
+        for (_x0, by0, _x1, by1), sp in up:
+            # without an instrument ("Bläser"): not in front of staves which have their own names
+            if (dic.match_instrument(sp.text)[0] is not None
+                    or not any(by0 < (o.y0 + o.y1) / 2 < by1 for o in level)):
+                spans.append(sp)
     # staves without a name: name in small characters or superscript ("Hᵗᵇ", "Bᵒⁿˢ"), re-read in the margin
     # enlarged twice (small=False: fast analysis, no re-read)
     try:
@@ -614,23 +802,24 @@ def ocr_spans(gray, staves, top: bool = True, small: bool = True) -> list:
             if yb_ - ya_ < 4 or xl_ - xa_ < 4:
                 continue
             crop = cv2.resize(gray[ya_:yb_, xa_:xl_], None, fx=fz, fy=fz, interpolation=cv2.INTER_CUBIC)
-            todo.append((crop, xa_, ya_))
+            todo.append((crop, xa_, ya_, xl_))
 
-        def take(found, xa_, ya_):
+        def take(found, xa_, ya_, xr_):
             for sp in found:
                 if len(re.findall(r"[A-Za-zÀ-ÿ]", sp.text)) < 2:
                     continue   # "-3": dash, isolated digit
                 sp.x0, sp.x1 = xa_ + sp.x0 / fz, xa_ + sp.x1 / fz
                 sp.y0, sp.y1 = ya_ + sp.y0 / fz, ya_ + sp.y1 / fz
                 sp.size = sp.size / fz
-                spans.append(sp)
-        if len(todo) >= 3 and not os.environ.get("PS_NOSTACKOCR"):
+                sp.words = []
+                spans.append(_margin_name(sp, xr_, d))
+        if len(todo) >= 3:
             # stacked margins (one OCR call for all staves, instead of one per staff: 18 unnamed staves on
             # each page of a full score = 5 s per page); empty bands re-read one by one only if the page
             # carries small names (batches about 1200 pixels high: a taller image is reduced by the OCR, which
             # then no longer sees the small characters)
             got, pk, hh = [], [], 0
-            for c, _x, _y in todo + [(None, 0, 0)]:
+            for c, *_ in todo + [(None,)]:
                 if pk and (c is None or hh + c.shape[0] + 48 > 1200):
                     got += _ocr_stacked(pk)
                     pk, hh = [], 0
@@ -638,13 +827,13 @@ def ocr_spans(gray, staves, top: bool = True, small: bool = True) -> list:
                     pk.append(c)
                     hh += c.shape[0] + 48
             any_ = any(len(re.findall(r"[A-Za-zÀ-ÿ]", sp.text)) >= 2 for g_ in got for sp in g_)
-            for (crop, xa_, ya_), g_ in zip(todo, got):
+            for (crop, xa_, ya_, xl_), g_ in zip(todo, got):
                 if not g_ and any_:
                     g_ = _ocr_region(crop, 0, 0)
-                take(g_, xa_, ya_)
+                take(g_, xa_, ya_, xl_)
         else:
-            for crop, xa_, ya_ in todo:
-                take(_ocr_region(crop, 0, 0), xa_, ya_)
+            for crop, xa_, ya_, xl_ in todo:
+                take(_ocr_region(crop, 0, 0), xa_, ya_, xl_)
     except (Exception, StopIteration):  # noqa: BLE001
         pass
     # top of the page (title, composer): first page only; elsewhere it is only tempos and rehearsal marks, and
@@ -681,6 +870,15 @@ def _clean_above_label(txt: str):
     # "Gr. Fl." whose "Fl" is read as "I", "l", "1": the flute, not a guitar
     t = re.sub(r"^Gr\.?\s*(?:[FI1l|][lI1|]?\.?)?$", "Gr. Fl.", t)
     t = re.sub(r"\bM[i1l][5S6b]\b\.?", "Mib", t)
+    # abbreviation glued to its roman numbers ("Cor.III.IV.", "Viol.I."): separated
+    t = re.sub(r"^([A-Z][A-Za-zé]{1,6}\.)(?=[IVXÍ]{1,4}\b)", r"\1 ", t)
+    # first letters misread: "Oor." (Cor.), "Fiag." (Fag.)
+    t = re.sub(r"^[O0]or\b", "Cor", t)
+    t = re.sub(r"^F[il1]{1,2}[ae]?g\b", "Fag", t)
+    # accented capital I read in the roman numbers ("Cor.Í.IV.")
+    t = re.sub(r"(?<=[.\sIVX])[ÍÌÎÏ](?=[.\sIVX]|$)", "I", t)
+    # "I.IV" (no such pair: the III is partly lost)
+    t = re.sub(r"(?<![IVX])I\.IV\b", "III.IV", t)
     toks = [w for w in t.split() if not _DYN_TOK.match(w.lower()) and
             (len(w) >= 3 or w.endswith(".")) and any(ch.isalpha() for ch in w)]
     # a name starts with a capital letter ("arco", "are.": not instruments)
@@ -706,8 +904,7 @@ def ocr_above_names(gray, staves, systems=None) -> dict:
     editions: "Clar.", "Bⁿˢ", "Cors en Mi♭", "Vⁿˢ"), when the left margin is empty. Staff
     index → name. A name written between two staves whose upper one has no name ("Vⁿˢ"
     between the two violins, "Cors." between the two horns) applies to both."""
-    import os
-    if os.environ.get("PS_NOABOVENAMES") or not ocr_available() or not staves:
+    if not ocr_available() or not staves:
         return {}
     import cv2
     from .. import dictionaries as dic
@@ -755,7 +952,7 @@ def ocr_above_names(gray, staves, systems=None) -> dict:
         # fifteen calls wasted per page)
         named = not txts or any(_clean_above_label(" ".join(s_.text for s_ in v)) for v in txts.values())
         for (y0_, y1_, j), t in zip(spans_y, tiles):
-            if j not in txts and (named or os.environ.get("PS_ABOVEALL")):
+            if j not in txts and named:
                 got = _ocr_region(t, 0, 0)
                 if got:
                     txts[j] = got

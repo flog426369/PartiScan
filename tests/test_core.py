@@ -944,3 +944,397 @@ def test_internal_data_in_english():
         {"id": "P1", "name": "Clarinette en Si♭ 1", "instrument": "Clarinet", "instrument_key": "Bb", "measures": []}]})
     assert (s.style, s.quality, s.parts[0].instrument, s.parts[0].instrument_key) == ("modern", "good", "Clarinet", "Bb")
     assert "instrument_key" in s.to_dict()["parts"][0] and "tonalite" not in s.to_dict()["parts"][0]
+
+
+def test_key_in_label_is_not_overridden_by_a_misread_key_signature():
+    """"B♭ Trumpet 1" whose key signature at the start was misread: still a B♭ trumpet (not in C or D),
+    its key signature is corrected; a trumpet without a key in its label keeps the inference."""
+    from partiscan.layout import fix_concert_keys
+    import copy
+    s = simple_score()
+    base = s.parts[0]
+    base.measures[0].key = -1                 # concert: F major
+    s.parts = []
+    for k in range(4):
+        p = copy.deepcopy(base)
+        p.id = f"P{k}"
+        s.parts.append(p)
+    for k, (label, read) in enumerate([("B Trumpet 1", -1), ("B Trumpet 2, 3", -3), ("Tromba", 1)]):
+        p = copy.deepcopy(base)
+        p.id = f"T{k}"
+        p.name = p.instrument = "Trumpet"
+        p.labels = [label]
+        p.instrument_key = "Bb" if label.startswith("B") else "C"
+        p.transpose_chromatic, p.transpose_diatonic = (-2, -1) if label.startswith("B") else (0, 0)
+        p.measures[0].key = read
+        s.parts.append(p)
+    fix_concert_keys(s)
+    t1, t2, t3 = s.parts[4:]
+    assert (t1.transpose_chromatic, t2.transpose_chromatic) == (-2, -2)
+    assert t1.measures[0].key == t2.measures[0].key == 1
+    assert t3.transpose_chromatic == -2       # no key in the label: inferred from the key signature
+
+
+def test_key_of_the_instrument_shown_after_its_name_in_the_recognised_score():
+    import re
+    import copy
+    from partiscan import musicxml_export as X
+    s = simple_score()
+    s.kind = "score"
+    t = copy.deepcopy(s.parts[0])
+    t.id, t.name, t.instrument, t.number = "P2", "Trompette", "Trumpet", "1"
+    t.instrument_key, t.transpose_chromatic, t.transpose_diatonic = "Bb", -2, -1
+    tb = copy.deepcopy(s.parts[0])
+    tb.id, tb.name, tb.instrument = "P3", "Trombone", "Trombone"
+    s.parts += [t, tb]
+    shown = re.findall(r"<part-name>([^<]*)</part-name>", X.to_musicxml(s, with_ids=True))
+    assert shown[1] == "Trompette en Si♭ 1" and shown[2] == "Trombone"
+    assert re.findall(r"<part-name>([^<]*)</part-name>", X.export_xml(s))[1] == "Trompette 1"
+
+
+def test_forced_systems_with_the_same_name_on_two_staves():
+    """Two soloists named alike ("Tenor", "Tenor"): each staff goes to its own part (the second one
+    was lost: its staff appeared as not recognised)."""
+    from types import SimpleNamespace
+    from partiscan.omr.engine import _forced_plan
+    from partiscan.layout import PartSpec
+    specs = [PartSpec(name=n) for n in ("Flute", "Tenor", "Tenor", "Violin")]
+    page = SimpleNamespace(forced_systems=[[0, ["Flute", "Tenor", "Tenor", "Violin"]]])
+    plan = _forced_plan(page, 0, [10, 11, 12, 13], specs, len(specs))
+    assert [plan[i][0][0][0] for i in (10, 11, 12, 13)] == [0, 1, 2, 3]
+    # a staff of the same name further down, after another part: the part of that name further down in
+    # the list (Meunière: Tenor, Tenor, Soprano, Tenor → 4 Tenor parts in the list, the last one after Soprano)
+    specs = [PartSpec(name=n) for n in ("Tenor", "Tenor", "Tenor", "Tenor", "Soprano", "Tenor")]
+    page = SimpleNamespace(forced_systems=[[0, ["Tenor", "Tenor", "Soprano", "Tenor"]]])
+    plan = _forced_plan(page, 0, [1, 2, 3, 4], specs, len(specs))
+    assert [plan[i][0][0][0] for i in (1, 2, 3, 4)] == [0, 1, 4, 5]
+    # a part renamed after the assignment (opera character): found by its instrument
+    specs = [PartSpec(name="La Meunière", instrument="Mezzo-soprano"), PartSpec(name="Tenor", instrument="Tenor")]
+    page = SimpleNamespace(forced_systems=[[0, ["Mezzo-soprano", "Tenor"]]])
+    plan = _forced_plan(page, 0, [7, 8], specs, len(specs))
+    assert plan is not None and [plan[i][0][0][0] for i in (7, 8)] == [0, 1]
+
+
+def test_instruments_panel_card_shows_the_key():
+    from partiscan.gui.system_instruments import _with_key
+    from partiscan.model import Part
+    from partiscan.layout import PartSpec
+    hn = Part(name="Cor", instrument="Horn", number="1.2", instrument_key="G", transpose_chromatic=-5,
+              transpose_diatonic=-3)
+    assert _with_key("Cor 1.2", hn) == "Cor en Sol 1.2"
+    assert _with_key("Trombone", Part(name="Trombone", instrument="Trombone")) == "Trombone"
+    sp = PartSpec(name="Cornet", number="1.2", instrument="Cornet", instrument_key="A")
+    assert _with_key("Cornet 1.2", sp) == "Cornet en La 1.2"
+    assert _with_key("Flûte", None) == "Flûte"
+
+
+def test_opera_character_shown_with_its_name(monkeypatch):
+    """A character recognised as its voice through a learned label ("Florestin" → Tenor): the part is shown
+    with the character's name, the voice stays the instrument; a voice name stays as it is."""
+    from partiscan import dictionaries as dic
+    from partiscan.layout import spec_from_label
+    monkeypatch.setattr(dic, "learned", lambda: {dic.label_key("Florestin"): "Tenor"})
+    monkeypatch.setenv("PS_LEARNROLES", "1")   # (character names are no longer learned: older files)
+    dic._MI_CACHE.clear()
+    sp = spec_from_label("Florestin")
+    assert sp.instrument == "Tenor" and sp.display_label == "Florestin"
+    assert spec_from_label("Ténor").display_label == ""
+    dic._MI_CACHE.clear()
+
+
+def test_character_names_follow_their_part_not_learned(monkeypatch):
+    """Opera characters: not learned for other scores; within the score, the name or its abbreviation
+    designates the voice part that carries it ("Meu." → the mezzo "La Meunière", not the cornet; "Florestin"
+    → its tenor, not the first tenor); the part is shown with the character's name."""
+    from types import SimpleNamespace
+    from partiscan import dictionaries as dic
+    from partiscan.layout import PartSpec, apply_specs, role_label, staff_targets
+    monkeypatch.setattr(dic, "learned", lambda: {dic.label_key("Florestin"): "Tenor"})
+    dic._MI_CACHE.clear()
+    assert dic.match_instrument("Florestin")[0] is None
+    specs = [PartSpec(name="Cornet", instrument="Cornet", instrument_key="A", labels=["Cornet", "Meu."]),
+             PartSpec(name="Mezzo-soprano", instrument="Mezzo-soprano", labels=["Mezzo-soprano", "La Meunière"]),
+             PartSpec(name="Tenor", instrument="Tenor", labels=["Ténor"]),
+             PartSpec(name="Tenor", instrument="Tenor", labels=["Ténor", "Florestin"])]
+    assert staff_targets("Meu.", specs) == [(1, "direct", 0)]
+    assert staff_targets("Florestin", specs) == [(3, "direct", 0)]
+    assert role_label(specs[1]) == "La Meunière" and role_label(specs[2]) == "" and role_label(specs[0]) == ""
+    sc = SimpleNamespace(parts=[SimpleNamespace(name="", display_label="", tones=[], no_key=False)
+                                for _ in specs])
+    apply_specs(sc, specs)
+    assert [p.display_label for p in sc.parts] == ["", "La Meunière", "", "Florestin"]
+    assert dic.learn_label("Dorimont", "Baritone Voice") is False
+    dic._MI_CACHE.clear()
+
+
+def test_key_of_the_instrument_read_in_front_of_the_staves():
+    """"2 Cors en mi b" on page 1, "2 Cors en sol" on page 7: the horn starts in E♭ (whatever key the list of
+    instruments gave it) and changes to G where the name says so; its divisi staff follows."""
+    from types import SimpleNamespace as NS
+    from partiscan import tones as T
+    from partiscan.model import Measure, Part, Score
+    from partiscan.omr.engine import _tones_from_labels
+
+    def ms():
+        out = []
+        for k in range(4):
+            m = Measure(number=k + 1)
+            m.bbox = NS(page=0 if k < 2 else 6)
+            m.staff_index = 4
+            m.new_system = k in (0, 2)
+            out.append(m)
+        return out
+    hn = Part(id="P1", name="Horn", instrument="Horn", instrument_key="G", octave=-1, measures=ms())
+    dv = Part(id="P2", name="Horn div. 2", instrument="Horn", instrument_key="G", octave=-1, measures=ms())
+    sc = Score(parts=[hn, dv])
+    pages = [NS(page=NS(index=0), instrument_names={4: "2 Cors en mi b"}),
+             NS(page=NS(index=6), instrument_names={4: "2 Cors en sol"})]
+    _tones_from_labels(sc, pages)
+    assert hn.instrument_key == "Eb" and T.tone_at(hn, 1)["key"] == "Eb" and T.tone_at(hn, 3)["key"] == "G"
+    assert dv.instrument_key == "Eb" and T.tone_at(dv, 3)["key"] == "G"
+
+
+def test_validated_list_longer_than_the_first_system():
+    """Instruments validated for the whole score (more than the staves of page 1): the staves take the
+    instruments their names designate, the others are absent (the horn no longer on the bassoon, the voice no
+    longer on the horn); the key read in front of the staff wins."""
+    from partiscan.layout import PartSpec, spec_from_label
+    from partiscan.project import Project
+    specs = [PartSpec(name="Flute", instrument="Flute", labels=["Flûte"]),
+             PartSpec(name="Piccolo", instrument="Piccolo", labels=["Piccolo"]),
+             PartSpec(name="Bassoon", instrument="Bassoon", labels=["Basson"]),
+             PartSpec(name="Horn", instrument="Horn", instrument_key="G", octave=-1, labels=["Cors"]),
+             PartSpec(name="Cornet", instrument="Cornet", instrument_key="A", labels=["Cornet", "Meu."]),
+             PartSpec(name="Mezzo-soprano", instrument="Mezzo-soprano", labels=["La Meunière"]),
+             PartSpec(name="Violin", number="1", instrument="Violin", labels=["Violons I"])]
+    read = [spec_from_label(x, "Portée") for x in ["Flûte", "1 Basson", "2 Cors en mi b", "La Meunière", "Violons I"]]
+    absent = Project._absent_specs(specs, read)
+    assert absent == {1, 4}
+    assert specs[3].instrument_key == "Eb"
+
+
+def test_working_folder_emptied_during_the_session(tmp_path):
+    """Temporary folder emptied by a cleaner while the project is open: the images are taken again from
+    the saved project (display, reading, saving) instead of a project saved without its pages."""
+    import shutil
+    import numpy as np
+    from partiscan.model import PageImage
+    from partiscan.omr.image import save_png
+    from partiscan.project import Project
+    pr = Project()
+    img = np.full((40, 60), 255, np.uint8)
+    pg = PageImage(index=0, source="x.png", source_page=0, image_file="page_000.png", dpi=300, width=60, height=40)
+    save_png(os.path.join(pr.workdir, pg.image_file), img)
+    pg.read = True
+    pr.score.pages = [pg]
+    f = str(tmp_path / "p.psproj")
+    pr.save(f)
+    shutil.rmtree(pr.workdir)
+    assert os.path.exists(pr.page_image_path(pg))
+    shutil.rmtree(pr.workdir)
+    pr.save(f)
+    pr2 = Project.open(f)
+    assert os.path.exists(pr2.page_image_path(pg, render=False))
+    pr.path = None
+    shutil.rmtree(pr.workdir)
+    import pytest
+    with pytest.raises(OSError):
+        pr.save(str(tmp_path / "q.psproj"))
+
+
+def test_character_names_read_on_the_pages_name_the_voice_parts():
+    """Character written in front of a voice staff on any page ("Dorimont" on page 7): the part is shown
+    with that name and keeps it among its labels (its abbreviation finds it on the following pages)."""
+    from types import SimpleNamespace as NS
+    from partiscan.model import Measure, PageImage, Part, StaffInfo
+    from partiscan.project import Project
+    pr = Project()
+    pg = PageImage(index=0, source="x.png")
+    pg.staves = [StaffInfo(lines=[0, 1, 2, 3, 4], x0=0, x1=10, system=0, label="Flûte"),
+                 StaffInfo(lines=[0, 1, 2, 3, 4], x0=0, x1=10, system=0, label="Dorimont")]
+    pr.score.pages = [pg]
+    pr.score.kind = "score"
+    fl = Part(id="P1", name="Flute", instrument="Flute", labels=["Flûte"])
+    bv = Part(id="P2", name="Baritone Voice", instrument="Baritone Voice", labels=["Baryton (voix)"])
+    for p, si in ((fl, 0), (bv, 1)):
+        m = Measure(number=1)
+        m.bbox = NS(page=0)
+        m.staff_index, m.new_system = si, True
+        p.measures = [m]
+    pr.score.parts = [fl, bv]
+    pr._after_merge()
+    assert bv.display_label == "Dorimont" and "Dorimont" in bv.labels and fl.display_label == ""
+
+
+def test_name_corrected_by_hand_leaves_the_wrong_instrument():
+    from partiscan.editing_staves import _drop_label
+    from partiscan.model import Part, Score
+    cor = Part(id="P1", name="Cornet", instrument="Cornet", labels=["Cornet", "Meu."])
+    mez = Part(id="P2", name="Mezzo-soprano", instrument="Mezzo-soprano", labels=["La Meunière", "Meu."])
+    sc = Score(parts=[cor, mez])
+    sc.layout_choices = {"specs": [{"name": "Cornet", "instrument": "Cornet", "labels": ["Cornet", "Meu."]}]}
+    _drop_label(sc, "Meu.", mez)
+    assert cor.labels == ["Cornet"] and "Meu." in mez.labels
+    assert sc.layout_choices["specs"][0]["labels"] == ["Cornet"]
+
+
+def test_instrument_with_several_keys_shows_them_all():
+    from partiscan.model import Measure, Part
+    from partiscan.tones import keys_shown
+    hn = Part(id="P1", name="Horn", instrument="Horn", instrument_key="Eb", octave=-1,
+              transpose_chromatic=-9, transpose_diatonic=-5, measures=[Measure(number=k + 1) for k in range(3)])
+    assert keys_shown(hn) == ["Eb"]
+    hn.measures[2].tone = "G:0"
+    assert keys_shown(hn) == ["Eb", "G"]
+
+
+def test_abbreviation_given_to_one_voice_part_finds_it_again():
+    """"1 Not." assigned by hand to the first notary (another tenor than Florestin): the following pages find
+    that part by this abbreviation; reassigning it removes it from the other tenor."""
+    from partiscan.editing_staves import _drop_label
+    from partiscan.layout import PartSpec, staff_targets
+    from partiscan.model import Part, Score
+    specs = [PartSpec(name="Tenor", instrument="Tenor", labels=["Ténor", "Florestin"]),
+             PartSpec(name="Tenor", instrument="Tenor", labels=["Ténor", "1' Notaire", "1 Not."])]
+    assert staff_targets("1 Not.", specs) == [(1, "direct", 0)]
+    a = Part(id="P1", name="Tenor", instrument="Tenor", labels=["Ténor", "Florestin", "1 Not."])
+    b = Part(id="P2", name="Tenor", instrument="Tenor", labels=["Ténor", "1' Notaire", "1 Not."])
+    _drop_label(Score(parts=[a, b]), "1 Not.", b)
+    assert "1 Not." not in a.labels and "1 Not." in b.labels
+
+
+def test_numbered_character_abbreviations():
+    from partiscan.layout import PartSpec, staff_targets
+    specs = [PartSpec(name="Tenor", instrument="Tenor", labels=["Ténor", "Florestin"]),
+             PartSpec(name="Tenor", instrument="Tenor", labels=["Ténor", "1' Notaire"]),
+             PartSpec(name="Tenor", instrument="Tenor", labels=["Ténor", "2º Notaire"])]
+    for lab, k in (("1 Not.", 1), ("1er Not.", 1), ("1“ Not.", 1), ("2°Not.", 2)):
+        assert staff_targets(lab, specs) == [(k, "direct", 0)], lab
+
+
+def test_transposing_part_key_signatures_follow_the_full_score():
+    """Cornet set in A whose key signatures were those of another key: validating its instrument rewrites
+    them from the concert key of the full score (like the clarinet in A), changes it had missed included."""
+    from partiscan import tones as T
+    from partiscan.editing import Editor
+    from partiscan.model import Measure, Part, Score
+
+    def ms(keys):
+        out = []
+        for k in range(4):
+            m = Measure(number=k + 1)
+            m.key = keys.get(k)
+            out.append(m)
+        return out
+    vn = Part(id="P1", name="Violin", instrument="Violin", measures=ms({0: 0, 3: 3}))
+    vc = Part(id="P2", name="Cello", instrument="Cello", measures=ms({0: 0, 3: 3}))
+    cn = Part(id="P3", name="Cornet", instrument="Cornet", instrument_key="Bb", transpose_chromatic=-3,
+              transpose_diatonic=-2, tones=[{"key": "A", "octave": 0}, {"key": "Bb", "octave": 0}], measures=ms({0: -5}))
+    sc = Score(parts=[vn, vc, cn])
+    sc.kind = "score"
+    Editor(sc).set_part(2, "Cornet", -3, -2, None, T.part_tones(cn), False)
+    assert cn.instrument_key == "A"
+    assert cn.measures[0].key == -3 and cn.measures[3].key == 0
+
+
+def test_overview_orange_cell_click_marks_it_checked():
+    """Overview: a click on an orange cell marks it checked (kept on the page); the system leaves the uncertain
+    ones once all its present cells are checked."""
+    from types import SimpleNamespace as NS
+    from partiscan.gui.overview import mark_cell_checked
+    pg = NS(index=0, uncertain_systems=[1], checked_cells=[])
+    win = NS(project=NS(pages=[pg], modified=False))
+    data = {"systems": [(0, 0), (0, 1)], "rows": [("Flûte", ""), ("Cor", "")],
+            "cells": {(0, 1): 1, (1, 1): 1}, "doubt": set(), "sys_doubt": {1}}
+    assert mark_cell_checked(win, data, 0, 1)
+    assert pg.checked_cells == [[1, "Flûte"]] and pg.uncertain_systems == [1]
+    assert mark_cell_checked(win, data, 1, 1)
+    assert pg.uncertain_systems == [] and data["checked"] == {(0, 1), (1, 1)}
+
+
+def test_abbreviation_goes_to_the_character_it_starts():
+    """"1er Not." given by mistake to other voice parts on earlier pages: the part whose character it starts
+    ("1' Notaire") wins."""
+    from partiscan.layout import PartSpec, _role_targets
+    specs = [PartSpec(name="Soprano", instrument="Soprano", display_label="Rosalba 1re cousine",
+                      labels=["Soprano", "Rosalba 1re cousine", "1er Not,"]),
+             PartSpec(name="Tenor", instrument="Tenor", display_label="Florestin", labels=["Ténor", "Florestin", "1 Not."]),
+             PartSpec(name="Tenor", instrument="Tenor", display_label="1' Notaire", labels=["Ténor", "1' Notaire"])]
+    assert _role_targets("1er Not,", specs) == [2]
+
+
+def test_abbreviation_of_another_character_ignored():
+    """"1er Not." kept by Florestin from a wrong earlier assignment: ignored, the staff goes to the 1st notary."""
+    from partiscan.layout import PartSpec, _fits_role, staff_targets
+    assert not _fits_role("1er Not.", "Florestin") and _fits_role("Meu.", "La Meunière") and _fits_role("G-D", "Le Grand-Duc")
+    specs = [PartSpec(name="Tenor", instrument="Tenor", labels=["Ténor", "Florestin", "1 Not.", "1er Not."]),
+             PartSpec(name="Tenor", instrument="Tenor", labels=["Ténor", "1' Notaire"])]
+    assert staff_targets("1er Not.", specs) == [(1, "direct", 0)]
+
+
+def test_common_and_cut_time_readings_vote_together():
+    """Change to "C" read as "C" on some staves and "¢" on the others: one time signature, kept (4/4)."""
+    from partiscan.model import Measure, Part
+    from partiscan.omr.engine import _share_time_signatures
+    parts = []
+    for k in range(8):
+        ms = [Measure(number=str(i + 1)) for i in range(3)]
+        ms[0].time = (2, 4)
+        ms[1].time = (4, 4) if k % 2 else (2, 2)
+        parts.append(Part(id=f"P{k}", name=f"P{k}", measures=ms))
+    _share_time_signatures(parts)
+    assert all(p.measures[1].time == (4, 4) for p in parts)
+
+
+def test_concert_pitch_follows_key_change_marked_on_measures():
+    """Cornet "changer en si b": key change marked on the measures without a list of keys; the accidental
+    check compares the concert pitch with the transposition of that key."""
+    from partiscan import score_checks as SC
+    from partiscan.model import Event, Measure, Note, Part, Pitch, Score
+    ms = [Measure(number=str(i + 1)) for i in range(2)]
+    ms[1].tone = "Bb"
+    q = Part(id="P1", name="Cornet", instrument="Cornet", instrument_key="A", transpose_chromatic=-3,
+             transpose_diatonic=-2, measures=ms)
+    p = Pitch(step="C", octave=5)
+    ms[1].key, ms[1].events = 2, [Event(notes=[Note(pitch=p)])]
+    rows = SC._sounding_rows(Score(parts=[q], kind="score"), 1)
+    assert [r[0][3] for r in rows.values()] == [(p.midi() - 2) % 12]
+
+
+def test_time_change_applies_to_parts_absent_from_the_system():
+    """Full score: 4/4 written on the system where some parts are absent (rests added): they take it too."""
+    from partiscan.model import Measure, Part, Score
+    from partiscan.project import Project
+    def part(name, change):
+        ms = [Measure(number=str(i + 1)) for i in range(3)]
+        ms[0].time = (2, 4)
+        if change:
+            ms[1].time = (4, 4)
+        return Part(id=name, name=name, measures=ms)
+    sc = Score(parts=[part("A", True), part("B", True), part("C", False)])
+    sc.kind = "score"
+    pr = Project.__new__(Project)
+    pr.score, pr.modified = sc, False
+    assert Project._share_time_changes(pr) == 1
+    assert sc.parts[2].measures[1].time == (4, 4)
+
+
+def test_above_label_glued_roman_and_misread():
+    from partiscan.omr.text import _clean_above_label as c
+    assert c("Cor.III.IV.") == "Cor. III.IV."
+    assert c("Oor.I.II.") == "Cor. I.II."
+    assert c("Fiag.") == "Fag."
+    assert c("Viol.I.") == "Viol. I."
+
+
+def test_above_label_more_misreads():
+    from partiscan.omr.text import _clean_above_label as c
+    assert c("Filg.") == "Fag."
+    assert c("Cor.Í.IV.") == "Cor. III.IV."
+
+
+
+def test_ordinal_label_l_read_as_one():
+    from partiscan import dictionaries as d
+    assert d.parse_label("2.Vio1.")[2] == [2]
+    assert d.parse_label("F1.")[2] == [1]

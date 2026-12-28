@@ -21,19 +21,13 @@ class Toast(QFrame):
         self.win = win
         self.setObjectName("toast")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet("QFrame#toast{background:#2a2c31;border-radius:10px;}"
-                           "QFrame#toast QLabel{color:#e8e9eb;font-size:13px;}"
-                           "QFrame#toast QToolButton{color:#7fb6ff;border:0;background:transparent;font-size:13px;"
-                           "font-weight:600;padding:0 4px;}"
-                           "QFrame#toast QToolButton:hover{color:#a9ceff;}"
-                           "QFrame#toast QToolButton#close{color:#9da1a8;font-weight:400;}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(14, 10, 8, 10)
         lay.setSpacing(8)
         self.dot = QLabel()
         self.dot.setFixedSize(8, 8)
-        self.dot.setStyleSheet("background:#7fb6ff;border-radius:4px;")
         lay.addWidget(self.dot, 0, Qt.AlignTop)
+        self._apply_style()
         self.text = QLabel("")
         self.text.setWordWrap(True)
         self.text.setMaximumWidth(380)
@@ -68,16 +62,21 @@ class Toast(QFrame):
         self._timer.timeout.connect(self._fade_out)
         self.hide()
 
-    def show_message(self, text: str, timeout_ms: int = 0, undo: bool = False, details=None):
+    def show_message(self, text: str, timeout_ms: int = 0, undo: bool = False, details=None,
+                     action=None):
+        """action: (text, function) of a button in place of "Undo"."""
         text = " ".join(str(text or "").split())
         if not text:
             return
         self.text.setText(text)
-        self.undo_b.setVisible(bool(undo))
+        self._action = action[1] if action else None
+        self.undo_b.setText(action[0] if action else "Annuler")
+        self.undo_b.setVisible(bool(undo or action))
         self._details = details
         self.details_b.setVisible(details is not None)
         if details is not None:
             timeout_ms = max(int(timeout_ms or 0), 10000)
+        self._apply_style()   # follows a change of main colour
         self._anim.stop()
         self._fx.setOpacity(1.0)
         self.adjustSize()
@@ -117,9 +116,20 @@ class Toast(QFrame):
         # bottom left: on the right, the bubble covered the palettes and the buttons used while correcting
         x = r.left() + 18
         y = r.bottom() - self.height() - 18
+        tabs = getattr(getattr(w, "structure_pane", None), "view_tabs", None)
+        try:
+            if tabs is not None and tabs.isVisible():   # Recognition mode: above the tabs of the bottom, not on them
+                y = tabs.mapTo(w, tabs.rect().topLeft()).y() - self.height() - 8
+        except RuntimeError:
+            pass   # (tabs of a pane being rebuilt)
         self.move(x, max(r.top() + 8, y))
 
     def _undo(self):
+        fn, self._action = getattr(self, "_action", None), None
+        if fn is not None:
+            self._fade_out()
+            fn()
+            return
         a = getattr(self.win, "undo_act", None)
         if a is not None and a.isEnabled():
             a.trigger()
@@ -135,6 +145,23 @@ class Toast(QFrame):
     def _anim_done(self):
         if self._fx.opacity() <= 0.01:
             self.hide()
+
+    def _apply_style(self):
+        """Dark bubble ("snackbar"); links and dot in the chosen main colour, lightened for the dark background."""
+        from PySide6.QtGui import QColor
+        from ..theme import accent
+        c = QColor(accent())
+        h, s_, l_, _a = c.getHslF()
+        link = QColor.fromHslF(h, min(1.0, s_), max(l_, 0.68)).name()
+        hover = QColor.fromHslF(h, min(1.0, s_), max(l_, 0.80)).name()
+        self.setStyleSheet("QFrame#toast{background:#2a2c31;border-radius:10px;}"
+                           "QFrame#toast QLabel{color:#e8e9eb;font-size:13px;}"
+                           f"QFrame#toast QToolButton{{color:{link};border:0;background:transparent;font-size:13px;"
+                           "font-weight:600;padding:0 4px;}"
+                           f"QFrame#toast QToolButton:hover{{color:{hover};}}"
+                           "QFrame#toast QToolButton#close{color:#9da1a8;font-weight:400;}")
+        if hasattr(self, "dot"):
+            self.dot.setStyleSheet(f"background:{link};border-radius:4px;")
 
     def enterEvent(self, ev):  # noqa: N802 — the bubble stays while the mouse is over it
         self._timer.stop()

@@ -1,16 +1,16 @@
 """Plausibility rules for measures (reading, opening a project, export)."""
 from __future__ import annotations
 
-import os
+from .model import attributes_once
 
 
+
+@attributes_once
 def drop_measure_rests(score, pages=None) -> int:
     """A measure containing notes does not also have a rest lasting the whole measure: this rest
     is removed, unless the notes are cues (small notes played by another instrument, above a
     whole-measure rest). pages: only the measures of these pages. Returns the number of rests
     removed."""
-    if os.environ.get("PS_NOMRESTRULE"):
-        return 0
     n = 0
     for part in score.parts:
         for mi, m in enumerate(part.measures):
@@ -39,16 +39,49 @@ def drop_measure_rests(score, pages=None) -> int:
 
 
 
+def _misread_measure_rest(score, pi: int, mi: int, full) -> bool:
+    """The only rest of a measure, too short to fill it, is a whole-measure rest read with a wrong value:
+    the small block of the whole rest is taken for a half rest, or for a dotted quarter rest in 3/4.
+
+    Not concerned:
+    - a plain quarter rest or a shorter one: it does not look like a whole rest, and is what remains of
+      a measure whose notes were missed, which must stay flagged;
+    - a measure that is really short (anacrusis, measure cut by a repeat): the other parts last as long
+      as the rest or, in a part alone, the measure before or after completes it."""
+    from collections import Counter
+    from fractions import Fraction
+    from .timing import check_measure, measure_quarters
+    part = score.parts[pi]
+    m = part.measures[mi]
+    if len(m.events) != len(m.voices()):
+        return False   # several rests in a voice
+    if any(e.hidden or e.tuplet or e.quarters() < Fraction(3, 2) for e in m.events):
+        return False
+    if not check_measure(score, pi, mi):
+        return False   # accepted as it is (anacrusis and the last measure that completes it)
+    length = measure_quarters(m)
+
+    def with_notes(mm) -> bool:
+        return any(not e.is_rest and not e.grace for e in mm.events)
+    others = Counter(measure_quarters(p.measures[mi]) for p in score.parts
+                     if p is not part and p.group == part.group and mi < len(p.measures)
+                     and with_notes(p.measures[mi]))
+    if others:
+        return others[length] < max(others.values())
+    return not any(0 <= j < len(part.measures) and with_notes(part.measures[j])
+                   and measure_quarters(part.measures[j]) + length == full for j in (mi - 1, mi + 1))
+
+
+@attributes_once
 def merge_rest_measures(score, pages=None) -> int:
     """A measure containing only rests receives a whole-measure rest and loses all its other
-    rests, in all voices. The fermata and the markings attached to the rests move to the
+    rests, in all voices. A measure whose only rest is a half rest (or another value that a misread
+    whole-measure rest takes) is such a measure too. The fermata and the markings attached to the rests move to the
     whole-measure rest. Returns the number of measures changed."""
     from .model import Event
-    if os.environ.get("PS_NORESTMEASURE"):
-        return 0
     from .timing import voice_quarters
     n = 0
-    for part in score.parts:
+    for pi, part in enumerate(score.parts):
         for mi, m in enumerate(part.measures):
             if not m.events or getattr(m, "multi_rest", 0) or any(e.multi_rest for e in m.events):
                 continue
@@ -60,7 +93,8 @@ def merge_rest_measures(score, pages=None) -> int:
                 # rests shorter than the measure (anacrusis, or missed note: the measure stays flagged as
                 # wrong): nothing is changed
                 full = score.expected_quarters(part, mi)
-                if full and any(voice_quarters(m, v) < full for v in m.voices()):
+                if full and any(voice_quarters(m, v) < full for v in m.voices()) \
+                        and not _misread_measure_rest(score, pi, mi, full):
                     continue
             if len(m.events) == 1 and m.events[0].measure_rest and m.events[0].voice == 1:
                 continue
@@ -88,7 +122,7 @@ def split_sequential_voices(score, pages=None) -> int:
     be split in all parts). Returns the number of measures split."""
     from .model import BBox, Measure
     from .timing import voice_quarters
-    if os.environ.get("PS_NOSPLITVOICES") or len(score.parts) != 1:
+    if len(score.parts) != 1:
         return 0
     part = score.parts[0]
     n = 0
@@ -148,8 +182,6 @@ def share_voice_rests(score, pages=None) -> int:
     copied into the voice that is too short. Returns the number of rests added."""
     from .model import Event
     from .timing import voice_quarters
-    if os.environ.get("PS_NOSHAREREST"):
-        return 0
     n = 0
     for part in score.parts:
         for mi, m in enumerate(part.measures):
@@ -182,12 +214,29 @@ def share_voice_rests(score, pages=None) -> int:
                     break
                 trail.insert(0, e)
             missing = full - q[b]
+            tail_hidden = None
             for use_lead, use_trail in ((True, True), (True, False), (False, True)):
                 tot = sum((e.quarters() for e in (lead if use_lead else []) + (trail if use_trail else [])), 0)
                 if tot and tot == missing:
                     break
             else:
-                continue
+                # common rest at the start, then the second voice stops where the first one has a rest (common
+                # rest too, the voices then merge into chords): the rest of the measure is a hidden rest
+                tot = sum((e.quarters() for e in lead), 0)
+                if not lead or not (0 < tot < missing):
+                    continue
+                stop = tot + q[b]
+                t_ = 0
+                at_rest = False
+                for e in seq_a:
+                    if t_ == stop:
+                        at_rest = e.is_rest
+                        break
+                    t_ += e.quarters()
+                if not at_rest:
+                    continue
+                use_lead, use_trail = True, False
+                tail_hidden = missing - tot
             # the rest must be at the same place that the notes of the other voice do not cover: before the
             # 1st note (and after the last) of the short voice
             def copy_(e):
@@ -205,6 +254,13 @@ def share_voice_rests(score, pages=None) -> int:
                 for e in reversed(trail):
                     m.events.insert(k, copy_(e))
                     n += 1
+            if tail_hidden:
+                from .editing_passages import rests_for
+                k = m.events.index(seq_b[-1]) + 1
+                for e in reversed(rests_for(tail_hidden, voice=b)):
+                    e.hidden = True
+                    m.events.insert(k, e)
+                    n += 1
     return n
 
 
@@ -213,8 +269,6 @@ def drop_flag_heads(score, pages=None) -> int:
     abscissa as the eighth note, 3 to 6 steps further on the stem side (stem down: below),
     with the eighth note's stem the other way. It is removed. Returns the number of notes
     removed."""
-    if os.environ.get("PS_NOFLAGHEAD"):
-        return 0
     flagged = ("eighth", "16th", "32nd", "64th")
     n = 0
     for part in score.parts:
@@ -252,8 +306,6 @@ def sustained_tremolos(score, pages=None) -> int:
     receives) a one-stroke tremolo. Returns the number of notes changed."""
     from fractions import Fraction
     from .model import TYPE_QUARTERS
-    if os.environ.get("PS_NOSUSTREM"):
-        return 0
     fits = {}
     for t, q in TYPE_QUARTERS.items():
         if t == "breve":
@@ -290,8 +342,6 @@ def fix_bass_clefs(score, pages=None) -> int:
     treble clef read at the start of a system is a reading error; it becomes a bass clef and
     the notes keep their place on the staff. Returns the number of clefs corrected."""
     from .model import Clef, Pitch
-    if os.environ.get("PS_NOBASSCLEF"):
-        return 0
     from .model import respell_measure
     n = 0
     for part in score.parts:
@@ -396,10 +446,7 @@ def pair_tremolos(score, pages=None) -> int:
     without common stems): in a voice lasting exactly twice the measure, made of pairs of
     notes of the same value each carrying a tremolo, each pair becomes a two-note tremolo (the
     two half notes are together worth one half note). Returns the number of pairs formed."""
-    import os
     from fractions import Fraction
-    if os.environ.get("PS_NOTREMPAIR"):
-        return 0
     n = 0
     for part in score.parts:
         for mi, m in enumerate(part.measures):
@@ -448,10 +495,7 @@ def drop_lone_voice_rests(score, pages=None) -> int:
     """Secondary voice made only of rests that do not fill the measure (an eighth rest or a half
     rest read alone in voice 2): they serve no purpose and made the measure count as wrong;
     removed. Returns the number of rests removed."""
-    import os
     from .timing import voice_quarters
-    if os.environ.get("PS_NOLONEVOICEREST"):
-        return 0
     n = 0
     for part in score.parts:
         for mi, m in enumerate(part.measures):

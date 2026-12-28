@@ -102,7 +102,7 @@ def _ocr_bpm(gray, x1, y, d) -> int:
 
 def fix_tempo_equations(results, removed, staves, d: float, text_spans=None, gray=None) -> int:
     """Removes the notes of a tempo marking; returns the number of "=" signs handled."""
-    if os.environ.get("PS_NOTEMPOEQ") or not results:
+    if not results:
         return 0
     eqs = [(x0, x1, y, 0) for x0, x1, y in _eq_glyphs(removed, staves, d)]
     for t in _eq_from_text(text_spans):

@@ -338,7 +338,7 @@ def _report_stale_body(d, marker, fault_path, actions_path):
                 body += f"\nErreur dans {fm[0]} + 0x{fm[1]:x} (code 0x{fm[2]:08X})"
         if os.environ.get("PS_AUTOSOFT"):
             body += ("\nL'arrêt vient du moteur d'affichage de la partition (carte graphique) : le rendu "
-                     "logiciel est activé (Affichage ▸ Rendu de la partition).")
+                     "logiciel est activé (Préférences ▸ Apparence ▸ Rendu de la partition).")
         ring = _CD.read_ring(d)
         if ring:
             body += "\n\nDerniers événements Qt (du plus ancien au plus récent)\n" + "\n".join(ring[-80:])

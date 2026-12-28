@@ -25,7 +25,67 @@ def render_svg(opts_json: str, xml: str) -> str:
     tk.setOptions(json.loads(opts_json))
     if not load(tk, xml):
         return ""
-    return tk.renderToSVG(1) if tk.getPageCount() else ""
+    return svg_page(tk) if tk.getPageCount() else ""
+
+
+def render_pages(xml: str, opts_json: str, condense: bool, zoom) -> tuple:
+    """Engraving of a page ahead of its display (other process)."""
+    return engrave(_toolkit(), xml, json.loads(opts_json), condense, zoom)
+
+
+def engrave(tk, xml: str, opts: dict, condense: bool, zoom, known=None, quick: bool = False) -> tuple:
+    """(SVG pages, justified width) of an excerpt. known: justified width of the previous engraving, used
+    again if quick (edit inside the measures)."""
+    import re
+    tk.setOptions(opts)
+    justify = bool(opts.get("adjustPageWidth") and opts["breaks"] == "encoded")
+    jkey = (json.dumps(opts, sort_keys=True, default=str), xml.count("<measure"), zoom, condense)
+    if condense:
+        # full score: staves absent from the system of the original (hidden) are not engraved; a read but
+        # empty staff keeps an invisible note. MusicXML → MEI in a single loading (key changes fixed
+        # in the text), then the condensed MEI is loaded once
+        mei = mei_of(tk, xml)
+        if mei is not None:
+            xml = re.sub(r"<scoreDef ", '<scoreDef optimize="true" ', mei, count=1)
+            opts = dict(opts, condense="encoded", condenseFirstPage=True)
+    same = justify and quick and known is not None and known[0] == jkey
+    if same and known[1] is not None:
+        # same layout as the previous engraving (an edit inside the measures): directly at the width
+        # found then, a single engraving instead of two
+        pw, n_sys = known[1], known[2]
+        tk.setOptions(dict(opts, pageWidth=pw, adjustPageWidth=False))
+        load(tk, xml)
+        if tk.getPageCount() == 1:
+            p2 = svg_page(tk)
+            if p2.count('class="system"') == n_sys:
+                return [p2], known
+    tk.setOptions(opts)
+    load(tk, xml)
+    pages = [svg_page(tk, i + 1) for i in range(tk.getPageCount())]
+    if same and known[1] is None:
+        # the justified engraving did not keep the lines of this excerpt last time: not tried again
+        # after an edit inside the measures (it cost two loadings for nothing)
+        return pages, known
+    if justify and len(pages) == 1:
+        # part on its original lines: 2nd engraving at the width of the longest line, so that all staves
+        # have the same width (justified)
+        mw = re.search(r'width="(\d+)px"', pages[0][:600])
+        if mw:
+            wpx = int(mw.group(1))
+            n_sys = pages[0].count('class="system"')
+            # small margin: at the exact width, rounding sometimes pushes the last measure of a line onto
+            # a new system
+            pw = int(wpx * 100 / zoom) + int(opts.get("pageMarginLeft", 60)) \
+                + int(opts.get("pageMarginRight", 60)) + 10
+            tk.setOptions(dict(opts, pageWidth=pw, adjustPageWidth=False))
+            load(tk, xml)
+            if tk.getPageCount() == 1:
+                p2 = svg_page(tk)
+                if p2.count('class="system"') == n_sys:
+                    return [p2], (jkey, pw, n_sys)
+                # lines distributed differently: 1st engraving (not justified) kept
+                known = (jkey, None, n_sys)
+    return pages, known
 
 
 # ------------------------------------------------------------------ key signature changes per staff
@@ -107,6 +167,38 @@ def fix_key_changes(mei: str, changes) -> str:
         return mei
     out.append(mei[pos:])
     return "".join(out)
+
+
+# "X" of the free time signature (SMuFL U+E09C, Bravura, font units)
+FREE_TIME_PATH = "M405 -377L238 0L405 375H332L202 72L73 375H0L167 0L0 -377H73L202 -72L332 -377Z"
+
+
+def svg_page(tk, n: int = 1) -> str:
+    """tk.renderToSVG(n), with the sign of the free time signature. Never given to Verovio as such (its MusicXML
+    import crashes on it when a measure holds a whole-measure rest, and its fonts do not all have the sign): the
+    score to display has a "C" there (never written otherwise: 4/4 is always in digits), redrawn here."""
+    import re
+    svg = tk.renderToSVG(n)
+    if 'id="E08A' in svg:
+        svg = re.sub(r'((?:<path id="E08A[^"]*"|<g id="E08A[^"]*">\s*<path)[^>]*?\sd=")[^"]*"',
+                     lambda m: m.group(1) + FREE_TIME_PATH + '"', svg)
+    return svg
+
+
+def mei_of(tk, xml: str):
+    """MEI of a MusicXML score after a single loading, with the key signature changes of transposing
+    instruments fixed in the text (see load): the caller loads it, changed or not, only once. None if
+    Verovio cannot read the score."""
+    if not tk.loadData(xml):
+        return None
+    mei = tk.getMEI()
+    try:
+        ch = _key_changes(xml) if "<score-partwise" in xml[:2000] else None
+        if ch:
+            return fix_key_changes(mei, ch) or mei
+    except Exception:  # noqa: BLE001 — display only: the plain engraving stays
+        pass
+    return mei
 
 
 def load(tk, xml: str) -> bool:

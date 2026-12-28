@@ -313,23 +313,18 @@ class SelectionBar(QWidget):
         self.label.setMinimumWidth(100)
         from PySide6.QtWidgets import QSizePolicy
         self.label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        import os as _os
-        old_ = bool(_os.environ.get("PS_OLDBAR"))
-        if old_:
-            lay.addWidget(QLabel("Grille :"))
         self.grid = QComboBox()
         gcol = self.grid.palette().text().color().name()   # (list text colour)
         for key, label, _ in GRID_VALUES:
-            ic = None if old_ else icon(key, gcol)
+            ic = icon(key, gcol)
             if ic is not None:
                 # note value (like the durations palette); the name as a tooltip
                 self.grid.addItem(ic, "", key)
                 self.grid.setItemData(self.grid.count() - 1, f"Grille : {label.lower()}", Qt.ToolTipRole)
             else:
                 self.grid.addItem(label, key)
-        if not old_:
-            self.grid.setIconSize(QSize(22, 22))
-            self.grid.setMinimumWidth(58)
+        self.grid.setIconSize(QSize(22, 22))
+        self.grid.setMinimumWidth(58)
         self.grid.setToolTip("Grille rythmique : avance du curseur de saisie (→ en mode insertion) et valeur dont "
                              "Alt+Maj+→ / Alt+Maj+← allongent ou raccourcissent les notes (Alt+[ / Alt+] : grille "
                              "plus fine / plus large)")
@@ -453,10 +448,9 @@ class SelectionBar(QWidget):
 
     def set_info(self, html: str):
         self._html = html
-        import os as _os
         hint = ("<i>Clic : note ; Ctrl+clic, Maj+clic : plusieurs ; double-clic : mesure ; glisser dans "
                 "le vide : déplacer la partition ; N : mode insertion ; F1 : aide</i>")
         # (lightening: no more permanent help line; it stays as a tooltip)
-        txt = (html or ("" if not _os.environ.get("PS_OLDBAR") else hint)).replace("<br>", " — ")
+        txt = (html or "").replace("<br>", " — ")
         self.label.setText(txt)
         self.label.setToolTip(txt or hint.replace("<i>", "").replace("</i>", ""))

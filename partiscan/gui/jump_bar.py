@@ -197,6 +197,19 @@ class JumpBar(QFrame):
                     walk(top.menu(), [top.text().replace("&", "")])
         except Exception:  # noqa: BLE001
             pass
+        try:   # commands without a menu entry (previous page, playback…), then the texts and tempos
+            for a in w.actions():
+                text = a.text().replace("&", "").split("\t")[0]
+                key = _fold(_tr(text).rstrip("…"))
+                if text and a.menu() is None and a.isEnabled() and not a.property("km") and key not in seen:
+                    seen.add(key)
+                    out.append((_tr(text), "", a.shortcut().toString(QKeySequence.NativeText), "cmd", a.trigger))
+            for kind, term, fn in w.text_entries(list(w.TEXT_KINDS)):
+                if _fold(term) not in seen:
+                    seen.add(_fold(term))
+                    out.append((term, _tr("Ajouter un texte") + " ▸ " + _tr(w.TEXT_KINDS[kind][1]), "", "cmd", fn))
+        except Exception:  # noqa: BLE001
+            pass
         try:
             from ..keymap import ACTIONS
             km = w.keymap

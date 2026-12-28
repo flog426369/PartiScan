@@ -52,18 +52,17 @@ def _init(cfg: dict, queue=None) -> None:
     os.environ.setdefault("OMP_NUM_THREADS", "2")
     if cfg.get("threads"):
         os.environ["PS_ORT_THREADS"] = str(cfg["threads"])  # networks: share of the cores per process
-    if not os.environ.get("PS_NOTHREADCAP"):
-        # each reading process limits itself to its share of the cores: OpenCV, matrix computations and OCR
-        # each took all the cores, in each of the processes (5 processes × 16 threads on a 16-thread CPU: the
-        # busy pages of the first batch took 30 to 50 s instead of 10 to 25)
-        nt = str(max(1, int(cfg.get("threads") or 1)))
-        for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
-            os.environ[k] = nt
-        try:
-            import cv2
-            cv2.setNumThreads(int(nt))
-        except Exception:  # noqa: BLE001
-            pass
+    # each reading process limits itself to its share of the cores: OpenCV, matrix computations and OCR
+    # each took all the cores, in each of the processes (5 processes × 16 threads on a 16-thread CPU: the
+    # busy pages of the first batch took 30 to 50 s instead of 10 to 25)
+    nt = str(max(1, int(cfg.get("threads") or 1)))
+    for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ[k] = nt
+    try:
+        import cv2
+        cv2.setNumThreads(int(nt))
+    except Exception:  # noqa: BLE001
+        pass
     if queue is not None:
         from . import page_progress as PP
         PP.HOOK[0] = lambda idx, f, st: queue.put_nowait((idx, f, st))
@@ -148,7 +147,7 @@ def _read_one(task):
         ensure_page_file(page, img_path)
         gray = load_image(img_path)
         spans = mchars = None
-        if page.source.lower().endswith(".pdf") and os.path.exists(page.source):
+        if page.source.lower().endswith(".pdf") and os.path.exists(page.source) and not page.turns % 4:
             spans = page_text_spans(page.source, page.source_page, page.dpi, page.crop or None)
             mchars = page_music_chars(page.source, page.source_page, page.dpi, page.crop or None)
         pr = read_gray_page(gray, page, text_spans=spans, music_chars=mchars)

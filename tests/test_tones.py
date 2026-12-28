@@ -93,20 +93,23 @@ def test_instrument_window_tones_and_no_key():
     s = _score()
     ed = Editor(s)
     hn = s.parts[2]
-    # horn in E (start, key signature) and in F written without a key signature
-    ed.set_part(2, "Cor", -8, -5, None, [{"key": "E", "octave": -1, "no_key": False},
-                                         {"key": "F", "octave": 0, "no_key": True}])
+    # horn in E (start) and in F; "without a key signature" is global for the instrument
+    ed.set_part(2, "Cor", -8, -5, None, [{"key": "E", "octave": -1}, {"key": "F", "octave": 0}], no_key=True)
     assert len(hn.tones) == 2
     ed.select(hn.measures[2].id)
     ed.set_tone("F", 0)
-    assert _keys(s, hn) == [-3, -3, 0, 0]
-    # the starting key written without a key signature too
-    ed.set_part(2, "Cor", -8, -5, None, [{"key": "E", "octave": -1, "no_key": True},
-                                         {"key": "F", "octave": 0, "no_key": True}])
     assert _keys(s, hn) == [0, 0, 0, 0]
-    # F removed from the list: the change disappears, back to E with its key signature
-    ed.set_part(2, "Cor", -8, -5, None, [])
+    # F removed from the list, with a key signature again: the change disappears, back to E
+    ed.set_part(2, "Cor", -8, -5, None, [], no_key=False)
     assert hn.measures[2].tone == "" and _keys(s, hn) == [-3] * 4
+
+
+def test_old_per_key_setting_counts_for_the_whole_instrument():
+    from partiscan import tones as T
+    s = _score()
+    hn = s.parts[2]
+    hn.tones = [{"key": "E", "octave": -1, "no_key": False}, {"key": "F", "octave": 0, "no_key": True}]
+    assert T.no_key_at(hn, 0) and T.no_key_at(hn, 3)
 
 
 def test_concert_votes_use_key_in_force():
@@ -223,3 +226,19 @@ def test_no_key_signature_under_percussion_clef():
     assert T.clear_percussion_keys(s) == []
     x = export_xml(s)
     assert x.count("<fifths>0</fifths>") >= 1
+
+
+def test_keys_of_the_piece_are_those_voted_measure_by_measure():
+    from partiscan import tones as T
+    s = _score()
+    fl, cl, hn = s.parts
+    for p, k in ((fl, -1), (cl, 2), (hn, 3)):
+        p.measures[2].key = k
+    hn.measures[3].key = 0      # (one part alone: no change of the piece)
+    told = T.piece_keys(s)
+    assert told == {0: 1, 2: -1}
+    assert all(T.concert_key_at(s, k) == c for k, c in told.items())
+    hn.name, hn.instrument = "Clarinette 2", "Clarinet"   # (a horn may be written without a key signature)
+    for p in s.parts:
+        p.measures[2].key = 0
+    assert T.piece_keys(s) == {0: 1, 2: T.NO_SIGNS}

@@ -88,7 +88,7 @@ NAMES = {
 KEYS = {
     "Do": ("C", "C", "Do"), "Si♭": ("B♭", "B", "Si♭"), "La": ("A", "A", "La"), "Sol": ("G", "G", "Sol"),
     "Fa": ("F", "F", "Fa"), "Mi": ("E", "E", "Mi"), "Mi♭": ("E♭", "Es", "Mi♭"), "Ré": ("D", "D", "Re"),
-    "Ré♭": ("D♭", "Des", "Re♭"),
+    "Ré♭": ("D♭", "Des", "Re♭"), "La♭": ("A♭", "As", "La♭"), "Si": ("B", "H", "Si"),
 }
 _IN = {"en": "in", "de": "in", "es": "en"}
 _COL = {"en": 0, "de": 1, "es": 2}

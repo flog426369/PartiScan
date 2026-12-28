@@ -29,13 +29,13 @@ def _new(parts, name, sys_, si, idx, staff_part, pr):
 def test_new_part_goes_under_the_staff_above():
     parts = _parts("Flûte", "Hautbois", "Cor", "Trompette", "Violon")
     pr = _PR()
-    # system: Flute, Oboe, [Celesta], Trumpet, Violin (the horn is hidden)
+    # system: Flute, Oboe, [Celesta], Trumpet, Violin (the horn is hidden: usual order between the two neighbours)
     sys_ = [10, 11, 12, 13, 14]
     pr._staff_part = {(0, 10): 0, (0, 11): 1, (0, 13): 3, (0, 14): 4}
     pi = _new(parts, "Célesta", sys_, 0, 12, pr._staff_part, pr)
     _note_neighbours(parts, [pi], pr, 0, sys_)
     order = placement_order(parts)
-    assert [parts[k].name for k in order] == ["Flûte", "Hautbois", "Célesta", "Cor", "Trompette", "Violon"]
+    assert [parts[k].name for k in order] == ["Flûte", "Hautbois", "Cor", "Célesta", "Trompette", "Violon"]
 
 
 def test_new_part_at_top_goes_above_the_staff_below():

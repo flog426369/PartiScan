@@ -207,7 +207,7 @@ def solve_voice(m: Measure, voice: int, expected: Fraction, grid: Grid | None = 
         e._others = n_notes >= 3
     for e in evs:
         e._beam_extra = False
-    if not os.environ.get("PS_NOBEAMEXTRA") and not (grid is not None and grid.ok()):
+    if not (grid is not None and grid.ok()):
         _mark_beam_extra(evs)  # separate part only (the full score has its grid)
     g = _group_hypotheses(evs, expected - q)
     if g:
@@ -259,7 +259,7 @@ def solve_voice(m: Measure, voice: int, expected: Fraction, grid: Grid | None = 
             break
     if not sols:
         return 0
-    if motifs and not os.environ.get("PS_NOMOTIF"):
+    if motifs:
         # musical language: a rhythm already read correctly elsewhere in the part (or the column) is
         # preferred; a two-touch-up solution must match such a pattern
         adj = []
@@ -291,7 +291,6 @@ def solve_voice(m: Measure, voice: int, expected: Fraction, grid: Grid | None = 
             if len(a) > 4 and a[4] == "dot" and getattr(e, "_dot_stacc_owner", None) is not None:
                 e._dot_stacc_owner.staccato = False  # the dot belonged to this note
             e.duration_type, e.dots = a[1], a[2]
-            e._solved = True
             if e.beam_group and ORDER.index(a[1]) < 3:
                 e.beam_group = None  # quarter note: taken out of the beam group
     return len(choice)
@@ -302,8 +301,6 @@ def _group_hypotheses(evs, need) -> int:
     - notes of the same group read with a different number of beams (an eighth note among
       sixteenths): all take the majority value;
     - three beamed eighth notes without a readable "3": triplet."""
-    if os.environ.get("PS_NOGROUPHYP"):
-        return 0
     from collections import Counter
     groups: dict = {}
     for e in evs:
@@ -346,7 +343,6 @@ def _group_hypotheses(evs, need) -> int:
             e.tuplet = tup
             if getattr(e, "_undot", False):
                 e.dots = 0
-        e._solved = True
     return len(sols[0][1])
 
 
@@ -356,7 +352,7 @@ def insert_tentative(score, part, mi) -> int:
     inserted in its place."""
     m = part.measures[mi]
     tent = getattr(m, "_tentative", None)
-    if not tent or os.environ.get("PS_NOTENTATIVE"):
+    if not tent:
         return 0
     m._tentative = []
     if len(m.voices()) > 1 or not m.events or any(e.measure_rest for e in m.events):
@@ -372,7 +368,6 @@ def insert_tentative(score, part, mi) -> int:
         return 0
     x, e = fits[0]
     e.voice = m.events[0].voice
-    e._solved = True
     k = 0
     for i, ev in enumerate(m.events):
         ex = _x(ev)
@@ -421,8 +416,7 @@ def solve_score(score) -> int:
     if not parts:
         return 0
     n_meas = max(len(p.measures) for p in parts)
-    if not os.environ.get("PS_NOGROUPHYP"):
-        n += _drop_stray_wholes(score)
+    n += _drop_stray_wholes(score)
     # rhythmic patterns read correctly, per part
     motifs = [dict() for _ in parts]
     for pi, p in enumerate(parts):

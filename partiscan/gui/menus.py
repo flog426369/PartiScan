@@ -68,10 +68,11 @@ def fill_pitch(w, m, e=None):
     for text, fn, arg in (("Monter d'un degré\tAlt+↑", ed.move_pitch, 1),
                           ("Descendre d'un degré\tAlt+↓", ed.move_pitch, -1),
                           ("Monter d'un demi-ton\tAlt+Maj+↑", ed.move_chromatic, 1),
-                          ("Descendre d'un demi-ton\tAlt+Maj+↓", ed.move_chromatic, -1),
-                          ("Monter d'une octave\tCtrl+Alt+↑", ed.move_pitch, 7),
-                          ("Descendre d'une octave\tCtrl+Alt+↓", ed.move_pitch, -7)):
+                          ("Descendre d'un demi-ton\tAlt+Maj+↓", ed.move_chromatic, -1)):
         w._act(m, text, lambda _=False, f=fn, a=arg: w.run(f, a))
+    # octave: shortcut of the chosen model (Ctrl+↑ ↓ MuseScore and Sibelius, Ctrl+Alt+↑ ↓ Dorico)
+    entry(w, m, "octave_up", "Monter d'une octave", lambda: w._key_action("octave_up"))
+    entry(w, m, "octave_down", "Descendre d'une octave", lambda: w._key_action("octave_down"))
 
 
 def fill_accidentals(w, m, e=None):
@@ -121,9 +122,24 @@ def fill_voices(w, m, e=None):
         entry(w, m, f"voice{v}", f"Voix {v}", lambda _=False, v=v: w.run(w.editor.set_voice, v), ctx,
               checked=(e.voice == v) if ctx else None)
     m.addSeparator()
+    entry(w, m, "input_voice2", "Saisie dans la voix 2 (mode saisie)", w.toggle_input_voice, ctx)
     entry(w, m, "swap_voices", "Inverser les voix 1 et 2", w.swap_voices, ctx)
     entry(w, m, "align_voices", "Aligner deux notes de voix différentes", w.align_voices, ctx)
-    entry(w, m, "flip", "Inverser la hampe", lambda: w._edit_op(w.editor.flip), ctx)
+    entry(w, m, "flip", "Inverser (hampe, position d'une indication)", lambda: w._edit_op(w.editor.flip), ctx)
+
+
+def fill_neighbour(w, m, ctx=False):
+    """Selection duplicated or moved to the instrument next to it."""
+    entry(w, m, "dup_next", "Dupliquer sur l'instrument suivant", lambda: w.to_neighbour(1), ctx)
+    entry(w, m, "dup_prev", "Dupliquer sur l'instrument précédent", lambda: w.to_neighbour(-1), ctx)
+    entry(w, m, "move_next", "Déplacer sur l'instrument suivant", lambda: w.to_neighbour(1, True), ctx)
+    entry(w, m, "move_prev", "Déplacer sur l'instrument précédent", lambda: w.to_neighbour(-1, True), ctx)
+
+
+def fill_move(w, m, ctx=False):
+    entry(w, m, "note_left", "Déplacer la note vers la gauche", lambda: w.move_note(-1), ctx)
+    entry(w, m, "note_right", "Déplacer la note vers la droite", lambda: w.move_note(1), ctx)
+    entry(w, m, "rebeam", "Recalculer les ligatures", w.rebeam, ctx)
 
 
 def fill_grace(w, m, e=None):
@@ -155,16 +171,20 @@ def fill_notes_menu(w, m, e=None):
     if note:
         fill_accidentals(w, m.addMenu("Altération"), e)
     fill_durations(w, m.addMenu("Durée"), e)
-    entry(w, m, "rest", "Note ↔ silence",
+    entry(w, m, "rest", "Note ou silence",
           (lambda: w.run(w.editor.toggle_rest)) if ctx else (lambda: w._key_action("rest")), ctx)
     if note:
         fill_intervals(w, m.addMenu("Ajouter un intervalle"), e)
-    fill_voices(w, m.addMenu("Voix"), e)
+    fill_voices(w, m.addMenu("Voix et hampes"), e)
+    if not ctx:   # (right-click: in its Edit submenu)
+        fill_neighbour(w, m.addMenu("Vers un autre instrument"))
+        m.addSeparator()
+        fill_move(w, m)
     if note:
         m.addSeparator()
         fill_grace(w, m.addMenu("Note ornementale"), e)
         fill_noteheads(w, m.addMenu("Forme de tête"), e)
-        entry(w, m, None, "Réplique (petites notes)", lambda: w.run(w.editor.toggle_cue),
+        entry(w, m, None, "Petites notes de réplique", lambda: w.run(w.editor.toggle_cue),
               checked=e.cue if ctx else None)
 
 
@@ -223,15 +243,11 @@ def fill_dynamics(w, m, e=None):
     w._act(m, "Retirer les nuances et soufflets", lambda: w.run(w.editor.set_dynamic, None))
 
 
-def fill_texts(w, m, e=None):
-    from PySide6.QtWidgets import QMenu
-    m.clear()
-    for old in m.findChildren(QMenu):
-        if old.parent() is m:
-            old.deleteLater()
-    for kind, label in (("tempo", "Tempo"), ("technique", "Technique de jeu"), ("text", "Texte libre"),
-                        ("dyntext", "Nuance en texte")):
-        m.addMenu(w.text_menu(kind, label, parent=m))
+def fill_words(w, m, e=None):
+    """Texts (one window with a search field instead of lists of terms) and lyrics."""
+    entry(w, m, None, "Texte…", w.add_text_window)
+    if e is None or not e.is_rest:
+        entry(w, m, "lyrics", "Paroles…", w.edit_lyrics, e is not None)
 
 
 def lazy(m, fill, w, e=None):
@@ -247,17 +263,15 @@ def lazy(m, fill, w, e=None):
 
 def fill_indications(w, m, e=None):
     """Markings placed on notes (Notation menu and context menu)."""
-    ctx = e is not None
-    note = not (ctx and e.is_rest)
+    note = e is None or not e.is_rest
+    fill_words(w, m, e)
+    m.addSeparator()
     fill_articulations(w, m.addMenu("Articulations"), e)
     if note:
         fill_ornaments(w, m.addMenu("Ornements"), e)
         fill_tremolo(w, m.addMenu("Trémolo"), e)
         fill_slurs(w, m.addMenu("Liaisons"), e)
     lazy(m.addMenu("Nuances et soufflets"), fill_dynamics, w, e)
-    lazy(m.addMenu("Textes"), fill_texts, w, e)
-    if note:
-        entry(w, m, "lyrics", "Paroles…", w.edit_lyrics, ctx)
 
 
 # ------------------------------------------------------------------ measures
@@ -289,25 +303,35 @@ def fill_staff_groups(w, m):
     w._act(m, "Modifier les groupes…", w.edit_staff_groups)
 
 
-def fill_notation_menu(w, m):
+def fill_measures(w, m):
     ed = w.editor
-    header(m, "Indications")
-    fill_indications(w, m)
-    header(m, "Mesures")
     w._act(m, "Insérer une mesure vide après", lambda: w.run(ed.insert_measure, True))
     w._act(m, "Supprimer la mesure (toutes les portées)", lambda: w.run(ed.delete_measure))
-    fill_barline(w, m.addMenu("Barre de mesure"))
+    m.addSeparator()
     w._act(m, "Remplacer par une pause de mesure", lambda: w.run(ed.set_measure_rest))
     w._act(m, "Pause de plusieurs mesures…", w.change_multirest, "Ctrl+M")
-    w._volta_actions(m.addMenu("Volta (mesures de 1re, 2e fois…)"))
+    m.addSeparator()
     w._kact(m, "mrepeat1", "Mesure répétée (répète la mesure précédente)", lambda: w._measure_repeat(1))
     w._kact(m, "mrepeat2", "Mesure répétée (répète les deux mesures précédentes)", lambda: w._measure_repeat(2))
-    w._kact(m, "line_break", "Saut de ligne avant la mesure (poser / retirer)", w.toggle_line_break)
-    header(m, "Clé, armure, chiffrage")
+
+
+def fill_signatures(w, m):
     sym(w._act(m, "Clé…", lambda: w._object_panel("tb_clef", None)), "tb_clef")
     sym(w._act(m, "Armure…", lambda: w._object_panel("tb_key", None)), "tb_key")
     sym(w._act(m, "Chiffrage…", lambda: w._object_panel("tb_time", None)), "tb_time")
+    m.addSeparator()
     w._act(m, "Chiffrage initial et anacrouse…", lambda: w._confirm_start(force=True))
+
+
+def fill_notation_menu(w, m):
+    fill_indications(w, m)
+    m.addSeparator()
+    fill_measures(w, m.addMenu("Mesures"))
+    bars = m.addMenu("Barres et reprises")
+    fill_barline(w, bars)
+    bars.addSeparator()
+    w._volta_actions(bars.addMenu("Volta (mesures de 1re, 2e fois…)"))
+    w._kact(bars, "line_break", "Saut de ligne avant la mesure (poser / retirer)", w.toggle_line_break)
+    fill_signatures(w, m.addMenu("Clé, armure, chiffrage"))
     w._kact(m, "rehearsal", "Repère (lettre, chiffre, numéro de mesure)…", w.edit_rehearsal)
-    header(m, "Portées et instruments")
     fill_staff_groups(w, m.addMenu("Groupes de portées (conducteur)"))

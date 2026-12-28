@@ -26,8 +26,6 @@ layout_dialogs.InstrumentsDialog.exec = lambda self: (_shown.append(self.result_
 from partiscan.gui import dialogs as _dlg  # noqa: E402
 _dlg.ask_start = lambda *a, **k: (_shown.append(("début", a[1], a[2], a[3])), None)[1]
 _dlg.ask_page_range = lambda parent, n, *a, **k: (1, n)
-from partiscan.gui import rules_dialogs as _rd  # noqa: E402
-_real_ask_objects = _rd.ask_objects
 
 
 def _ask_objects(parent, name, rules):
@@ -37,7 +35,6 @@ def _ask_objects(parent, name, rules):
     return rules.allowed(entry), entry, False, False, False
 
 
-_rd.ask_objects = _ask_objects
 
 out = sys.argv[2] if len(sys.argv) > 2 else "/tmp"
 

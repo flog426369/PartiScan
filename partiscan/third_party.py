@@ -24,7 +24,7 @@ COMPONENTS: list[dict] = [
                                                              "pyside6_pdf", "pyside6_webengine", "shiboken6"],
      "license": "LGPL-3.0-only", "url": "https://www.qt.io/qt-for-python",
      "role": "Interface graphique (Qt 6)",
-     "embedded": ["Qt 6 (LGPL-3.0)", "Qt WebEngine, fondé sur Chromium (LGPL-3.0 ; Chromium : BSD-3-Clause et "
+     "embedded": ["Qt 6 (LGPL-3.0)", "Qt Multimedia et FFmpeg (LGPL) : sortie audio", "Qt WebEngine, fondé sur Chromium (LGPL-3.0 ; Chromium : BSD-3-Clause et "
                   "licences de ses composants)"]},
     {"name": "Verovio", "dist": ["verovio"], "license": "LGPL-3.0-only", "url": "https://www.verovio.org",
      "role": "Gravure de la partition à l'écran",
@@ -33,9 +33,9 @@ COMPONENTS: list[dict] = [
     {"name": "PyMuPDF / MuPDF", "dist": ["pymupdf"], "license": "AGPL-3.0-only",
      "url": "https://pymupdf.readthedocs.io", "role": "Lecture et rendu des PDF",
      "embedded": ["MuPDF (Artifex, AGPL-3.0 ; licence commerciale possible)"]},
-    {"name": "HOMR (lecteur de portée)", "dist": None, "version": "0.7.1 (modèles 509)", "license": "AGPL-3.0", "url": "https://github.com/liebharc/homr",
+    {"name": "HOMR (lecteur de portée)", "dist": None, "version": "1.0.0 (modèles 617)", "license": "AGPL-3.0", "url": "https://github.com/liebharc/homr",
      "role": "Lecture des notes de chaque portée (réseau transformer et générateur MusicXML)",
-     "embedded": ["Modèles encodeur et décodeur ONNX du projet HOMR (AGPL-3.0)"]},
+     "embedded": ["Modèles encodeur et décodeur ONNX du projet HOMR, dont un converti en int8 (CC BY-SA 4.0)"]},
     {"name": "Schéma MusicXML 4.0 (W3C)", "dist": None, "version": "4.0", "license": "W3C Community Final Specification Agreement",
      "url": "https://www.w3.org/2021/06/musicxml40/",
      "role": "Contrôle de conformité des fichiers exportés (avec lxml, s'il est installé)",
@@ -98,6 +98,15 @@ COMPONENTS: list[dict] = [
      "role": "Graphes"},
     {"name": "pywin32-ctypes", "dist": ["pywin32_ctypes"], "license": "BSD-3-Clause",
      "url": "https://github.com/enthought/pywin32-ctypes", "role": "Appels Windows"},
+    {"name": "TinySoundFont", "dist": None, "license": "MIT",
+     "url": "https://github.com/schellingb/TinySoundFont",
+     "role": "Synthèse audio de la lecture de la partition (banques SoundFont)",
+     "embedded": ["stb_vorbis (Sean Barrett, domaine public / MIT) : décodage des banques .sf3"]},
+    {"name": "Banque de sons MuseScore_General", "dist": None, "license": "MIT",
+     "url": "https://musescore.org/en/handbook/3/soundfonts-and-sfz-files",
+     "role": "Sons des instruments de la lecture audio",
+     "embedded": ["FluidR3 (Frank Wen), FluidR3Mono (Michael Cowgill), adaptation S. Christian Collins, "
+                  "Temple Blocks (Ethan Winer), Drumline Cymbals (Michael Schorsch)"]},
     {"name": "PyInstaller (chargeur)", "dist": None, "license": "GPL-2.0-or-later + exception", "url": "https://pyinstaller.org",
      "role": "Lancement de l'exécutable (l'exception de licence couvre les programmes fabriqués)"},
 ]

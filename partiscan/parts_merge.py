@@ -23,7 +23,6 @@ Everything works on the model (no interface): merge(score, parts, …) returns a
 from __future__ import annotations
 
 import copy
-import os
 from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -175,7 +174,7 @@ def align(cms, pms, shift=None, gap=0.35):
     # the full score; the complete computation (n × m similarities, 500,000 for a long string quartet) blocked
     # the interface for nearly a minute at each batch
     band = None
-    if n * m > 40000 and not os.environ.get("PS_NOALIGNBAND"):
+    if n * m > 40000:
         W = max(48, abs(n - m) + 32)
         band = (W, m / n)
 
@@ -582,15 +581,14 @@ def _merge(score, aux_parts, quality_of, report, mrange, eligible):
         if ai not in matches:
             rep.unmatched.append(ap.full_name())
     off = mrange.start if mrange is not None else 0
-    if not os.environ.get("PS_NOPARTJOIN"):
-        aux_parts = list(aux_parts)
-        for ci, lst in by_c.items():
-            joined = _join_pieces(aux_parts, lst, len(score.parts[ci].measures))
-            if joined is not None:
-                aux_parts.append(joined[0])
-                cms0 = score.parts[ci].measures if mrange is None else score.parts[ci].measures[mrange.start:mrange.stop]
-                cms0 = cms0[:64]
-                by_c[ci] = [(len(aux_parts) - 1, joined[1], align(cms0, joined[0].measures[:len(cms0) + 48]))]
+    aux_parts = list(aux_parts)
+    for ci, lst in by_c.items():
+        joined = _join_pieces(aux_parts, lst, len(score.parts[ci].measures))
+        if joined is not None:
+            aux_parts.append(joined[0])
+            cms0 = score.parts[ci].measures if mrange is None else score.parts[ci].measures[mrange.start:mrange.stop]
+            cms0 = cms0[:64]
+            by_c[ci] = [(len(aux_parts) - 1, joined[1], align(cms0, joined[0].measures[:len(cms0) + 48]))]
     for ci, lst in by_c.items():
         rep.matched.add(ci)
         cp = score.parts[ci]
@@ -622,7 +620,7 @@ def _merge(score, aux_parts, quality_of, report, mrange, eligible):
                 if i not in amap:
                     continue
                 j, x = amap[i]
-                if aux_parts[ai].measures[j].bbox is None and not os.environ.get("PS_NOPADSKIP"):
+                if aux_parts[ai].measures[j].bbox is None:
                     continue   # padding measure (part that does not cover this passage), not read
                 # confidence: rhythm only (a clef misread on one side distorts the pitch similarity)
                 x = max(x, measure_sim(cms[i], aux_parts[ai].measures[j]))
@@ -644,7 +642,7 @@ def _merge(score, aux_parts, quality_of, report, mrange, eligible):
             p_ok = _valid(score, cp, mi, cand) and all(_valid(score, cp, mi, m) for m in pms)
             if not p_ok:
                 continue
-            if not os.environ.get("PS_NORESTGUARD") and _is_rest_measure(cand) and \
+            if _is_rest_measure(cand) and \
                     sum(1 for e in cm.events if not e.is_rest and not e.grace) >= 2:
                 # the part is silent where the full score has notes: a rest measure (failed reading of the
                 # part, bad alignment) does not empty the staff
@@ -755,4 +753,4 @@ def _replace(cm, events):
 
 
 def enabled() -> bool:
-    return not os.environ.get("PS_NOPARTSMERGE")
+    return True

@@ -56,7 +56,6 @@ Au-dessous|Below|Darunter|Debajo
 Au-dessus|Above|Darüber|Encima
 au-dessous|below|darunter|debajo
 au-dessus|above|darüber|encima
-Autre rapport…|Other ratio…|Anderes Verhältnis…|Otra proporción…
 Autre…|Other…|Andere…|Otro…
 Barre de fin de mesure|Barline|Taktstrich|Barra de compás
 Barre oblique|Slash|Schrägstrich|Barra oblicua
@@ -82,7 +81,7 @@ Clé…|Clef…|Schlüssel…|Clave…
 Coller|Paste|Einfügen|Pegar
 Coller (à partir du premier élément)|Paste (from the first element)|Einfügen (ab dem ersten Element)|Pegar (a partir del primer elemento)
 Coller ici|Paste here|Hier einfügen|Pegar aquí
-Coller une capture d'écran (Win+Maj+S)|Paste a screenshot (Win+Shift+S)|Bildschirmausschnitt einfügen (Win+Umschalt+S)|Pegar una captura de pantalla (Win+Mayús+S)
+Coller une copie d'écran (Win+Maj+S)|Paste a screenshot (Win+Shift+S)|Bildschirmausschnitt einfügen (Win+Umschalt+S)|Pegar una captura de pantalla (Win+Mayús+S)
 Coller capture|Paste capture|Ausschnitt einfügen|Pegar captura
 Coller à partir de cette mesure|Paste from this measure|Ab diesem Takt einfügen|Pegar a partir de este compás
 Compositeur|Composer|Komponist|Compositor
@@ -157,6 +156,7 @@ Intervalle :|Interval:|Intervall:|Intervalo:
 Intervalle personnalisé|Custom interval|Eigenes Intervall|Intervalo personalizado
 Intervalle personnalisé…|Custom interval…|Eigenes Intervall…|Intervalo personalizado…
 Intégrer les corrections de cette partition|Learn from the corrections of this score|Korrekturen dieser Partitur übernehmen|Integrar las correcciones de esta partitura
+Page du projet sur GitHub|Project page on GitHub|Projektseite auf GitHub|Página del proyecto en GitHub
 Journaux et rapports de plantage…|Logs and crash reports…|Protokolle und Absturzberichte…|Registros e informes de errores…
 La première mesure est une anacrouse (mesure incomplète numérotée 0)|The first measure is a pickup (incomplete measure numbered 0)|Der erste Takt ist ein Auftakt (unvollständig, Nummer 0)|El primer compás es una anacrusa (compás incompleto número 0)
 Lancer la reconnaissance|Start recognition|Erkennung starten|Iniciar el reconocimiento
@@ -449,7 +449,6 @@ Par partie|By part|Nach Stimme|Por parte
 Par page|By page|Nach Seite|Por página
 Partie|Part|Stimme|Parte
 Fausses|Incorrect|Fehlerhaft|Erróneos
-% correctes|% correct|% korrekt|% correctos
 Réseau de symboles|Symbol network|Symbolnetz|Red de símbolos
 Reconnaissance en cours|Recognition in progress|Erkennung läuft|Reconocimiento en curso
 Partition reconnue sur une seule ligne (défilement horizontal)|Recognized score on a single line (horizontal scrolling)|Erkannte Partitur in einer Zeile (horizontaler Bildlauf)|Partitura reconocida en una sola línea (desplazamiento horizontal)

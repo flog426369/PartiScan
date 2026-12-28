@@ -8,8 +8,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
                                QVBoxLayout, QWidget)
 
 from .. import stats as S
+from ..i18n import decimal
 from .charts import HBars, RateRing, TrendLine, VBars
 from ..quality import KIND_LABELS, QUALITY_LABELS, STYLE_LABELS
+from .ask import ask
 
 GROUPINGS = [("Type, gravure et qualité", ("kind", "style", "quality")), ("Type de partition", ("kind",)),
              ("Gravure", ("style",)), ("Qualité du scan", ("quality",)), ("Réseau de symboles", ("net",))]
@@ -108,37 +110,38 @@ class StatsDialog(QDialog):
             txt = (f"<b>{S.source_of(score)}</b><br>{kind} · gravure {_label('style', score.style) or '?'} · qualité "
                    f"{_label('quality', score.quality) or '?'}<br>{st['n_pages']} page(s) · {st['n_parts']} partie(s) · "
                    f"{st['measures']} mesure(s) · {st['notes']} note(s) · {st['chords']} accord(s)<br>"
-                   f"<b>Mesures fausses : {st['bad']} / {st['measures']} — "
-                   f"{S.rate(st['bad'], st['measures']):.1f} % de mesures correctes</b>")
+                   f"<b>Mesures fausses : {st['bad']} / {st['counted']} — "
+                   f"{decimal(format(S.rate(st['bad'], st['counted']), '.1f'))} % de mesures sans rien à signaler</b><br>"
+                   "Les mesures de silence ne sont pas comptées.")
             same = [r for r in S.load_history() if r.get("source") != S.source_of(score)
                     and r.get("kind") == (score.kind or "part") and r.get("style") == (score.style or "modern")
                     and r.get("quality") == (score.quality or "good")]
             if same:
-                m = sum(r["measures"] for r in same)
+                m = sum(S.counted_of(r) for r in same)
                 b = sum(r["bad"] for r in same)
                 txt += (f"<br>Moyenne des autres partitions du même type ({len(same)}) : "
-                        f"{S.rate(b, m):.1f} %")
+                        + decimal(f"{S.rate(b, m):.1f} %"))
         else:
             txt = "Aucune page lue."
         head.setText(txt)
         top = QHBoxLayout()
-        ring = RateRing(S.rate(st["bad"], st["measures"]) if st["measures"] else 0.0, "mesures correctes")
+        ring = RateRing(S.rate(st["bad"], st["counted"]) if st["counted"] else 0.0, "sans rien à signaler")
         top.addWidget(ring)
         top.addWidget(head, 1)
         v.addLayout(top)
         charts = QHBoxLayout()
-        hp = HBars("Mesures correctes par partie")
-        hp.set_rows([(p["name"], S.rate(p["bad"], p["measures"]),
-                      f"{p['name']} : {p['measures'] - p['bad']} / {p['measures']} mesures correctes, "
-                      f"{p['notes']} notes") for p in st["parts"] if p["measures"]])
+        hp = HBars("Mesures sans rien à signaler par partie")
+        hp.set_rows([(p["name"], S.rate(p["bad"], p["counted"]),
+                      f"{p['name']} : {p['counted'] - p['bad']} / {p['counted']} mesures sans rien à signaler, "
+                      f"{p['notes']} notes") for p in st["parts"] if p["counted"]])
         from PySide6.QtWidgets import QScrollArea
         sa = QScrollArea()
         sa.setWidgetResizable(True)
         sa.setWidget(hp)
         sa.setFrameShape(QScrollArea.NoFrame)
         charts.addWidget(sa, 3)
-        vp = VBars("Mesures correctes par page")
-        vp.set_rows([(f"{pg + 1}", S.rate(b, n), f"Page {pg + 1} : {n - b} / {n} mesures correctes")
+        vp = VBars("Mesures sans rien à signaler par page")
+        vp.set_rows([(f"{pg + 1}", S.rate(b, n), f"Page {pg + 1} : {n - b} / {n} mesures sans rien à signaler")
                      for pg, (n, b) in st["pages"].items() if n])
         charts.addWidget(vp, 2)
         v.addLayout(charts, 1)
@@ -146,13 +149,13 @@ class StatsDialog(QDialog):
         w = QWidget()
         v = QVBoxLayout(w)
         v.addWidget(QLabel("Par partie"))
-        tp = _table(["Partie", "Mesures", "Fausses", "% correctes", "Notes", "Accords", "Silences"])
-        _fill(tp, [[(p["name"], "{}"), (p["measures"], "{}"), (p["bad"], "{}"), _pct(p["bad"], p["measures"]),
+        tp = _table(["Partie", "Mesures", "Fausses", "% sans rien à signaler", "Notes", "Accords", "Silences"])
+        _fill(tp, [[(p["name"], "{}"), (p["counted"], "{}"), (p["bad"], "{}"), _pct(p["bad"], p["counted"]),
                     (p["notes"], "{}"), (p["chords"], "{}"), (p["rests"] + p["mrests"], "{}")]
                    for p in st["parts"]])
         v.addWidget(tp, 3)
         v.addWidget(QLabel("Par page"))
-        tg = _table(["Page", "Mesures", "Fausses", "% correctes"])
+        tg = _table(["Page", "Mesures", "Fausses", "% sans rien à signaler"])
         _fill(tg, [[(f"Page {pg + 1}", "{}"), (n, "{}"), (b, "{}"), _pct(b, n)]
                    for pg, (n, b) in st["pages"].items()])
         v.addWidget(tg, 2)
@@ -174,18 +177,18 @@ class StatsDialog(QDialog):
         row.addWidget(clear)
         v2.addLayout(row)
         crow = QHBoxLayout()
-        self.trend = TrendLine("Évolution : mesures correctes à chaque reconnaissance (tirets : moyenne des 5 dernières)")
+        self.trend = TrendLine("Évolution : mesures sans rien à signaler à chaque reconnaissance (tirets : moyenne des 5 dernières)")
         crow.addWidget(self.trend, 3)
         self.gbars = HBars("Par groupe")
         crow.addWidget(self.gbars, 2)
         v2.addLayout(crow, 2)
-        self.tsum = _table(["Groupe", "Partitions", "Pages", "Mesures", "Fausses", "% correctes", "s / page"])
+        self.tsum = _table(["Groupe", "Partitions", "Pages", "Mesures", "Fausses", "% sans rien à signaler", "s / page"])
         v2.addWidget(self.tsum, 2)
         self.total = QLabel()
         v2.addWidget(self.total)
         v2.addWidget(QLabel("Reconnaissances précédentes (une ligne par fichier, la dernière lecture)"))
         self.trec = _table(["Fichier", "Date", "Type", "Gravure", "Qualité", "Réseau", "Pages", "Mesures",
-                            "Fausses", "% correctes"])
+                            "Fausses", "% sans rien à signaler"])
         v2.addWidget(self.trec, 3)
         self.empty = QLabel("Aucune reconnaissance enregistrée : l'historique se remplit à chaque lecture.")
         v2.addWidget(self.empty)
@@ -203,35 +206,35 @@ class StatsDialog(QDialog):
         for k, a in S.aggregate(recs, keys):
             name = " · ".join(_label(f, x) for f, x in zip(keys, k))
             sp = a["seconds"] / a["pages"] if a["pages"] else 0
-            rows.append([(name, "{}"), (a["scores"], "{}"), (a["pages"], "{}"), (a["measures"], "{}"),
-                         (a["bad"], "{}"), _pct(a["bad"], a["measures"]), (round(sp, 1), "{:.1f}")])
+            rows.append([(name, "{}"), (a["scores"], "{}"), (a["pages"], "{}"), (a["counted"], "{}"),
+                         (a["bad"], "{}"), _pct(a["bad"], a["counted"]), (round(sp, 1), "{:.1f}")])
         if recs:
-            m = sum(r["measures"] for r in recs)
+            m = sum(S.counted_of(r) for r in recs)
             b = sum(r["bad"] for r in recs)
             p = sum(r.get("pages", 0) for r in recs)
             self.total.setText(f"<b>Ensemble : {len(recs)} partition(s), {p} page(s), {m} mesure(s), "
-                               f"{b} fausse(s) — {S.rate(b, m):.1f} % de mesures correctes</b>")
+                               f"{b} fausse(s) — {decimal(format(S.rate(b, m), '.1f'))} % de mesures sans rien à signaler</b>")
         else:
             self.total.setText("")
         _fill(self.tsum, rows)
-        self.gbars.set_rows([(" · ".join(_label(f, x) for f, x in zip(keys, k)), S.rate(a["bad"], a["measures"]),
-                              f"{a['scores']} partition(s), {a['measures']} mesures, {a['bad']} fausses")
-                             for k, a in S.aggregate(recs, keys) if a["measures"]][:12])
-        pts = sorted((r for r in recs if r.get("measures")), key=lambda r: r.get("date", ""))
-        self.trend.set_points([(r.get("date", "")[:10], S.rate(r.get("bad", 0), r["measures"]),
-                                f"{r.get('date', '')} — {r.get('source', '')} : {S.rate(r.get('bad', 0), r['measures']):.1f} % "
-                                f"({r['measures']} mesures)") for r in pts])
+        self.gbars.set_rows([(" · ".join(_label(f, x) for f, x in zip(keys, k)), S.rate(a["bad"], a["counted"]),
+                              f"{a['scores']} partition(s), {a['counted']} mesures, {a['bad']} fausses")
+                             for k, a in S.aggregate(recs, keys) if a["counted"]][:12])
+        pts = sorted((r for r in recs if S.counted_of(r)), key=lambda r: r.get("date", ""))
+        self.trend.set_points([(r.get("date", "")[:10], S.rate(r.get("bad", 0), S.counted_of(r)),
+                                f"{r.get('date', '')} — {r.get('source', '')} : {S.rate(r.get('bad', 0), S.counted_of(r)):.1f} % "
+                                f"({S.counted_of(r)} mesures)") for r in pts])
         _fill(self.trec, [[(r.get("source", ""), "{}"), (r.get("date", ""), "{}"),
                            (_label("kind", r.get("kind", "")), "{}"), (_label("style", r.get("style", "")), "{}"),
                            (_label("quality", r.get("quality", "")), "{}"), (_label("net", r.get("net", "")), "{}"),
-                           (r.get("pages", 0), "{}"), (r.get("measures", 0), "{}"),
-                           (r.get("bad", 0), "{}"), _pct(r.get("bad", 0), r.get("measures", 0))]
+                           (r.get("pages", 0), "{}"), (S.counted_of(r), "{}"),
+                           (r.get("bad", 0), "{}"), _pct(r.get("bad", 0), S.counted_of(r))]
                           for r in reversed(recs)])
         self.empty.setVisible(not recs)
 
     def _clear(self):
-        if QMessageBox.question(self, "Statistiques de reconnaissance",
-                                "Effacer l'historique de toutes les reconnaissances ?") != QMessageBox.Yes:
+        if ask(self, "Statistiques de reconnaissance",
+                                "Effacer l'historique de toutes les reconnaissances ?", yes="Effacer l'historique", no="Annuler", danger=True) != QMessageBox.Yes:
             return
         S.clear_history()
         self._refresh_history()

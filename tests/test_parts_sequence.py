@@ -28,6 +28,7 @@ def test_page_groups():
 
 def test_arrange_and_pad():
     pr = _project(4, {2: "Flûte"})
+    pr.score.rebuild_conductor = False   # simple padding at the end (without realignment on the markers)
     a = Part(id="P1", name="Clarinette", group="p0.png", measures=[_m(0), _m(1), _m(1)])
     b = Part(id="P1", name="Instrument", group="p2.png", measures=[_m(2)])
     pr.score.parts = [b, a]

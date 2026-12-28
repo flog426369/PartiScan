@@ -173,7 +173,8 @@ def _part_body_pass(score, part, ms3, n_meas, skip):
                 e = evs[i]
                 if e.tuplet and not e.measure_rest:
                     a, n = e.tuplet
-                    base = TYPE_QUARTERS.get(e.duration_type, Fraction(1))
+                    unit = e.tuplet_base or e.duration_type
+                    base = TYPE_QUARTERS.get(unit, Fraction(1))
                     group, acc = [], Fraction(0)
                     while i < len(evs) and evs[i].tuplet == e.tuplet and acc < a * base:
                         group.append(evs[i])
@@ -185,7 +186,7 @@ def _part_body_pass(score, part, ms3, n_meas, skip):
                         skipped.update(g.id for g in group)
                         continue  # overfull measure: MuseScore would crash on overlapping notes
                     out.append(f"<Tuplet><normalNotes>{n}</normalNotes><actualNotes>{a}</actualNotes>"
-                               f"<baseNote>{e.duration_type}</baseNote><Number><style>tuplet</style>"
+                               f"<baseNote>{unit}</baseNote><Number><style>tuplet</style>"
                                f"<text>{a}</text></Number></Tuplet>")
                     for g in group:
                         out += _directions(dirs.get(g.id, []) + [d for nn in g.notes for d in dirs.get(nn.id, [])])

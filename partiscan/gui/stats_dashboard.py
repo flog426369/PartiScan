@@ -1,25 +1,24 @@
 """Score dashboard (Statistics tab), laid out like a Grafana dashboard: dark panels, large
 figures, SVG charts.
 
-- key figures: correct measures, measures to check, pages read, recognition time, engine
+- key figures: measures with nothing to report, measures to check, pages read, recognition time, engine
   used;
 - errors by type (bars) and by family (ring);
 - errors along the measures (bars stacked by type) and a parts × measures map;
 - recognition time per page, per stage (OCR, symbols, staves…), and past readings;
-- correct measures per part.
+- measures with nothing to report, per part.
 The HTML loads nothing from outside (shown by QtWebEngine, otherwise by QTextBrowser)."""
 from __future__ import annotations
 
 import html
 from collections import Counter, defaultdict
 
+from ..i18n import decimal
+from ..score_checks import KIND_LABELS
+
 BG, PANEL, BORDER, TEXT, MUTED = "#111217", "#181b1f", "#2c3235", "#ccccdc", "#8e8e9a"
 GREEN, YELLOW, ORANGE, RED, BLUE, PURPLE = "#73bf69", "#fade2a", "#ff9830", "#f2495c", "#5794f2", "#b877d9"
 
-KIND_LABELS = {"rhythm": "Rythme faux", "repeated_accidental": "Altération répétée",
-               "accidentals": "Altérations entre parties", "monophonic": "Instrument monodique",
-               "key_signature": "Armure de début de ligne", "range": "Hors tessiture",
-               "length": "Longueur des parties", "time_signature": "Chiffrage oublié"}
 KIND_COLORS = {"rhythm": RED, "repeated_accidental": BLUE, "accidentals": "#8ab8ff", "monophonic": PURPLE,
                "key_signature": ORANGE, "range": YELLOW, "length": "#ff7383", "time_signature": "#56d4c4"}
 PHASE_COLORS = [BLUE, GREEN, ORANGE, PURPLE, YELLOW, "#56d4c4", RED, "#8ab8ff"]
@@ -36,7 +35,7 @@ def _esc(t) -> str:
 def _fmt_s(sec: float) -> str:
     sec = float(sec or 0)
     if sec < 60:
-        return f"{sec:.0f} s" if sec >= 10 else f"{sec:.1f} s"
+        return f"{sec:.0f} s" if sec >= 10 else decimal(f"{sec:.1f} s")
     m, s = divmod(int(round(sec)), 60)
     return f"{m} min {s:02d}" if m < 60 else f"{m // 60} h {m % 60:02d}"
 
@@ -52,7 +51,9 @@ def collect(score, issues, engine_label: str = "") -> dict:
     multi = len(parts) > 1
     issues = list(issues or [])
     cells = {(i.part_index, i.measure_index) for i in issues}
-    total = sum(len(p.measures) for p in parts) if multi else (len(parts[0].measures) if parts else 0)
+    from ..stats import counted
+    n_counted = counted(score, cells)
+    total = sum(n_counted) if multi else (n_counted[0] if parts else 0)
     by_kind = Counter()
     seen = set()
     for i in issues:
@@ -74,7 +75,7 @@ def collect(score, issues, engine_label: str = "") -> dict:
         heat[pi].add(mi)
     part_rows = []
     for pi, p in enumerate(parts):
-        n = len(p.measures)
+        n = n_counted[pi]
         bad = len({mi for (pj, mi) in cells if pj == pi})
         part_rows.append((p.full_name() if hasattr(p, "full_name") else p.name, n, bad))
     pages = [pg for pg in score.pages if getattr(pg, "read", False)]
@@ -109,7 +110,7 @@ def _hbars(rows, unit="", w=520) -> str:
         return "<div class='muted'>Aucune donnée</div>"
     vmax = max(v for _, v, _ in rows) or 1
     h = 26 * len(rows) + 6
-    lw = 190
+    lw = min(300, max([190] + [round(6.6 * len(str(lab))) + 12 for lab, _, _ in rows]))   # (whole labels)
     out = [f"<svg viewBox='0 0 {w} {h}' width='100%' role='img' aria-label='barres'>"]
     for k, (lab, v, col) in enumerate(rows):
         y = 4 + 26 * k
@@ -291,8 +292,8 @@ def build_html(score, issues, engine_key: str = "", engine_labels: dict | None =
     out.append(f"<div class='head'><h2>{_esc(d['title'] or 'Partition')}</h2>"
                f"<span class='muted'>{d['n_read']} page(s) lue(s) sur {d['n_pages']} · {len(d['part_rows'])} partie(s) · "
                f"{len(d['numbers'])} mesure(s)</span></div>")
-    out.append(_stat("Mesures justes", f"{pct:.1f} %", _rate_color(pct), f"{d['total'] - d['bad']} / {d['total']}"))
-    out.append(_stat("Mesures à vérifier", str(d["bad"]), RED if d["bad"] else GREEN,
+    out.append(_stat("Mesures sans rien à signaler", decimal(f"{pct:.1f} %"), _rate_color(pct), f"{d['total'] - d['bad']} / {d['total']}"))
+    out.append(_stat("Mesures avec erreur", str(d["bad"]), RED if d["bad"] else GREEN,
                      f"{len(d['by_kind'])} type(s) d'erreur"))
     out.append(_stat("Pages lues", f"{d['n_read']} / {d['n_pages']}", BLUE))
     if last:
@@ -306,7 +307,7 @@ def build_html(score, issues, engine_key: str = "", engine_labels: dict | None =
     out.append(_stat("Moteur", eng, PURPLE, engine_labels.get(engine_key, "").split(" — ")[-1]))
     kinds = sorted(d["by_kind"].items(), key=lambda kv: -kv[1])
     out.append(_panel("Erreurs par type", _hbars([(_t(KIND_LABELS.get(k, k)), v, KIND_COLORS.get(k, PURPLE))
-                                                  for k, v in kinds]), span=3, sub="mesures concernées"))
+                                                  for k, v in kinds]), span=3, sub="une mesure peut avoir plusieurs erreurs"))
     fam = Counter()
     for k, v in kinds:
         fam["Rythme" if k == "rhythm" else ("Altérations" if k in ("accidentals", "repeated_accidental") else "Autres")] += v
@@ -316,7 +317,7 @@ def build_html(score, issues, engine_key: str = "", engine_labels: dict | None =
     out.append(_panel("Erreurs au fil des mesures", _timeline(d["per_measure"], d["numbers"]), span=5,
                       sub="survol : mesure et type"))
     if d["multi"] and d["heat"]:
-        out.append(_panel("Carte des mesures à vérifier", _heatmap(d["heat"], d["part_rows"], d["numbers"]), span=5,
+        out.append(_panel("Carte des erreurs", _heatmap(d["heat"], d["part_rows"], d["numbers"]), span=5,
                           sub="une ligne par partie"))
     out.append(_panel("Temps de lecture par page", _page_times(d["page_times"]), span=3, sub="par étape"))
     out.append(_panel("Reconnaissances", _runs(d["log"], short), span=2))
@@ -326,6 +327,7 @@ def build_html(score, issues, engine_key: str = "", engine_labels: dict | None =
     cols_ = [prow[:half], prow[half:]] if half < len(prow) else [prow]
     body = "<div style='display:flex;gap:20px'>" + "".join(
         f"<div style='flex:1;min-width:0'>{_hbars(c, unit=' %', w=540)}</div>" for c in cols_) + "</div>"
-    out.append(_panel("Mesures justes par partie", body, span=5))
+    out.append(_panel("Mesures sans rien à signaler par partie", body, span=5,
+                      sub="mesures de silence non comptées"))
     out.append("</div></body></html>")
     return "".join(out)

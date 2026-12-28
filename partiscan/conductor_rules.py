@@ -18,7 +18,8 @@ import os
 from fractions import Fraction
 
 from . import dictionaries as dic
-from .model import Clef, Direction, Pitch, respell_measure
+from .model import Clef, Direction, Pitch, attributes_once, forget_attributes, respell_measure
+from .tones import _norm as _norm_key
 
 # ----------------------------------------------------------------- connaissances
 # written range (MIDI, notes as written in the part), fairly wide
@@ -101,7 +102,7 @@ def fix_clefs(score) -> int:
         for mi, m in enumerate(part.measures):
             if m.clef is not None:
                 if m.clef.sign == "percussion" and part.staff_lines == 5 and not os.environ.get("PS_NOPERCCLEF"):
-                    # percussion clef on a pitched instrument: old C clef (Boosey: two thick bars and two
+                    # percussion clef on a pitched instrument: old C clef (two thick bars and two
                     # hooks), read as two bars
                     new = next((Clef("C", ln) for ln in (4, 3, 1) if f"C{ln}" in allowed), _default_clef(e))
                     cur_shift = new.bottom_line_diatonic() - m.clef.bottom_line_diatonic()
@@ -326,6 +327,7 @@ def _match(ev, xs, eg, xg, tol):
     return out
 
 
+@attributes_once
 def borrow_rhythms(score, only=None) -> int:
     """Wrong measure: another instrument on the same page plays at the same places (aligned
     attacks, same alternation of notes / rests) and its measure is correct: its rhythmic values
@@ -408,7 +410,6 @@ def borrow_rhythms(score, only=None) -> int:
             for a, b in zip(mt, eg):
                 a.duration_type, a.dots, a.tuplet = b.duration_type, b.dots, b.tuplet
                 a.voice = main
-                a._solved = True
             for e in extra:
                 m.events.remove(e)
             n += 1
@@ -420,6 +421,7 @@ HOLLOW = {"half", "whole", "breve"}
 ARTS = ("staccato", "accent", "tenuto", "marcato", "staccatissimo")
 
 
+@attributes_once
 def share_marks(score, only=None) -> int:
     """Same family, same rhythm, same measure: articulations and dynamics shared.
     only: indices of the measures to process (all by default)."""
@@ -529,6 +531,7 @@ def apply_unison(score) -> int:
 
 
 # ----------------------------------------------------------------- key signature read as a rest
+@attributes_once
 def drop_key_rests(score) -> int:
     """System start whose key signature was not read (the majority of staves corrected it): the
     sharps or flats of the key signature were read as duration signs (rest, or half notehead
@@ -734,7 +737,7 @@ RULE_HELP = {
     "range": "Une note que l'instrument ne peut pas jouer est presque toujours une erreur : note d'accord en "
                  "trop retirée, mesure entière décalée d'une ou deux octaves (8va manqué, clé mal lue) ramenée, "
                  "note isolée rapprochée de ses voisines. Ce qui ne peut être corrigé est signalé dans les mesures "
-                 "à vérifier. S'applique aussi aux parties séparées.",
+                 "à corriger. S'applique aussi aux parties séparées.",
     "grace_notes": "Les petites notes barrées (acciaccatures) sont presque toujours des croches ou des doubles "
                      "croches, rarement des triples croches ou des noires, jamais pointées : une autre valeur lue "
                      "est ramenée à la plus proche de ces durées. S'applique aussi aux parties séparées.",
@@ -783,6 +786,7 @@ DISABLED: set = set()  # preferences: disabled rules (keys of RULES)
 
 
 # ------------------------------------------------------------ ligatures majoritaires
+@attributes_once
 def common_beams(score, min_count: int = 2) -> int:
     """Same rhythm in several measures (all parts of a full score, or of a separate part): the
     most frequent beam grouping applies everywhere. A voice is compared with a voice: same
@@ -832,6 +836,11 @@ def common_beams(score, min_count: int = 2) -> int:
         for evs, pat in items:
             if pat == best:
                 continue
+            if not os.environ.get("PS_NOBEAMKEEP") and any(
+                    g is None and p_ is not None for g, p_ in zip(best, pat)):
+                # the majority grouping would take notes out of a beam read on the image: a beam read is a
+                # strong clue (a misreading loses beams, it rarely invents them) — the voice is left as it is
+                continue
             gids: dict = {}
             for e, g in zip(evs, best):
                 if g is None:
@@ -843,6 +852,7 @@ def common_beams(score, min_count: int = 2) -> int:
     return n
 
 
+@attributes_once
 def drop_wrong_rest_voices(score) -> int:
     """Voice other than the first, made only of rests, whose duration is wrong (neither the
     duration of the measure nor that of the first voice, for a pickup): its rests are deleted.
@@ -937,14 +947,6 @@ def _instrument_change(score, part, mi) -> bool:
     return False
 
 
-def _norm_key(k: int) -> int:
-    while k > 7:
-        k -= 12
-    while k < -7:
-        k += 12
-    return k
-
-
 def _shift(part, mi: int = 0) -> int:
     """Written key signature − concert key signature of the part at the measure (transposing
     instrument, key of the instrument in force)."""
@@ -952,6 +954,37 @@ def _shift(part, mi: int = 0) -> int:
     return shift_at(part, mi)
 
 
+def reattach_dynamics(score) -> int:
+    """Dynamic read under a note but attached to the start of the measure (its note replaced after the attachment,
+    reading by HOMR): attached to the note whose centre is nearest to its own, if it is not the first one and lies
+    within 3 staff spaces. Returns the number of dynamics moved."""
+    if os.environ.get("PS_NOREATTACHDYN"):
+        return 0
+    n = 0
+    for p in score.parts:
+        for m in p.measures:
+            if not m.directions or m.bbox is None:
+                continue
+            evs = [e for e in m.events if e.bbox is not None and not getattr(e, "grace", False)
+                   and e.bbox.page == m.bbox.page and e.bbox.w < 0.5 * m.bbox.w]
+            if len(evs) < 2:
+                continue
+            sp = max(4.0, m.bbox.h / 4.0)
+            for d in m.directions:
+                if d.kind != "dynamic" or d.event_id or d.after or d.bbox is None or d.bbox.page != m.bbox.page:
+                    continue
+                x = d.bbox.x + d.bbox.w / 2
+                e = min(evs, key=lambda e: abs(e.bbox.x + e.bbox.w / 2 - x))
+                first = min(evs, key=lambda e: e.bbox.x)
+                if e is first or abs(e.bbox.x + e.bbox.w / 2 - x) > 3 * sp:
+                    continue
+                d.event_id = e.id
+                d.voice = getattr(e, "voice", d.voice)
+                n += 1
+    return n
+
+
+@attributes_once
 def unify_key_changes(score, only=None) -> list:
     """Full score: a key signature change applies to all instruments (the new concert key
     signature voted by the parts that change, written for each transposition). Read on a small minority of parts, it is a reading error: ignored,
@@ -1007,12 +1040,14 @@ def unify_key_changes(score, only=None) -> list:
                 new_key = None if want == old else want
                 if cur != new_key:
                     parts[pi].measures[mi].key = new_key
+                    forget_attributes(parts[pi])
                     out.append((pi, mi))
         else:
             for pi in changes:
                 if _instrument_change(score, parts[pi], mi):
                     continue
                 parts[pi].measures[mi].key = None
+                forget_attributes(parts[pi])
                 out.append((pi, mi))
     return out
 

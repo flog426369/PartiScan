@@ -1,4 +1,4 @@
-"""Changes of movement placed in the score (Notation ▸ Barline ▸ Change of movement).
+"""Changes of movement placed in the score (Notation ▸ Barlines and repeats ▸ Change of movement).
 
 A change of movement is a marking (Direction of kind "movement", the value being the title of
 the movement) at the start of the first measure of the movement, in the top part, with a double

@@ -25,15 +25,36 @@ class _PageLevels:
     graphics item: a Qt item written in Python and destroyed by the scene made Qt crash
     (invalid memory access)."""
 
-    def __init__(self, img: QImage):
+    def __init__(self, img: QImage, reduced: dict | None = None):
         self.img = img
+        self.reduced = reduced or {}      # {k: image already reduced, in the background}
         self.levels = {1: QPixmap.fromImage(img)}
 
     def get(self, k: int) -> QPixmap:
         if k not in self.levels:
-            w, h = max(1, self.img.width() // k), max(1, self.img.height() // k)
-            self.levels[k] = QPixmap.fromImage(self.img.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+            img = self.reduced.pop(k, None)
+            self.levels[k] = QPixmap.fromImage(img if img is not None else _reduced(self.img, k))
         return self.levels[k]
+
+
+def _reduced(img: QImage, k: int) -> QImage:
+    return img.scaled(max(1, img.width() // k), max(1, img.height() // k), Qt.IgnoreAspectRatio,
+                      Qt.SmoothTransformation)
+
+
+def _stamp(path):
+    import os
+    try:
+        st = os.stat(path)
+        return st.st_mtime_ns, st.st_size
+    except OSError:
+        return None
+
+
+def _load_ahead(path, k: int):
+    """Image of a page and its copy reduced k times (background thread: images only, no pixmap)."""
+    stamp, img = _stamp(path), QImage(path)
+    return stamp, img, {k: _reduced(img, k)} if k > 1 and not img.isNull() else {}
 
 
 class PageView(QGraphicsView):
@@ -60,6 +81,31 @@ class PageView(QGraphicsView):
         self._sel_items = []
         self._pix_item = None
         self._fitted = False
+        self._images: dict = {}     # {path: image being loaded ahead}
+        self._loader = None
+
+    def ahead(self, image_path: str):
+        """Loads the image of another page in the background, to show it at once when the user goes there."""
+        if image_path in self._images or image_path == getattr(self, "_image_path", None):
+            return
+        if self._loader is None:
+            from concurrent.futures import ThreadPoolExecutor
+            self._loader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="page")
+        while len(self._images) >= 3:
+            self._images.pop(next(iter(self._images)))
+        self._images[image_path] = self._loader.submit(_load_ahead, image_path, getattr(self, "_level_k", 1))
+
+    def _image(self, path: str) -> tuple:
+        """(image, reduced copies) of a page: loaded ahead if the file has not changed since."""
+        job = self._images.pop(path, None)
+        if job is not None and not job.cancel():
+            try:
+                stamp, img, reduced = job.result(timeout=10)
+                if stamp is not None and stamp == _stamp(path):
+                    return img, reduced
+            except Exception:  # noqa: BLE001 — loaded here
+                pass
+        return QImage(path), {}
 
     def show_page(self, image_path, page, score: Score, bad_measures=frozenset(), keep_view=False):
         # New scene for each page. The old one is only destroyed when returning to the event loop
@@ -67,8 +113,7 @@ class PageView(QGraphicsView):
         # (clear) destroyed the items while Python objects still pointed to them, and the garbage collector,
         # running right after, made Qt crash (invalid memory access, Windows).
         if (page is not None and keep_view and self.scene() is not None and self._pix_item is not None
-                and self.page_index == page.index and getattr(self, "_image_path", None) == image_path
-                and not _os_env("PS_NEWSCENE")):
+                and self.page_index == page.index and getattr(self, "_image_path", None) == image_path):
             # same page (after a change): the scene and the image are kept, only the recognition boxes are
             # redone — replacing the scene at each change multiplied item destructions (crashes)
             sc = self.scene()
@@ -92,7 +137,7 @@ class PageView(QGraphicsView):
         self.hit = []
         self._image_path = image_path
         old = self.scene()
-        if old is not None and not _os_env("PS_NEWSCENE"):
+        if old is not None:
             # other page: the scene is kept and emptied item by item (as for a change of the same page).
             # Destroying the old scene (deleteLater) sometimes crashed when a gauge processed events right
             # after (opening a PDF that replaces the score). Removed items are kept until the next change: a
@@ -105,7 +150,7 @@ class PageView(QGraphicsView):
         else:
             sc = self._new_scene()
             self.setScene(sc)
-        if old is not None and old is not sc and not _os_env("PS_SCENECLEAR"):
+        if old is not None and old is not sc:
             # kept for one more page change: its items may be targeted by an event (hover, click) already
             # queued; destroyed at the next change
             prev = getattr(self, "_old_scene", None)
@@ -119,10 +164,10 @@ class PageView(QGraphicsView):
         self.page_index = page.index if page else None
         if page is None:
             return
-        img = QImage(image_path)
+        img, reduced = self._image(image_path)
         if img.isNull():
             return
-        self._levels = _PageLevels(img)
+        self._levels = _PageLevels(img, reduced)
         self._pix_item = sc.addPixmap(self._levels.get(1))  # standard Qt item (C++)
         self._pix_item.setTransformationMode(Qt.SmoothTransformation)
         self._pix_item.setZValue(-1)
@@ -195,10 +240,9 @@ class PageView(QGraphicsView):
 
     def _new_scene(self):
         sc = QGraphicsScene(self)
-        if not _os_env("PS_SCENEBSP"):
-            # no BSP index: thousands of boxes added / removed at each change left Qt's index pointing to
-            # destroyed items
-            sc.setItemIndexMethod(QGraphicsScene.NoIndex)
+        # no BSP index: thousands of boxes added / removed at each change left Qt's index pointing to
+        # destroyed items
+        sc.setItemIndexMethod(QGraphicsScene.NoIndex)
         return sc
 
     def _hide_pool(self):

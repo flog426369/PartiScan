@@ -16,13 +16,13 @@ def _score():
 def test_custom_label_exported_and_saved():
     sc = _score()
     ed = Editor(sc)
-    assert ed.set_part(0, "Mezzo-soprano", 0, 0, "Carmen")
+    assert ed.set_part(0, "Mezzo-soprano", 0, 0, "Clara")
     p = sc.parts[0]
-    assert p.name == "Mezzo-soprano" and p.shown_name() == "Carmen"
+    assert p.name == "Mezzo-soprano" and p.shown_name() == "Clara"
     xml = to_musicxml(sc, with_ids=False)
-    assert "<part-name>Carmen</part-name>" in xml
+    assert "<part-name>Clara</part-name>" in xml
     back = Score.from_dict(sc.to_dict()) if hasattr(Score, "from_dict") else None
     if back is not None:
-        assert back.parts[0].display_label == "Carmen"
+        assert back.parts[0].display_label == "Clara"
     assert ed.set_part(0, "Mezzo-soprano", 0, 0, "")
     assert sc.parts[0].shown_name() == "Mezzo-soprano"

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
 from .. import learning as L
 from ..quality import (KIND_LABELS, KINDS, QUALITIES, QUALITY_LABELS, STYLE_LABELS, STYLES, profile_key,
                        profile_label)
+from .ask import ask
 
 
 class Worker(QThread):
@@ -329,9 +330,9 @@ class LearningManager(QDialog):
                                               f"Apprentissage PartiScan (*{L.EXPORT_EXT} *{L.PROFILE_EXT})")
         if not path:
             return
-        rep = QMessageBox.question(self, "Import", "Remplacer les seuils réglés localement par ceux du fichier "
-                                   "(s'ils existent) ?\n\nNon : les seuils locaux sont conservés ; les exemples "
-                                   "sont ajoutés dans tous les cas.")
+        rep = ask(self, "Import", "Remplacer les seuils réglés localement par ceux du fichier "
+                                   "(s'ils existent) ?\n\nGarder les seuils locaux : ils sont conservés ; les exemples "
+                                   "sont ajoutés dans tous les cas.", yes="Remplacer les seuils", no="Garder les seuils locaux")
         try:
             report = L.import_learning(path, replace_params=rep == QMessageBox.Yes)
         except Exception as ex:  # noqa: BLE001
@@ -344,8 +345,8 @@ class LearningManager(QDialog):
         keys = self._selected()
         if not keys:
             return
-        if QMessageBox.question(self, "Réinitialiser", f"Effacer les exemples et les seuils de {len(keys)} "
-                                "profil(s) ? (les partitions de référence restent enregistrées)") != QMessageBox.Yes:
+        if ask(self, "Réinitialiser", f"Effacer les exemples et les seuils de {len(keys)} "
+                                "profil(s) ? (les partitions de référence restent enregistrées)", yes="Effacer", no="Annuler", danger=True) != QMessageBox.Yes:
             return
         for k in keys:
             L.reset_profile(k)
@@ -355,7 +356,7 @@ class LearningManager(QDialog):
         keys = self._selected()
         if not keys:
             return
-        if QMessageBox.question(self, "Supprimer", f"Supprimer définitivement {len(keys)} profil(s) ?") \
+        if ask(self, "Supprimer", f"Supprimer définitivement {len(keys)} profil(s) ?", yes="Supprimer", no="Annuler", danger=True) \
                 != QMessageBox.Yes:
             return
         for k in keys:

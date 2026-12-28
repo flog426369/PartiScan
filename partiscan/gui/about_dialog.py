@@ -46,6 +46,12 @@ class AboutDialog(QDialog):
         img.setPixmap(pm)
         img.setAlignment(Qt.AlignHCenter)
         v.addWidget(img)
+        from ..i18n import tr
+        ver = QLabel(f"<b>PartiScan</b> — {html.escape(tr('Version'))} {html.escape(__version__)}")
+        ver.setAlignment(Qt.AlignHCenter)
+        ver.setTextInteractionFlags(Qt.TextSelectableByMouse)   # (to copy it into a bug report)
+        ver.setStyleSheet("font-size:15px;padding:4px 0 2px 0;")
+        v.addWidget(ver)
         src = html.escape(TP.SOURCE_URL)
         lab = QLabel(
             "<p>Reconnaissance optique de partitions (PDF, images), correction dans un éditeur "

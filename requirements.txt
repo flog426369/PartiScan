@@ -1,6 +1,6 @@
 PySide6>=6.6
 PyMuPDF>=1.23
-verovio>=4.3
+verovio>=4.3,<6.5
 numpy>=1.24
 opencv-python-headless>=4.8
 onnxruntime>=1.16; sys_platform != "win32"

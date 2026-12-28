@@ -204,7 +204,7 @@ def guided_binary(gray: np.ndarray, binary: np.ndarray, space: float, staves=Non
                                           interpolation=cv2.INTER_CUBIC if s > 1 else cv2.INTER_AREA)
     from ..perf import phase
     mask = None
-    if staves and not os.environ.get("PS_RESTORE_FULL"):
+    if staves:
         # only the staff strips (± 7 staff spaces) are read afterwards: the network does not run over the
         # margins, titles or large blank areas
         mask = np.zeros(src.shape, bool)
@@ -261,8 +261,7 @@ def guided_binary(gray: np.ndarray, binary: np.ndarray, space: float, staves=Non
             mean = sums / np.maximum(a, 1)
             small &= mean >= paper - 30
     holes = small[lab].astype(np.uint8)
-    if not os.environ.get("PS_HOLEPROT"):
-        holes[:] = 0  # experimental: helps the brass, hinders the basses on a test score (disabled)
+    holes[:] = 0  # experimental: helps the brass, hinders the basses on a test score (disabled)
     keep = keep | _dot_keep(binary, sp)
     return ((binary & keep) | (net & near & (1 - holes))).astype(np.uint8)
 
@@ -271,8 +270,6 @@ def _dot_keep(binary: np.ndarray, sp: float) -> np.ndarray:
     """Small round dots just to the right of a head (augmentation dots): the network sometimes
     takes them for grain; they are kept."""
     out = np.zeros_like(binary)
-    if os.environ.get("PS_NODOTKEEP"):
-        return out
     n, lab, st, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
     if n <= 1:
         return out

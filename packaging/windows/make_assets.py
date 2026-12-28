@@ -1,4 +1,5 @@
-"""MSIX package images (tiles, taskbar icons) generated from icon.png."""
+"""MSIX package images (tiles, taskbar icons) generated from icon.png and, for the small sizes, from the
+simplified drawings kept beside it (icon_16.png, icon_24.png…)."""
 import os
 import sys
 
@@ -9,10 +10,18 @@ os.makedirs(out, exist_ok=True)
 icon = Image.open(src).convert("RGBA")
 
 
+def drawn(size):
+    """The icon at this size: its own drawing if there is one, else icon.png reduced."""
+    own = os.path.join(os.path.dirname(src), f"icon_{size}.png")
+    if os.path.exists(own):
+        return Image.open(own).convert("RGBA")
+    return icon.resize((size, size), Image.LANCZOS)
+
+
 def square(size, name, pad=0.0):
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     inner = max(1, int(round(size * (1 - 2 * pad))))
-    im = icon.resize((inner, inner), Image.LANCZOS)
+    im = drawn(inner)
     o = (size - inner) // 2
     canvas.paste(im, (o, o), im)
     canvas.save(os.path.join(out, name))

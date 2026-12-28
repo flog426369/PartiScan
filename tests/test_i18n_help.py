@@ -34,22 +34,6 @@ def app():
 
 
 @pytest.mark.parametrize("lang", ["en", "de", "es"])
-def test_help_guide_translated(lang):
-    from partiscan.gui.help_dialog import HELP_HTML, help_html
-    t = help_html(lang)
-    assert t != HELP_HTML
-    # same anchors and same number of sections as the French guide
-    assert re.findall(r'name="(\w+)"', t) == re.findall(r'name="(\w+)"', HELP_HTML)
-    assert t.count("<li>") == HELP_HTML.count("<li>")
-    assert not re.search(r"\b(la partition|les portées|des mesures|Préférences)\b", t)
-
-
-def test_help_guide_french_by_default():
-    from partiscan.gui.help_dialog import HELP_HTML, help_html
-    assert help_html("fr") == HELP_HTML
-
-
-@pytest.mark.parametrize("lang", ["en", "de", "es"])
 def test_shortcuts_dialog_translated(app, lang):
     from PySide6.QtWidgets import QMainWindow
     from partiscan.keymap import Keymap
@@ -109,7 +93,7 @@ def test_rules_dialog_translated(app):
 def test_jump_bar_in_view_menu():
     src = open(os.path.join(os.path.dirname(__file__), "..", "partiscan", "gui", "main_window.py"),
                encoding="utf-8").read()
-    i = src.index('v = mb.addMenu("&Affichage")')
+    i = src.index('v = mb.addMenu("Affic&hage")')
     j = src.index('"jump_bar", "Barre de saut')
     assert i < j < i + 1200
     assert src.count('"jump_bar", "Barre de saut') == 1

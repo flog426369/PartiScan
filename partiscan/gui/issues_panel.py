@@ -1,13 +1,10 @@
-"""Errors area (left panel, under the thumbnails): correction gauge (ring and bar per error
-type), filter chips per type and list of wrong measures drawn as rows (colour stripe,
-measure, instrument, description, type; corrected measures greyed out and ticked)."""
+"""Errors tab of the Score panel (Corrections mode): short text of each error, and list of the measures to
+correct drawn as rows (colour stripe, measure, instrument, description) under the number of their page."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import (QLayout, QSizePolicy, QStyle, QStyledItemDelegate, QWidget)
-
-GREEN = QColor("#1a7f37")
+from PySide6.QtWidgets import QAbstractItemView, QFrame, QListWidget, QStyle, QStyledItemDelegate
 
 
 def _c(w=None):
@@ -17,151 +14,34 @@ def _c(w=None):
     pal = w.palette() if w is not None else QApplication.palette()
     t = pal.color(pal.ColorRole.WindowText)
     b = pal.color(pal.ColorRole.Window)
-    mix = lambda a, k: QColor(int(t.red() * a + b.red() * (1 - a)), int(t.green() * a + b.green() * (1 - a)),  # noqa: E731
-                              int(t.blue() * a + b.blue() * (1 - a)))
-    return {"text": t.name(), "dim": mix(0.62, 0).name(), "border": mix(0.18, 0).name()}
+    mix = lambda a: QColor(int(t.red() * a + b.red() * (1 - a)), int(t.green() * a + b.green() * (1 - a)),  # noqa: E731
+                           int(t.blue() * a + b.blue() * (1 - a)))
+    return {"text": t.name(), "dim": mix(0.72).name(), "border": mix(0.18).name(), "head": mix(0.1).name()}
 
 
-class CorrectionGauge(QWidget):
-    """"% correct measures" ring (correct in green, errors by category), title and count."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.total = 0
-        self.segments: list[tuple[QColor, int]] = []   # (colour, wrong measures)
-        self.fixed = 0
-        self.filter_text = ""
-        self.setFixedHeight(68)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-
-    def set_values(self, total: int, segments, fixed: int = 0, filter_text: str = ""):
-        self.total, self.segments, self.fixed = int(total), list(segments), int(fixed)
-        self.filter_text = filter_text
-        n_bad = sum(n for _, n in self.segments)
-        ok = max(0, self.total - n_bad)
-        pct = int(100 * ok // self.total) if self.total else 0
-        self.setToolTip(f"{ok} mesure(s) juste(s) sur {self.total} ({pct} %)" if self.total else "")
-        self.update()
-
-    def sizeHint(self):
-        return QSize(240, 68)
-
-    def paintEvent(self, _):
-        c = _c(self)
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        n_bad = sum(n for _, n in self.segments)
-        ok = max(0, self.total - n_bad)
-        pct = int(100 * ok // self.total) if self.total else 0
-        # anneau
-        d = 56
-        ring = QRectF(6, 6, d, d)
-        p.setPen(QPen(QColor(c["border"]), 8))
-        p.drawEllipse(ring.adjusted(4, 4, -4, -4))
-        if self.total:
-            start = 90 * 16
-            for col, n in [(GREEN, ok)] + self.segments:
-                if n <= 0:
-                    continue
-                span = -int(round(360 * 16 * n / self.total))
-                p.setPen(QPen(col, 8, Qt.SolidLine, Qt.FlatCap))
-                p.drawArc(ring.adjusted(4, 4, -4, -4), start, span)
-                start += span
-        f = QFont(self.font())
-        f.setPixelSize(14)
-        f.setBold(True)
-        p.setFont(f)
-        p.setPen(QColor(c["text"]))
-        p.drawText(ring, Qt.AlignCenter, f"{pct}%" if self.total else "–")
-        # texts
-        x = d + 18
-        w = self.width() - x - 6
-        f.setPixelSize(15)
-        p.setFont(f)
-        title = f"Erreurs · {n_bad}" if self.total else "Erreurs"
-        p.drawText(QRectF(x, 6, w, 20), Qt.AlignLeft | Qt.AlignVCenter, title)
-        f.setBold(False)
-        f.setPixelSize(13)
-        p.setFont(f)
-        p.setPen(QColor(c["dim"]))
-        line = (f"{ok} / {self.total} mesures justes" if self.total else "Aucune mesure lue")
-        p.drawText(QRectF(x, 27, w, 18), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(line, Qt.ElideRight, int(w)))
-        if self.fixed or self.filter_text:
-            txt = f"+{self.fixed} corrigée(s)" if self.fixed else ""
-            if self.filter_text:
-                txt = (txt + " · " if txt else "") + "filtre : " + self.filter_text
-            f.setBold(bool(self.fixed))
-            p.setFont(f)
-            p.setPen(GREEN if self.fixed else QColor(c["dim"]))
-            p.drawText(QRectF(x, 45, w, 18), Qt.AlignLeft | Qt.AlignVCenter,
-                       p.fontMetrics().elidedText(txt, Qt.ElideRight, int(w)))
-        p.end()
-
-
-class FlowLayout(QLayout):
-    """Layout that wraps to the next line (filter chips)."""
-
-    def __init__(self, parent=None, spacing=6):
-        super().__init__(parent)
-        self._items = []
-        self._sp = spacing
-        self.setContentsMargins(0, 0, 0, 0)
-
-    def addItem(self, item):
-        self._items.append(item)
-
-    def count(self):
-        return len(self._items)
-
-    def itemAt(self, i):
-        return self._items[i] if 0 <= i < len(self._items) else None
-
-    def takeAt(self, i):
-        return self._items.pop(i) if 0 <= i < len(self._items) else None
-
-    def hasHeightForWidth(self):
-        return True
-
-    def heightForWidth(self, w):
-        return self._do(QRect(0, 0, w, 0), True)
-
-    def setGeometry(self, rect):
-        super().setGeometry(rect)
-        self._do(rect, False)
-
-    def sizeHint(self):
-        return self.minimumSize()
-
-    def minimumSize(self):
-        s = QSize()
-        for it in self._items:
-            s = s.expandedTo(it.minimumSize())
-        return s
-
-    def _do(self, rect, test):
-        x, y, lh = rect.x(), rect.y(), 0
-        for it in self._items:
-            sh = it.sizeHint()
-            if x + sh.width() > rect.right() + 1 and lh > 0:
-                x, y, lh = rect.x(), y + lh + self._sp, 0
-            if not test:
-                it.setGeometry(QRect(x, y, sh.width(), sh.height()))
-            x += sh.width() + self._sp
-            lh = max(lh, sh.height())
-        return y + lh - rect.y()
-
-
-class KindChips(QWidget):
-    """Chips "Rythme 18", "Altérations 12"…: a click filters the list on that error type, a
-    second click removes the filter."""
-    picked = Signal(str)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.lay = FlowLayout(self, 6)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-
+def short_text(issue) -> str:
+    """The error in a few words, translated, for one line of the panel (the whole text is in the tooltip)."""
+    from ..i18n import tr
+    from ..plurals import plurals
+    from .. import i18n
+    from ..timing import fmt_q
+    kind, text = getattr(issue, "kind", "") or "rhythm", getattr(issue, "text", "")
+    if kind == "rhythm":
+        word = "longue" if issue.found > issue.expected else "courte"
+        return f"{tr('Trop ' + word)} : {fmt_q(issue.found)} {tr('au lieu de')} {fmt_q(issue.expected)}"
+    if kind == "range":
+        return f"{tr(text.split(' ')[0])} : {tr('hors de la tessiture')}"
+    if kind == "monophonic":
+        return tr("Accord, instrument monodique" if text.startswith("accord") else "Plusieurs voix, instr. monodique")
+    if kind == "length":
+        import re
+        m = re.match(r"Partie plus (courte|longue) de (\d+)", text)
+        if m:
+            return plurals(tr(f"Partie trop {m.group(1)} de {m.group(2)} mesure(s)"), i18n.LANG[0])
+        return tr("Parties décalées" if text.startswith("Parties") else "Pauses ajoutées pour recaler")
+    return tr({"accidentals": "Diffère d'une autre partie",
+               "repeated_accidental": "Altération répétée dans la mesure",
+               "key_signature": "Armure de début de ligne", "time_signature": "Chiffrage oublié ?"}.get(kind, text))
 
 
 def _dot_icon(col: QColor):
@@ -178,19 +58,38 @@ def _dot_icon(col: QColor):
 
 
 class IssueDelegate(QStyledItemDelegate):
-    """Error row: colour stripe, "m. 14", instrument (medium bold) and description below,
-    error type as a chip on the right; corrected: greyed out, struck through, green tick.
-    Data: Qt.UserRole + 1 = dict(m, part, desc, kind, color, fixed)."""
+    """Error row: colour stripe (type of error), "m. 14", instrument (medium bold) and description below.
+    Data: Qt.UserRole + 1 = dict(m, part, desc, color), or dict(page, count) for the row of a page."""
 
-    H = 48
+    H, HEAD = 46, 26
 
     def sizeHint(self, option, index):
-        return QSize(200, self.H)
+        d = index.data(Qt.UserRole + 1)
+        return QSize(100, self.HEAD if isinstance(d, dict) and "page" in d else self.H)
+
+    def head(self, painter, rect, d, widget):
+        """Row of a page: its number, and how many measures it has to correct."""
+        from ..i18n import tr
+        c = _c(widget)
+        painter.save()
+        painter.fillRect(rect, QColor(c["head"]))
+        f = QFont(widget.font())
+        f.setPixelSize(12)
+        f.setWeight(QFont.DemiBold)
+        painter.setFont(f)
+        painter.setPen(QColor(c["dim"]))
+        r = rect.adjusted(12, 0, -12, 0)
+        painter.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, tr(f"Page {d['page']}"))
+        painter.drawText(r, Qt.AlignRight | Qt.AlignVCenter, str(d["count"]))
+        painter.restore()
 
     def paint(self, painter, option, index):
         d = index.data(Qt.UserRole + 1)
         if not isinstance(d, dict):
             super().paint(painter, option, index)
+            return
+        if "page" in d:
+            self.head(painter, option.rect, d, option.widget)
             return
         from ..theme import accent
         c = _c(option.widget)
@@ -207,62 +106,92 @@ class IssueDelegate(QStyledItemDelegate):
             painter.fillRect(r, QColor(128, 128, 128, 28))
         painter.setPen(QPen(QColor(c["border"]), 1))
         painter.drawLine(r.bottomLeft(), r.bottomRight())
-        fixed = bool(d.get("fixed"))
-        if fixed:
-            painter.setOpacity(0.55)
         col = QColor(d.get("color") or "#888")
         painter.setPen(Qt.NoPen)
-        painter.setBrush(GREEN if fixed else col)
+        painter.setBrush(col)
         painter.drawRoundedRect(QRectF(r.left() + 6, r.top() + 7, 4, r.height() - 14), 2, 2)
         fnt = QFont(option.font)
-        fnt.setPixelSize(14)
+        fnt.setPixelSize(13)
         fnt.setBold(True)
         painter.setFont(fnt)
         painter.setPen(QColor(c["text"]))
         from ..i18n import tr
         mtxt = f"{tr('m.')} {d.get('m', '')}"
-        mw = max(52, painter.fontMetrics().horizontalAdvance("m. 000") + 6)
+        mw = max(painter.fontMetrics().horizontalAdvance("m. 000"), painter.fontMetrics().horizontalAdvance(mtxt)) + 2
         painter.drawText(QRectF(r.left() + 16, r.top(), mw, r.height()), Qt.AlignLeft | Qt.AlignVCenter, mtxt)
-        # type chip (or tick)
-        right = r.right() - 8
-        if fixed:
-            painter.setPen(QPen(GREEN, 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            cy = r.center().y()
-            painter.drawPolyline([QPointF(right - 15, cy), QPointF(right - 10, cy + 5), QPointF(right - 1, cy - 5)])
-            right -= 22
-        kind = d.get("kind") or ""
-        if kind:
-            fk = QFont(option.font)
-            fk.setPixelSize(12)
-            fk.setBold(True)
-            painter.setFont(fk)
-            kw = painter.fontMetrics().horizontalAdvance(kind) + 16
-            avail = r.width() - mw - 16 - 60
-            if kw <= avail * 0.55:
-                kr = QRectF(right - kw, r.center().y() - 11, kw, 22)
-                bg = QColor(col)
-                bg.setAlpha(40)
-                painter.setPen(Qt.NoPen)
-                painter.setBrush(bg)
-                painter.drawRoundedRect(kr, 11, 11)
-                fg = QColor(col).lighter(150) if QColor(c["text"]).lightness() > 128 and col.lightness() < 140 else col
-                painter.setPen(fg)
-                painter.drawText(kr, Qt.AlignCenter, kind)
-                right = kr.left() - 8
         x = r.left() + 16 + mw + 4
-        w = max(10, right - x)
+        w = max(10, r.right() - 6 - x)
         fp = QFont(option.font)
-        fp.setPixelSize(14)
-        fp.setWeight(QFont.Medium)
-        fp.setStrikeOut(fixed)
+        fp.setPixelSize(13)
+        fp.setWeight(QFont.DemiBold)
         painter.setFont(fp)
         painter.setPen(QColor(c["text"]))
-        painter.drawText(QRectF(x, r.top() + 5, w, 20), Qt.AlignLeft | Qt.AlignVCenter,
+        painter.drawText(QRectF(x, r.top() + 5, w, 18), Qt.AlignLeft | Qt.AlignVCenter,
                          painter.fontMetrics().elidedText(d.get("part", ""), Qt.ElideRight, int(w)))
         fd = QFont(option.font)
         fd.setPixelSize(12)
         painter.setFont(fd)
         painter.setPen(QColor(c["dim"]))
-        painter.drawText(QRectF(x, r.top() + 25, w, 18), Qt.AlignLeft | Qt.AlignVCenter,
+        painter.drawText(QRectF(x, r.top() + 23, w, 17), Qt.AlignLeft | Qt.AlignVCenter,
                          painter.fontMetrics().elidedText(d.get("desc", ""), Qt.ElideRight, int(w)))
         painter.restore()
+
+
+class IssueList(QListWidget):
+    """Measures to correct, page by page: the number of the page being gone through stays at the top."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setItemDelegate(IssueDelegate(self))
+        self.setMouseTracking(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.verticalScrollBar().valueChanged.connect(lambda _v: self.viewport().update())
+
+    def row_of(self, pi: int, mi: int) -> int:
+        """Row of a measure (-1: not in the list)."""
+        for r in range(self.count()):
+            d = self.item(r).data(Qt.UserRole)
+            if d is not None and tuple(d[:2]) == (pi, mi):
+                return r
+        return -1
+
+    def page_at_top(self):
+        """(row of a page, y where it stays) while its measures go by, or None."""
+        top = self.indexAt(self.viewport().rect().topLeft())
+        if not top.isValid():
+            return None
+        r = top.row()
+        while r >= 0 and self.item(r).data(Qt.UserRole) is not None:
+            r -= 1
+        if r < 0:
+            return None
+        y = 0
+        for k in range(top.row() + 1, min(top.row() + 3, self.count())):
+            if self.item(k).data(Qt.UserRole) is None:      # (the next page pushes it)
+                y = min(0, self.visualItemRect(self.item(k)).top() - IssueDelegate.HEAD)
+                break
+        return r, y
+
+    def scrollTo(self, index, hint=QAbstractItemView.EnsureVisible):  # noqa: N802
+        """(Never left under the page number.)"""
+        super().scrollTo(index, hint)
+        y = self.visualRect(index).top()
+        if 0 <= y < IssueDelegate.HEAD:
+            sb = self.verticalScrollBar()
+            sb.setValue(sb.value() - (IssueDelegate.HEAD - y))
+
+    def paintEvent(self, ev):  # noqa: N802
+        super().paintEvent(ev)
+        p = QPainter(self.viewport())
+        if not self.count():
+            from ..i18n import tr
+            p.setPen(QColor(_c(self)["dim"]))
+            p.drawText(self.viewport().rect().adjusted(12, 16, -12, 0), Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap,
+                       tr("Aucune erreur signalée."))
+            return
+        at = self.page_at_top()
+        if at is not None:
+            self.itemDelegate().head(p, QRect(0, at[1], self.viewport().width(), IssueDelegate.HEAD),
+                                     self.item(at[0]).data(Qt.UserRole + 1), self)

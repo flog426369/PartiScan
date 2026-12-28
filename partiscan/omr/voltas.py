@@ -104,9 +104,11 @@ def read_voltas(binary: np.ndarray, results, space: float, text_spans=None) -> i
             rh = _vertical_run(binary, gx1, gy, d)
             left, right = 1.0 <= lh <= 4.5, 1.0 <= rh <= 4.5
             # frame (rehearsal mark, boxed text): the bottom is closed
-            if left and right and w < 8 * d:
-                # frame (rehearsal number): a horizontal line closes the bottom
+            if left and right:
+                # frame (rehearsal number, instruction): a horizontal line closes the bottom
                 ya, yb = int(gy + 0.6 * d), int(gy + max(lh, rh) * d + 0.4 * d)
+                if w >= 8 * d:
+                    yb = min(yb, int(top - 0.4 * d))  # long volta just above the staff: not its top line
                 inner = binary[max(0, ya):min(H, yb), gx0 + int(0.3 * d):gx1 - int(0.3 * d) + 1]
                 if inner.size and (inner.mean(axis=1) > 0.6).any():
                     continue

@@ -4,14 +4,15 @@ Pages are read in order, in batches (the 1st page alone, to start correcting as 
 possible, then as many pages as there are reading processes). Each batch is read,
 assembled and checked (HOMR) outside the interface thread, without touching the score; it
 is then inserted into the score by the interface thread. Meanwhile, the user works on the
-pages already recognised; the pages waiting or being read are locked (only stopping the
-recognition is possible there). The recognised score view shows, on an unrecognised page,
+pages already recognised; the pages being read are locked, and only the staves and systems of
+those waiting can be corrected (reading_guard). The recognised score view shows, on an unrecognised page,
 "Page non transcrite" and a button to recognise it.
 """
 from __future__ import annotations
 
 import threading
 import traceback
+from contextlib import contextmanager
 
 from PySide6.QtCore import QRectF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
@@ -50,7 +51,8 @@ class BackgroundReader(QThread):
     def __init__(self, project, pages):
         super().__init__()
         self.project = project
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self.score_lock = threading.RLock()   # score being copied, or its staves given to other instruments
         self._queue = sorted(pages, key=lambda p: p.index)
         self.cancel = False
         self.current: list[int] = []
@@ -108,8 +110,27 @@ class BackgroundReader(QThread):
         with self._lock:
             return {p.index for p in self._queue} | set(self.current) | set(self._homr_idx)
 
+    def busy(self) -> set:
+        """Pages being read or checked (the others of pending() only wait)."""
+        with self._lock:
+            return set(self.current) | set(self._homr_idx)
+
+    @contextmanager
+    def edit(self, index: int):
+        """Change of the staves of a page: False if it is being read. Otherwise its reading does not start before the
+        end of the change."""
+        with self._lock:
+            yield index not in self.busy()
+
+    def release(self, idx) -> None:
+        """Pages checked and inserted: free at once for the interface."""
+        with self._lock:
+            self._homr_idx = [i for i in self._homr_idx if i not in idx]
+            self.current = [i for i in self.current if i not in idx]
+
     def _next_batch(self):
         from .. import parallel_read as PR
+        from ..page_state import structure
         with self._lock:
             if not self._queue:
                 return []
@@ -123,11 +144,12 @@ class BackgroundReader(QThread):
                 except ValueError:
                     k = 2
                 n = max(1, min(len(self._queue), n * max(1, k)))
-            if self.first and import_os().environ.get("PS_FIRSTALONE"):
-                n = 1  # old behaviour: 1st page only
             self.first = False
             batch, self._queue = self._queue[:n], self._queue[n:]
             self.current = [p.index for p in batch] + [i for i in self._homr_idx]
+            for p in batch:
+                # (staves and systems may have been corrected while the page was waiting)
+                p.read_struct, p.reread = structure(p), {}
             self.beat(f"lot des pages {batch[0].index + 1}-{batch[-1].index + 1}")
             return batch
 
@@ -157,7 +179,8 @@ class BackgroundReader(QThread):
     def _start_homr(self, idx, warnings) -> None:
         """Check (HOMR) of an inserted batch, in a separate thread: the next batch is read
         meanwhile (previously, the reading processes waited for HOMR to finish)."""
-        proxy = self.project.homr_prepare()   # copy taken while the score is stable
+        with self.score_lock:
+            proxy = self.project.homr_prepare()   # copy taken while the score is stable
 
         def vprog(n, total, _msg, idx=idx):
             # (progress per page: per_page; here, only the sign of life)
@@ -207,8 +230,13 @@ class BackgroundReader(QThread):
         self.project.page_progress = _pp
         self.beat("start")
         threading.Thread(target=self._watchdog, name="surveillance", daemon=True).start()
+        from ..page_progress import Cancelled
+        try:
+            from ..omr import homr_reader as _HR
+            _HR.CANCEL[0] = lambda: self.cancel   # "Stop" also stops the check of the measures (more than a minute)
+        except Exception:  # noqa: BLE001
+            _HR = None
         self.project._keep_pool = True   # reading processes kept from one batch to the next
-        pipe = not import_os().environ.get("PS_NOPIPELINE")
         try:
             while not self.cancel:
                 batch = self._next_batch()
@@ -239,30 +267,17 @@ class BackgroundReader(QThread):
                 if self.cancel:
                     break
                 if new_score is not None:
-                    if pipe:
-                        # previous batch still being checked: its result is inserted before this batch (page
-                        # order, a single check at a time)
-                        self._wait_homr()
+                    # previous batch still being checked: its result is inserted before this batch (page
+                    # order, a single check at a time)
+                    self._wait_homr()
                     self._handoff(self.batch_ready, new_score, idx, w)
                     if self.cancel:
                         break
-                    if pipe:
-                        self._start_homr(idx, warnings)
-                    else:
-                        # check of the wrong measures (HOMR) on a copy; the page stays locked until the
-                        # re-read measures are taken back
-                        def vprog(n, total, _msg, idx=idx):
-                            f = READ_SHARE + (1.0 - READ_SHARE) * min(1.0, n / max(1, total))
-                            for i in idx:
-                                self.page_progress.emit(int(i), f, homr_stage())
-                        vprog(0, 1, "")
-                        checked, w2 = self.project.homr_batch(idx, progress=vprog)
-                        warnings += w2
-                        if self.cancel:
-                            break
-                        self._handoff(self.homr_ready, checked, idx, w2)
+                    self._start_homr(idx, warnings)
                 with self._lock:
                     self.current = list(self._homr_idx)
+        except Cancelled:
+            pass
         except Exception:  # noqa: BLE001
             err = traceback.format_exc()
         finally:
@@ -275,6 +290,8 @@ class BackgroundReader(QThread):
                 _PR.shutdown_pool()   # reading processes kept between batches: released
             except Exception:  # noqa: BLE001
                 pass
+            if _HR is not None:
+                _HR.CANCEL[0] = None
             self.project.page_progress = None
             self.project._keep_pool = False
             with self._lock:
@@ -381,12 +398,19 @@ class PageOverlay(QWidget):
         else:
             self.label.setText(f"Page {page_no} non transcrite")
             self.button.setText("Lire cette page (mode Reconnaissance)")
+        self.button.setEnabled(True)
         self.spinner.setVisible(mode in ("reading", "queued"))
         self.detail.setText(detail)
         self.detail.setVisible(bool(detail))
         self.follow()
         self.show()
         self.raise_()
+
+    def set_stopping(self):
+        """"Stop" clicked: said at once, the page in progress takes a few seconds to give up."""
+        if self.mode in ("reading", "queued"):
+            self.button.setText("Arrêt en cours…")
+            self.button.setEnabled(False)
 
     def follow(self):
         """Covers exactly the recognised score view."""

@@ -98,6 +98,8 @@ def main():
         export_onnx(model, sys.argv[3])
         import onnx
         mo = onnx.load(sys.argv[3], load_external_data=True)
+        for item in (mo.graph, *mo.graph.node, *mo.graph.value_info):   # export traces: they hold the paths of this PC
+            del item.metadata_props[:]
         onnx.save_model(mo, sys.argv[3], save_as_external_data=False)
         print("modèle exporté :", sys.argv[3])
         return

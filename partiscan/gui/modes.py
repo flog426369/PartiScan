@@ -10,11 +10,15 @@
 """
 from __future__ import annotations
 
+
+from ..i18n import tr
+from ..platform_keys import for_os
+from .ask import ask
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-                               QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton,
-                               QScrollArea, QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
+                               QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMenu, QMessageBox,
+                               QPushButton, QScrollArea, QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
 
 MODES = ("source", "structure", "edition", "export")
 MODE_LABELS = {"source": "1. Source", "structure": "2. Reconnaissance", "edition": "3. Corrections", "export": "4. Export"}
@@ -65,8 +69,8 @@ class ModeBar(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.setStyleSheet(
                 f"QToolButton{{color:{c['bar_fg']};background:transparent;border:0;"
-                "border-bottom:3px solid transparent;border-radius:0;padding:6px 14px 4px 14px;"
-                "font-size:14px;font-weight:600;}"
+                "border-bottom:3px solid transparent;border-radius:0;padding:6px 9px 4px 9px;"
+                "font-size:15px;font-weight:600;}"
                 f"QToolButton:hover{{background:{c['bar_hover']};}}"
                 f"QToolButton:checked{{border-bottom:3px solid {_accent()};}}"
                 "QToolButton:disabled{color:rgba(128,128,128,140);}")
@@ -112,6 +116,20 @@ class ModeBar(QWidget):
 
 
 # ---------------------------------------------------------------------- Source
+def _red_square():
+    """Red square icon (the Stop button while the recognition runs)."""
+    from PySide6.QtGui import QIcon, QPainter, QPixmap
+    pm = QPixmap(48, 48)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#e0312b"))
+    p.drawRoundedRect(6, 6, 36, 36, 5, 5)
+    p.end()
+    return QIcon(pm)
+
+
 def _tool_button(text, icon_name=None, tip="", menu=None, primary=False):
     from .icons import flat_icon
     c = _colors()
@@ -158,7 +176,7 @@ def mode_bar_frame(name: str):
 
 class _BarScroll(QScrollArea):
     """Bar of a mode that does not need its full width: on a narrow screen, it scrolls
-    horizontally (otherwise the window overflows the screen, the Pages panel no longer
+    horizontally (otherwise the window overflows the screen, the Score panel no longer
     widens and the bottom right is cut off)."""
 
     def __init__(self, bar, c):
@@ -173,7 +191,9 @@ class _BarScroll(QScrollArea):
         self.setWidget(bar)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.horizontalScrollBar().rangeChanged.connect(lambda *_: QTimer.singleShot(0, self._fit))
+        self.horizontalScrollBar().rangeChanged.connect(lambda *_: QTimer.singleShot(0, self._compact))
         self.compactable = []      # buttons reduced to their icon when the bar lacks room
+        self.on_compact = None     # called with True (lack of room) or False: shorter texts
         self._compact_at = None    # width needed with their text
         self._fit()
 
@@ -208,10 +228,14 @@ class _BarScroll(QScrollArea):
                 self._compact_at = need
                 for b in self.compactable:
                     b.setToolButtonStyle(Qt.ToolButtonIconOnly)
+                if self.on_compact is not None:
+                    self.on_compact(True)
         elif room >= self._compact_at:
             self._compact_at = None
             for b in self.compactable:
                 b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            if self.on_compact is not None:
+                self.on_compact(False)
 
 
 def segmented(options, on_change=None, tip: str = ""):
@@ -252,100 +276,42 @@ def vsep():
     return sep
 
 
-class ErrorNav(QWidget):
-    """Corrections mode: ◀ "N errors" ▶ — the number of the Errors area, with its filter (the list
-    itself is in the Errors area, on the left)."""
+def _nav_pill(w, prev_b, next_b, name="errnav"):
+    """Navigator "◀ N … to check ▶": a single pill tinted with the theme colour, thin chevrons in
+    that colour (same look in every mode)."""
+    from .icons import flat_icon
+    acc = QColor(_accent())
+    r_, g_, b_ = acc.red(), acc.green(), acc.blue()
+    w.setObjectName(name)
+    w.setAttribute(Qt.WA_StyledBackground, True)
+    w.setStyleSheet(f"QWidget#{name}{{background:rgba({r_},{g_},{b_},28);"
+                    f"border:1px solid rgba({r_},{g_},{b_},110);border-radius:9px;}}")
+    for b, icon_name in ((prev_b, "prev"), (next_b, "next")):
+        b.setText("")
+        b.setIcon(flat_icon(icon_name, acc.lighter(115).name()))
+        b.setIconSize(QSize(16, 16))
+        b.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        b.setFixedSize(30, 28)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setStyleSheet("QToolButton{background:transparent;border:0;border-radius:7px;padding:0;}"
+                        f"QToolButton:hover{{background:rgba({r_},{g_},{b_},60);}}"
+                        f"QToolButton:pressed{{background:rgba({r_},{g_},{b_},95);}}")
 
-    def __init__(self, win, parent=None):
-        super().__init__(parent)
-        self.win = win
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(2, 2, 2, 2)
-        lay.setSpacing(0)
-        self.prev_b = _tool_button("", None, "Erreur précédente (Maj+F8)")
-        self.prev_b.clicked.connect(lambda: win.goto_issue(-1))
-        if getattr(win, "issues_popup", None) is not None:
-            # clickable counter: the list of measures to check opens below
-            self.lbl = QToolButton()
-            self.lbl.setCursor(Qt.PointingHandCursor)
-            self.lbl.clicked.connect(lambda: win.show_issues_popup(self.lbl))
-        else:
-            self.lbl = QLabel("")
-        self.lbl.setStyleSheet("font-size:13px;font-weight:600;padding:0 8px;")
-        self.next_b = _tool_button("", None, "Erreur suivante (F8)")
-        self.next_b.clicked.connect(lambda: win.goto_issue(1))
-        # a single pill tinted with the theme colour: thin chevrons in that colour, the counter in between
-        from .icons import flat_icon
-        acc = QColor(_accent())
-        r_, g_, b_ = acc.red(), acc.green(), acc.blue()
-        self.setObjectName("errnav")
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet(f"QWidget#errnav{{background:rgba({r_},{g_},{b_},28);"
-                           f"border:1px solid rgba({r_},{g_},{b_},110);border-radius:9px;}}")
-        for b, name in ((self.prev_b, "prev"), (self.next_b, "next")):
-            b.setIcon(flat_icon(name, acc.lighter(115).name()))
-            b.setIconSize(QSize(16, 16))
-            b.setToolButtonStyle(Qt.ToolButtonIconOnly)
-            b.setFixedSize(30, 28)
-            b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet("QToolButton{background:transparent;border:0;border-radius:7px;padding:0;}"
-                            f"QToolButton:hover{{background:rgba({r_},{g_},{b_},60);}}"
-                            f"QToolButton:pressed{{background:rgba({r_},{g_},{b_},95);}}")
-        for b in (self.prev_b, self.lbl, self.next_b):
-            lay.addWidget(b)
-        self.refresh()
 
-    def _show_if(self, on: bool):
-        """Visible only if there is something to check (without a parent: nothing to show)."""
-        if not on:
-            self.hide()
-        elif self.parentWidget() is not None:
-            self.show()
-
-    def refresh(self):
-        w = self.win
-        try:
-            n = len(w._bad_cells())
-        except Exception:  # noqa: BLE001
-            n = 0
-        cb = getattr(w, "timing_filter", None)
-        filt = ""
-        if cb is not None and cb.currentData():
-            filt = cb.currentText().split(" (")[0]
-        popup = isinstance(self.lbl, QToolButton)
-        if popup:
-            txt = "Rien à vérifier" if n == 0 else f"{n} à vérifier"
-            g = getattr(w, "timing_gauge", None)
-            if g is not None and getattr(g, "total", 0):
-                bad = sum(k for _c, k in g.segments)
-                txt += f" · {int(100 * max(0, g.total - bad) // g.total)} % juste"
-            txt += " ▾"
-        else:
-            txt = "Aucune erreur" if n == 0 else ("1 erreur" if n == 1 else f"{n} erreurs")
-        if filt:
-            txt += f" · {filt}"
-        self.lbl.setText(txt)
-        self.lbl.setStyleSheet(("QToolButton{border:0;background:transparent;" if popup else "") +
-                               "font-size:13px;font-weight:600;padding:0 8px;color:"
-                               + ("#d9730d;" if n else "rgba(128,128,128,200);") + ("}QToolButton:hover{"
-                               "background:rgba(217,115,13,40);border-radius:5px;}" if popup else ""))
-        self.lbl.setToolTip("Mesures à vérifier : clic pour la liste (filtre par type, mesures corrigées)"
-                            if popup else "Erreurs de la zone Erreurs (filtre « Afficher » compris)")
-        for b in (self.prev_b, self.next_b):
-            b.setEnabled(n > 0)
-        import os as _os
-        if not _os.environ.get("PS_OLDBAR"):
-            self._show_if(n > 0 or bool(filt))   # nothing to check: the mention disappears from the bar
-        return n
+def count_text(n: int, noun: tuple, suffix: str = "à vérifier") -> str:
+    """"1 page à vérifier", "3 points à vérifier": the counter names what it counts."""
+    return f"{n} {noun[0] if n == 1 else noun[1]} {suffix}"
 
 
 class CheckNav(QWidget):
     """"To check" list of a mode: ◀ "N to check ▾" ▶ (F8 / Shift+F8). provider() gives [(text,
     action)]; step(±1) goes to the next / previous item; the menu lists them."""
 
-    def __init__(self, provider, step=None, empty: str = "Rien à vérifier", parent=None):
+    def __init__(self, provider, step=None, empty: str = "Rien à vérifier", parent=None,
+                 noun: tuple = ("point", "points")):
         super().__init__(parent)
         self.provider = provider
+        self.noun = noun
         self._step = step
         self.empty = empty
         self.k = -1
@@ -359,6 +325,11 @@ class CheckNav(QWidget):
         self.lbl = _tool_button("", None, "Éléments à vérifier dans ce mode", self.menu)
         self.next_b = _tool_button("▶", None, "Élément suivant à vérifier (F8)")
         self.next_b.clicked.connect(lambda: self.step(1))
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(0)
+        _nav_pill(self, self.prev_b, self.next_b, "checknav")
+        self.lbl.setStyleSheet("QToolButton{border:0;background:transparent;padding:0 8px;}"
+                               "QToolButton::menu-indicator{image:none;width:0;}")
         for b in (self.prev_b, self.lbl, self.next_b):
             lay.addWidget(b)
         self.refresh()
@@ -379,14 +350,13 @@ class CheckNav(QWidget):
     def refresh(self, items=None):
         items = self.items() if items is None else items
         n = len(items)
-        self.lbl.setText(f"{n} à vérifier" if n else self.empty)
+        self.lbl.setText(count_text(n, self.noun) + " ▾" if n else self.empty)
         c = "#d9730d" if n else "rgba(128,128,128,200)"
         self.lbl.setStyleSheet(self.lbl.styleSheet().split("/*n*/")[0] + f"/*n*/QToolButton{{color:{c};font-weight:600;}}")
         for b in (self.prev_b, self.next_b):
             b.setEnabled(n > 0)
             b.setVisible(n > 0)   # nothing to check: arrows hidden (shorter bar)
-        import os as _os
-        if self.empty == "Rien à vérifier" and not _os.environ.get("PS_OLDBAR"):
+        if self.empty == "Rien à vérifier":
             self._show_if(n > 0)   # nothing to check: the mention disappears from the bar
         return n
 
@@ -423,11 +393,13 @@ class Notice(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("notice")
-        self.setStyleSheet("QFrame#notice{background:#e8f1ff;border-bottom:1px solid #9cc0f5;}"
-                           "QFrame#notice QLabel{color:#0b3a75;font-size:13px;}"
-                           "QFrame#notice QToolButton{color:#0b3a75;border:1px solid #7aa7ea;border-radius:5px;"
-                           "padding:3px 10px;background:#ffffff;font-size:12px;}"
-                           "QFrame#notice QToolButton:hover{background:#d6e6ff;}")
+        from ..theme import colors as _cols, status as _st
+        s_, c_ = _st("info"), _cols()
+        self.setStyleSheet(f"QFrame#notice{{background:{s_['bg']};border-bottom:1px solid {s_['border']};}}"
+                           f"QFrame#notice QLabel{{color:{s_['fg']};font-size:13px;}}"
+                           f"QFrame#notice QToolButton{{color:{s_['fg']};border:1px solid {s_['border']};"
+                           f"border-radius:5px;padding:3px 10px;background:{c_['base']};font-size:12px;}}"
+                           f"QFrame#notice QToolButton:hover{{background:{s_['bg']};}}")
         self.lay = QHBoxLayout(self)
         self.lay.setContentsMargins(12, 6, 8, 6)
         self.text = QLabel("")
@@ -474,39 +446,25 @@ class SourcePane(QWidget):
         # documents
         m_open = QMenu(self)
         m_open.addAction("Ouvrir des PDF ou des images…", w.open_files)
-        m_open.addAction("Coller une capture d'écran (ajouter les pages)", lambda: w.paste_capture(replace=False))
-        m_open.addAction("Coller une capture d'écran (remplacer la partition)", lambda: w.paste_capture(replace=True))
-        import os as _os
-        bl.addWidget(_tool_button("Ouvrir / coller" if _os.environ.get("PS_OLDBAR") else "Ajouter", "open",
-                                  "Ajouter des pages : ouvrir un document ou coller une capture d'écran "
-                                  "(Win+Maj+S), en ajout ou en remplacement", m_open))
-        if _os.environ.get("PS_OLDBAR"):
-            bl.addWidget(vsep())
-        self.checks = CheckNav(w._checks_source, empty="Rien à vérifier")
+        m_open.addAction("Coller une copie d'écran (ajouter les pages)", lambda: w.paste_capture(replace=False))
+        m_open.addAction("Coller une copie d'écran (remplacer la partition)", lambda: w.paste_capture(replace=True))
+        bl.addWidget(_tool_button("Ajouter", "open",
+                                  for_os("Ajouter des pages : ouvrir un document ou coller une copie d'écran "
+                                         "(Win+Maj+S), en ajout ou en remplacement"), m_open))
+        self.checks = CheckNav(lambda: w._checks_source(), empty="Rien à vérifier")
         bl.addWidget(self.checks)
-        if _os.environ.get("PS_OLDBAR"):
-            bl.addWidget(vsep())
         # page(s)
         m_rot = QMenu(self)
-        m_rot.addAction("90° à gauche", lambda: w._rotate_pages(self.pages(), 1, ask=False))
-        m_rot.addAction("90° à droite", lambda: w._rotate_pages(self.pages(), -1, ask=False))
-        m_rot.addAction("Retourner (180°)", lambda: w._rotate_pages(self.pages(), 2, ask=False))
+        m_rot.addAction("90° à gauche", lambda: w._rotate_pages(self.pages(), 1))
+        m_rot.addAction("90° à droite", lambda: w._rotate_pages(self.pages(), -1))
+        m_rot.addAction("Retourner (180°)", lambda: w._rotate_pages(self.pages(), 2))
         m_cut = QMenu(self)
         from .source_tools import fill_split_menu
         fill_split_menu(m_cut, lambda how: w._split_pages(self.pages(), how), c["text"])
         self.del_b = _tool_button("Supprimer", None, "Supprimer la page ou les pages sélectionnées")
         self.del_b.clicked.connect(lambda: self.pages() and w._delete_pages(self.pages()))
-        import os as _os
-        if _os.environ.get("PS_OLDBAR"):
-            bl.addWidget(_tool_button("Pivoter", None, "Pivoter la page ou les pages sélectionnées", m_rot))
-            bl.addWidget(_tool_button("Découper", None, "Feuille qui porte plusieurs pages", m_cut))
-            bl.addWidget(self.del_b)
-        else:
-            # Rotate, Split, Delete: vertical toolbar on the left (see below)
-            self._page_menus = (m_rot, m_cut)
-            self.del_b.hide()
-        if _os.environ.get("PS_OLDBAR"):
-            bl.addWidget(vsep())
+        self._page_menus = (m_rot, m_cut)
+        self.del_b.hide()
         from .source_tools import TOOL_ICONS, _icon
         self.auto_b = _tool_button("Optimiser", None, "Optimiser automatiquement la page ou les pages sélectionnées "
                                    "(résolution, redressement, recadrage, contraste, nettoyage, restauration)")
@@ -514,8 +472,7 @@ class SourcePane(QWidget):
         self.auto_b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.auto_b.clicked.connect(lambda: self.pages() and w.auto_prep_now(self.pages()))
         bl.addWidget(self.auto_b)
-        if not _os.environ.get("PS_OLDBAR"):
-            self.auto_b.hide()   # ("Optimise automatically": main action of the right panel)
+        self.auto_b.hide()   # ("Optimise automatically": main action of the right panel)
         self.compare_b = _tool_button("Avant / après", None, "Basculer entre l'image traitée (après) et l'image "
                                       "d'origine, sans les traitements (avant) ; l'image affichée est indiquée en "
                                       "haut à gauche de la page")
@@ -533,14 +490,10 @@ class SourcePane(QWidget):
         self.kind_label.setStyleSheet("color:rgba(128,128,128,220);font-size:12px;")
         bl.addWidget(self.kind_label)
         bl.addSpacing(6)
-        # main action (re-read the retouched pages) and next step
-        self.primary_b = _tool_button("Relire les pages retouchées", None, "", primary=True)
-        self.primary_b.clicked.connect(lambda: w._apply_mode_pending("source"))
-        self.primary_b.hide()
-        bl.addWidget(self.primary_b)
+        # next step (Ctrl+Enter); main action: blue button of the window (blue_button)
         self.next_b = next_button("2. Reconnaissance ▸", "Étape suivante (Ctrl+Entrée) : détecter les portées, "
                                   "vérifier les instruments, lire")
-        self.next_b.clicked.connect(w.source_next)
+        self.next_b.clicked.connect(lambda: w.source_next())
         bl.addWidget(self.next_b)
         self.next_b.hide()   # next step: the mode tab (single row)
         self.bar = bar
@@ -552,26 +505,25 @@ class SourcePane(QWidget):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
         self.strip = ToolStrip()
-        if not _os.environ.get("PS_OLDBAR"):
-            # operations on the page (or the selected pages), with the tools: icons, submenus
-            from .source_tools import PAGE_ICONS, _icon as _ic2, strip_button
-            m_rot2 = QMenu(self)
-            for key_, txt_, k_ in (("rot_left", "90° à gauche", 1), ("rot_right", "90° à droite", -1),
-                                   ("rot_180", "Retourner (180°)", 2)):
-                m_rot2.addAction(_ic2(PAGE_ICONS[key_], c["text"]), txt_,
-                                 lambda k_=k_: self.pages() and w._rotate_pages(self.pages(), k_, ask=False))
-            m_cut2 = QMenu(self)
-            fill_split_menu(m_cut2, lambda how: w._split_pages(self.pages(), how), c["text"])
-            for m_ in (m_rot2,):
-                m_.setStyle(m_cut2.style())   # large icons, like the Split menu
-            self.rot_b = strip_button(PAGE_ICONS["rotate"], "Pivoter la page (ou les pages sélectionnées)",
-                                      menu=m_rot2)
-            self.cut_b = strip_button(PAGE_ICONS["split"], "Découper : feuille qui porte plusieurs pages",
-                                      menu=m_cut2)
-            self.del2_b = strip_button(PAGE_ICONS["delete"], "Supprimer la page ou les pages sélectionnées (Suppr "
-                                       "dans le volet Pages)")
-            self.del2_b.clicked.connect(lambda: self.pages() and w._delete_pages(self.pages()))
-            self.strip.insert_group([self.rot_b, self.cut_b, self.del2_b])
+        # operations on the page (or the selected pages), with the tools: icons, submenus
+        from .source_tools import PAGE_ICONS, _icon as _ic2, strip_button
+        m_rot2 = QMenu(self)
+        for key_, txt_, k_ in (("rot_left", "90° à gauche", 1), ("rot_right", "90° à droite", -1),
+                               ("rot_180", "Retourner (180°)", 2)):
+            m_rot2.addAction(_ic2(PAGE_ICONS[key_], c["text"]), txt_,
+                             lambda k_=k_: self.pages() and w._rotate_pages(self.pages(), k_))
+        m_cut2 = QMenu(self)
+        fill_split_menu(m_cut2, lambda how: w._split_pages(self.pages(), how), c["text"])
+        for m_ in (m_rot2,):
+            m_.setStyle(m_cut2.style())   # large icons, like the Split menu
+        self.rot_b = strip_button(PAGE_ICONS["rotate"], "Pivoter la page (ou les pages sélectionnées)",
+                                  menu=m_rot2)
+        self.cut_b = strip_button(PAGE_ICONS["split"], "Découper : feuille qui porte plusieurs pages",
+                                  menu=m_cut2)
+        self.del2_b = strip_button(PAGE_ICONS["delete"], "Supprimer la page ou les pages sélectionnées (Suppr "
+                                   "dans le volet Partition)")
+        self.del2_b.clicked.connect(lambda: self.pages() and w._delete_pages(self.pages()))
+        self.strip.insert_group([self.rot_b, self.cut_b, self.del2_b])
         body.addWidget(self.strip)
         self.viewer = PageViewer(self._load, 0, 0, header=False)
         # display options of the mode, in the bottom bar: original (before) or processed image
@@ -585,22 +537,18 @@ class SourcePane(QWidget):
         body.addWidget(self.viewer, 1)
         self.panel = PrepPanel()
         body.addWidget(self.panel)
-        import os as _os
-        if not _os.environ.get("PS_OLDBAR"):
-            # advanced settings panel: closed at each opening; toolbar button
-            self.panel.setVisible(False)
-            self.strip.panel_b.setChecked(False)
-            self.strip.panel_b.toggled.connect(self.panel.setVisible)
-            # size of the eraser and of the pen: right-click on the tool
-            for key, spin, lab in (("erase", self.panel.eraser, "Taille de la gomme"),
-                                   ("line", self.panel.pen, "Largeur du trait")):
-                b_ = self.strip.buttons[key]
-                b_.setToolTip(b_.toolTip() + " — clic droit : " + lab.lower())
-                b_.setContextMenuPolicy(Qt.CustomContextMenu)
-                b_.customContextMenuRequested.connect(
-                    lambda _p, b_=b_, spin=spin, lab=lab: self._size_menu(b_, spin, lab))
-        else:
-            self.strip.panel_b.hide()
+        # advanced settings panel: closed at each opening; toolbar button
+        self.panel.setVisible(False)
+        self.strip.panel_b.setChecked(False)
+        self.strip.panel_b.toggled.connect(self._panel_toggled)
+        # size of the eraser and of the pen: right-click on the tool
+        for key, spin, lab in (("erase", self.panel.eraser, "Taille de la gomme"),
+                               ("line", self.panel.pen, "Largeur du trait")):
+            b_ = self.strip.buttons[key]
+            b_.setToolTip(b_.toolTip() + " — clic droit : " + lab.lower())
+            b_.setContextMenuPolicy(Qt.CustomContextMenu)
+            b_.customContextMenuRequested.connect(
+                lambda _p, b_=b_, spin=spin, lab=lab: self._size_menu(b_, spin, lab))
         lay.addLayout(body, 1)
         self.info = self.viewer.info   # bottom bar: page information and zoom
         # displayed image (before / after), at the top left of the page
@@ -611,11 +559,8 @@ class SourcePane(QWidget):
         self.tools = CanvasTools(self.viewer, self._crop_drawn, self._line_drawn, self._stroke_drawn,
                                  lambda: (self.panel.eraser.value(), self.panel.pen.value()))
         self.strip.tool_changed.connect(self._tool_changed)
-        self.panel.changed.connect(self._panel_changed)
-        self.panel.applied.connect(self._panel_applied)
-        self.panel.action.connect(self._panel_action)
-        # pages already read: settings held until "Appliquer" (no question at each setting)
-        self.panel.hold_check = lambda: any(getattr(p, "read", False) for p in self._scope_pages())
+        self.panel.held_changed.connect(self._held_changed)
+        self.panel.apply_asked.connect(self.apply_held)
         self._space_cache = {}
 
     def _size_menu(self, btn, spin, label):
@@ -653,7 +598,85 @@ class SourcePane(QWidget):
         pages = list(self.win.project.pages)
         if not (0 <= i < len(pages)):
             return QImage()
+        held = self._held_prep(pages[i])
+        if held is not None:
+            return gray_to_qimage(self._held_image(pages[i], held))
         return gray_to_qimage(self.win.project.load_page_gray(pages[i]))
+
+    def _held_prep(self, page):
+        """Settings of the displayed page with the changes of the panel not applied yet (None: nothing to preview)."""
+        panel = getattr(self, "panel", None)
+        if panel is None or not panel.has_held() or page is not self._page():
+            return None
+        return self._resolve(page, panel.held())
+
+    def _resolve(self, page, held, auto=None) -> dict:
+        """Settings of a page with held changes: those left to PartiScan are worked out for this page.
+        auto: automatic optimisation already computed."""
+        from .. import source_prep as SP
+        from .source_tools import AUTO, OPS
+        base = held.get("base")
+        prep = ({} if base == "orig" else dict(auto if auto is not None else self._auto_prep(page))
+                if base == "auto" else dict(getattr(page, "prep", None) or {}))
+        for op in OPS:   # (in this order: the angle depends on the scale, the frame on both)
+            if op not in held:
+                continue
+            val = held[op]
+            if val == AUTO:
+                key = (page.image_file, getattr(page, "orig_file", ""), op, prep.get("scale"),
+                       prep.get("deskew") if op == "crop" else None)
+                memo = self.__dict__.setdefault("_auto_memo", {})
+                if key not in memo:
+                    if len(memo) > 50:
+                        memo.clear()
+                    memo[key] = self._auto_value(page, op, prep)
+                val = memo[key]
+            if val or op in ("scale", "deskew", "clean", "restore"):
+                prep[op] = dict(val) if op == "levels" else val
+            else:
+                prep.pop(op, None)
+        if any(op in held for op in OPS):
+            prep["auto"] = [k for k in prep.get("auto", []) if k not in held]
+        return {} if SP.is_empty(prep) else prep
+
+    def _auto_value(self, page, op, prep):
+        from .. import source_prep as SP
+        base = self.win.project.base_gray(page)
+        if op == "scale":
+            sp = self._space(page)
+            return round(max(0.5, min(2.5, SP.TARGET_SPACE / sp)), 3) if sp > 4 else prep.get("scale", 1.0)
+        if op == "deskew":
+            from ..omr.image import binarize, estimate_skew
+            return round(float(estimate_skew(binarize(SP.apply_scale(base, float(prep.get("scale", 1.0) or 1.0))))), 2)
+        return SP.content_box(SP.pre_crop(base, prep))
+
+    def _auto_prep(self, page) -> dict:
+        """Automatic optimisation of a page (kept: also needed when it is applied)."""
+        key = (page.image_file, getattr(page, "orig_file", ""))
+        if getattr(self, "_auto_cache", (None, None))[0] != key:
+            from .. import source_prep as SP
+            pr = self.win.project
+            base, digital = pr.base_gray(page), pr.page_digital(page)
+            prep = SP.auto(base, digital, "" if digital else SP.page_quality(base))
+            SP.final_quality(prep, "")
+            self._auto_cache = (key, prep)
+        return self._auto_cache[1]
+
+    def _held_image(self, page, prep):
+        """Preview of the settings not applied yet: nothing changes in the project."""
+        key = self._image_key(page, prep)
+        if getattr(self, "_held_cache", (None, None))[0] != key:
+            from PySide6.QtWidgets import QApplication
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                self._held_cache = (key, self.win.project.processed(page, prep))
+            finally:
+                QApplication.restoreOverrideCursor()
+        return self._held_cache[1]
+
+    @staticmethod
+    def _image_key(page, prep):
+        return (page.image_file, getattr(page, "orig_file", ""), repr(sorted(prep.items())))
 
     def refresh(self):
         """Pages or displayed page changed."""
@@ -709,7 +732,7 @@ class SourcePane(QWidget):
                 bits.append(f"{n_sel} pages sélectionnées : les outils s'appliquent à toutes")
             self.info.setText(" · ".join(bits))
         else:
-            self.info.setText("Ouvrez un PDF ou des images, ou collez une capture d'écran (Win+Maj+S).")
+            self.info.setText(for_os("Ouvrez un PDF ou des images, ou collez une copie d'écran (Win+Maj+S)."))
 
     # -------------------------------------------------- image preparation
     def _page(self):
@@ -719,13 +742,21 @@ class SourcePane(QWidget):
         return cur if cur in pages else (pages[0] if pages else None)
 
     def _scope_pages(self):
-        key = self.panel.scope.currentData()
+        key = self.panel.scope()
         if key == "all":
             return list(self.win.project.pages)
         if key == "sel":
-            return self.pages()
+            return self.win._selected_pages()
         p = self._page()
         return [p] if p is not None else []
+
+    def update_scope(self):
+        """Number of pages of each choice of the footer, and of those already read."""
+        def n(pages):
+            return len(pages), sum(1 for p in pages if p.read)
+        page = self._page()
+        self.panel.set_counts(page=n([page] if page is not None else []), sel=n(self.win._selected_pages()),
+                              all=n(list(self.win.project.pages)))
 
     def _space(self, page):
         k = (page.image_file, getattr(page, "orig_file", ""))
@@ -737,35 +768,77 @@ class SourcePane(QWidget):
                 self._space_cache[k] = 0.0
         return self._space_cache[k]
 
-    def _sync_panel(self, page):
+    def _sync_panel(self, page, widgets=True):
         if page is None:
-            self.panel.show_prep({}, "Aucune page.")
+            self.panel.show_prep({}, {}, "Aucune page.")
             return
         prep = getattr(page, "prep", None) or {}
         from ..source_prep import describe
-        if prep:
-            auto = set(prep.get("auto", []))
-            txt = f"Page {page.index + 1} : " + ", ".join(describe(prep))
-            if auto:
-                txt += " (réglages automatiques" + (" en partie" if set(k for k in prep if k in (
-                    "scale", "deskew", "crop", "levels", "clean", "restore", "strokes")) - auto else "") + ")"
-        else:
-            busy = page.index in getattr(self.win, "_prep_busy", set())
-            txt = f"Page {page.index + 1} : " + ("préparation automatique en cours…" if busy else
-                                                 "image d'origine, sans traitement.")
-        self.panel.show_prep(prep, txt, self._space(page))
+        tip = ", ".join(describe(prep)) if prep else "image d'origine, sans traitement."
+        busy = not prep and page.index in getattr(self.win, "_prep_busy", set())
+        txt = f"Page {page.index + 1} : " + ("préparation automatique en cours…" if busy else
+                                             "déjà lue" if page.read else "pas encore lue")
+        self.panel.show_prep(prep, self._held_prep(page), txt, tip, self._space(page), widgets)
+        self.update_scope()
+
+    def _held_changed(self, sync: bool):
+        """Change held by the panel, or dropped: preview of the page."""
+        from PySide6.QtWidgets import QApplication
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            self._sync_panel(self._page(), sync)
+            self._show_image()
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    def _panel_toggled(self, on):
+        if not on and not self.leave_settings():
+            self.strip.panel_b.setChecked(True)
+            return
+        self.panel.setVisible(on)
+
+    def leave_settings(self) -> bool:
+        """Something else is about to be done: settings not applied yet are applied or dropped, as the user
+        chooses. False: the user stays here."""
+        panel = self.panel
+        panel._flush()
+        if not panel.has_held() or getattr(self, "_asking", False):
+            return not panel.has_held()
+        page = self._page()
+        if page is None or (panel.scope() == "page" and not panel.changes()):
+            panel.drop()   # (nothing would change)
+            return True
+        from ..i18n import tr
+        lines = [f"•  {tr(s)} : {tr(a)} → {tr(b)}" for s, a, b in panel.changes()] or \
+            [f"•  {tr(panel.foot_title.text())}"]
+        note = panel.note_text()
+        text = (tr("Ces réglages ne sont encore qu'un aperçu.") + "\n\n" + "\n".join(lines)
+                + ("\n\n" + note if note else ""))
+        sb = QMessageBox.StandardButton
+        self._asking = True
+        try:
+            r = ask(self.win, tr(f"Appliquer les réglages de la page {page.index + 1} ?"), text,
+                    sb.Yes | sb.No | sb.Cancel, yes=panel.apply_text(), no="Ne pas appliquer", cancel="Rester ici")
+        finally:
+            self._asking = False
+        if r == sb.Yes:
+            return self.apply_held()
+        if r == sb.No:
+            panel.drop()
+            return True
+        return False
 
     def _update_badge(self, page):
         """Marker at the top left of the page: original (before) or processed (after) image."""
         b = self.shown_badge
-        prep = (getattr(page, "prep", None) or {}) if page is not None else {}
-        if page is None or (not prep and not self.compare_b.isChecked()):
+        # badge only for the unusual state (original image shown): the processed image is the normal view,
+        # already shown by the Before / After switch of the bottom bar
+        before = self.compare_b.isChecked()
+        if page is None or not (before or self._held_prep(page) is not None):
             b.hide()
             return
-        if self.compare_b.isChecked():
-            txt, col = "AVANT — image d'origine, sans traitement", "#d9730d"
-        else:
-            txt, col = "APRÈS — image traitée", _accent()
+        txt, col = (("AVANT — image d'origine, sans traitement", "#d9730d") if before else
+                    ("APERÇU — réglages pas encore appliqués", "#2f6fbf"))
         b.setText(txt)
         b.setStyleSheet(f"QLabel{{background:{col};color:white;font-weight:700;font-size:12px;"
                         "padding:4px 10px;border-radius:10px;}")
@@ -789,6 +862,7 @@ class SourcePane(QWidget):
         keep = (v.view.horizontalScrollBar().value(), v.view.verticalScrollBar().value(), v.fit) if same else None
         if not self.compare_b.isChecked() and tool != "crop":
             v.index = -1
+            v.__dict__.pop("_pre", None)
             if keep is not None:
                 v.fit = False   # no new fit to width (it went back to the top of the page)
             v.show_page(list(self.win.project.pages).index(page))
@@ -801,7 +875,7 @@ class SourcePane(QWidget):
         from .. import source_prep as SP
         pr = self.win.project
         base = pr.base_gray(page)
-        prep = getattr(page, "prep", None) or {}
+        prep = self._held_prep(page) or getattr(page, "prep", None) or {}
         if self.compare_b.isChecked():
             g = base
         else:
@@ -824,71 +898,64 @@ class SourcePane(QWidget):
         if tool in hints:
             self.win.statusBar().showMessage(hints[tool], 8000)
 
-    def _panel_changed(self, op, val):
-        self._panel_applied({op: val})
+    def apply_held(self) -> bool:
+        """Held settings applied to the pages chosen in the footer (one undo step). False: nothing could be done,
+        they are still held."""
+        w, panel = self.win, self.panel
+        held, pages, page = panel.held(), self._scope_pages(), self._page()
+        if not held:
+            return True
+        if not pages or w._page_locked_msg():
+            return False
+        w.wait_preps()   # (can take pages without music out)
+        pages = [p for p in pages if any(p is q for q in w.project.pages)]
+        autos, images = {}, {}
+        if held.get("base") == "auto":
+            autos, images = w._auto_prep_parallel(pages)
+            if len(held) > 1:
+                images = {}
+        kept = getattr(self, "_held_cache", None)
+        shown = self._held_prep(page) if page is not None else None
+        if kept is not None and shown and kept[0] == self._image_key(page, shown):
+            images[page.index] = kept[1]   # (already computed for the preview)
+            autos.pop(page.index, None)
+        preps = {}
 
-    def _panel_applied(self, ops: dict):
-        """Settings of the panel applied to the pages (one setting, or several held by "Appliquer")."""
-        if not ops:
-            return
-
-        def upd(_p, prep, ops=dict(ops)):
-            for op, val in ops.items():
-                if op == "levels":
-                    if val:
-                        prep["levels"] = dict(val)
-                    else:
-                        prep.pop("levels", None)
-                else:
-                    prep[op] = val
-            prep["auto"] = [k for k in prep.get("auto", []) if k not in ops]
-            return prep
-        names = {"scale": "Résolution", "deskew": "Redressement", "levels": "Couleurs et contraste",
+        def upd(p, _prep):
+            preps[p.index] = self._resolve(p, held, autos.get(p.index))
+            return dict(preps[p.index])
+        names = {"scale": "Résolution", "deskew": "Redressement", "crop": "Recadrage", "levels": "Contraste",
                  "clean": "Nettoyage", "restore": "Restauration"}
-        label = names.get(next(iter(ops)), "Préparation") if len(ops) == 1 else "Réglages avancés"
-        if not self.win.prep_pages(self._scope_pages(), upd, label):
-            self._sync_panel(self._page())   # refused or nothing changed: values of the page shown again
+        base = {"auto": "Optimisation automatique", "orig": "Image d'origine"}
+        label = base.get(held.get("base")) or (names[next(iter(held))] if len(held) == 1 else "Réglages de l'image")
+        panel.forget()
+        self._held_cache = (None, None)
+        panel.set_scope("page")
+        done = w.prep_pages(pages, upd, label, images)
+        if done:
+            n = len(pages)
+            w.statusBar().showMessage("Réglages appliqués à la page." if n == 1 else
+                                      f"Réglages appliqués à {n} pages.", 4000)
+            if held.get("base") == "auto":
+                from ..source_prep import describe
+                w.notif_button.add("Optimisation automatique", "\n".join(
+                    f"Page {p.index + 1} : " + (", ".join(describe(p.prep)) or "rien à faire") for p in pages))
+        self._sync_panel(self._page())
+        self._show_image()
+        return True
 
-    def _panel_action(self, key):
-        w = self.win
-        pages = self._scope_pages()
-        from .. import source_prep as SP
-        pr = w.project
-        if key == "revert":
-            self._sync_panel(self._page())
-            return
-        if key == "auto":
-            w.auto_prep_now(pages)
-        elif key == "orig":
-            w.reset_prep(pages)
-        elif key == "scale_auto":
-            def upd(p, prep):
-                sp = self._space(p)
-                if sp > 4:
-                    prep["scale"] = round(max(0.5, min(2.5, SP.TARGET_SPACE / sp)), 3)
-                return prep
-            w.prep_pages(pages, upd, "Résolution")
-        elif key == "deskew_auto":
-            def upd(p, prep):
-                from ..omr.image import binarize, estimate_skew
-                g = SP.apply_scale(pr.base_gray(p), float(prep.get("scale", 1.0) or 1.0))
-                prep["deskew"] = round(float(estimate_skew(binarize(g))), 2)
-                return prep
-            w.prep_pages(pages, upd, "Redressement")
-        elif key in ("crop_auto", "crop_none"):
-            def upd(p, prep, key=key):
-                if key == "crop_none":
-                    prep.pop("crop", None)
-                    return prep
-                box = SP.content_box(SP.pre_crop(pr.base_gray(p), prep))
-                if box:
-                    prep["crop"] = box
-                else:
-                    prep.pop("crop", None)
-                return prep
-            w.prep_pages(pages, upd, "Recadrage")
-            if self.strip.tool() == "crop":
-                self._show_image()
+    def _tool_ready(self, page) -> bool:
+        """Drawing on the page: what is drawn is applied at once, so held settings are settled first. False: the
+        image is no longer the one that was drawn on."""
+        self.panel._flush()
+        if not self.panel.has_held():
+            return True
+        shown = self._held_prep(page)
+        if not self.leave_settings():
+            return False
+        from .source_tools import OPS, norm
+        now = getattr(page, "prep", None) or {}
+        return all(norm(op, now.get(op)) == norm(op, shown.get(op)) for op in OPS)
 
     def _crop_drawn(self, x, y, wd, ht):
         page = self._page()
@@ -896,6 +963,8 @@ class SourcePane(QWidget):
             return
         r = self.viewer.item.boundingRect()
         W, H = max(1.0, r.width()), max(1.0, r.height())
+        if not self._tool_ready(page):
+            return
         box = [max(0.0, x / W), max(0.0, y / H), min(1.0, (x + wd) / W), min(1.0, (y + ht) / H)]
 
         def upd(_p, prep):
@@ -915,7 +984,7 @@ class SourcePane(QWidget):
 
     def _line_drawn(self, kind, x0, y0, x1, y1):
         page = self._page()
-        if page is None:
+        if page is None or not self._tool_ready(page):
             return
         from .. import source_prep as SP
         if kind == "deskew":
@@ -940,7 +1009,7 @@ class SourcePane(QWidget):
 
     def _stroke_drawn(self, pts):
         page = self._page()
-        if page is None or not pts:
+        if page is None or not pts or not self._tool_ready(page):
             return
         prep0 = dict(getattr(page, "prep", None) or {})
         ox, oy = self._precrop_offset(page, prep0)
@@ -988,11 +1057,6 @@ class SourcePane(QWidget):
 
     def _update_next(self):
         pr = self.win.project
-        dirty = self.win._dirty_pages()
-        self.primary_b.setVisible(bool(dirty) and pr.score.parts and self.win.bg is None)
-        if dirty:
-            self.primary_b.setText(f"Relire {'la page retouchée' if len(dirty) == 1 else f'les {len(dirty)} pages retouchées'}")
-            self.primary_b.setToolTip("Pages déjà lues puis retouchées : les relire" + self.win._corrected_text(dirty))
         self.next_b.setEnabled(bool(pr.pages))
 
     # -------------------------------------------------- processing
@@ -1088,8 +1152,6 @@ class ContrastDialog(QDialog):
 class StructurePane(QWidget):
     """Hosts the staves and instruments window (embedded, frameless)."""
 
-    launch = Signal()
-
     def __init__(self, win, parent=None):
         super().__init__(parent)
         self.win = win
@@ -1098,35 +1160,16 @@ class StructurePane(QWidget):
         lay.setSpacing(0)
         bar, bl = mode_bar_frame("recbar")
         win._mode_common(bl)
-        # a single reading command: click = selected pages (label "Read page 3", "Re-read the 4 pages"); arrow
-        # = other choices
-        m_read = QMenu(self)
-        m_read.addAction("Détecter les portées des pages sélectionnées (sans lire les notes)",
-                         lambda: win.detect_staves())
-        m_read.addSeparator()
-        m_read.addAction("Lire les pages non lues (Ctrl+R)", win.read_unread)
-        m_read.addAction("Lire à partir de la page sélectionnée", win.read_from_selected)
-        m_read.addAction("Relire toutes les pages", win.reread_all)
-        m_read.addSeparator()
-        m_read.addAction("Tout relire depuis le début (portées et instruments compris)…", win.restart_recognition)
-        self.read_menu_b = _tool_button("Lire", "play", "Lire ou relire les pages sélectionnées dans le volet "
-                                        "Pages (flèche : autres choix)", m_read)
-        self.read_menu_b.setPopupMode(QToolButton.MenuButtonPopup)
-        self.read_menu_b.clicked.connect(lambda: win.read_command())
-        bl.addWidget(self.read_menu_b)
-        self.checks = CheckNav(win._checks_structure, empty="Rien à vérifier")
+        self.checks = CheckNav(lambda: win._checks_structure(), empty="Rien à vérifier")
         bl.addWidget(self.checks)
-        m_ver = QMenu(self)
-        m_ver.addAction("Toutes les pages vérifiées", lambda: win.page_verified(all_pages=True))
-        self.verified_b = _tool_button("Page vérifiée ✓", None, "Attribution des portées de la page vérifiée : "
-                                       "le « ? » violet disparaît (flèche : toutes les pages)", m_ver)
-        self.verified_b.setPopupMode(QToolButton.MenuButtonPopup)
-        self.verified_b.clicked.connect(lambda: win.page_verified())
-        self.verified_b.hide()
-        bl.addWidget(self.verified_b)
-        self.stop_b = _tool_button("Arrêter", None, "Arrêter la reconnaissance en cours")
-        self.stop_b.clicked.connect(win.stop_background_read)
-        bl.addWidget(self.stop_b)
+        # reading of the page; the arrow: the groups Reading and Checking of the Recognition menu
+        m = QMenu(self)
+        win.reading.fill(m)
+        self.read_b = _tool_button("Lire", None, "", m)
+        self.read_b.setPopupMode(QToolButton.MenuButtonPopup)
+        self.read_b.setAccessibleName("Lecture et vérification des pages")
+        self.read_b.clicked.connect(lambda: win.reading.bar_clicked(self.read_b))
+        bl.addWidget(self.read_b)
         # previous / next system and adding a staff: those of the displayed window (full-score instruments),
         # grouped in the mode bar
         self.proxies = {}
@@ -1140,11 +1183,6 @@ class StructurePane(QWidget):
             bl.addWidget(b)
             self.proxies[key] = b
         self.proxies["add_staff"].setCheckable(True)
-        # systems of the displayed page: add an undetected system, select one to resize or delete it
-        self.systems_b = _tool_button("Systèmes", None, "Systèmes de la page affichée : ajouter un système non "
-                                      "détecté, sélectionner un système pour le redimensionner ou le supprimer")
-        self.systems_b.clicked.connect(lambda: win.edit_page_systems())
-        bl.addWidget(self.systems_b)
         c_ = _colors()
         self.proxies["add_staff"].setStyleSheet(self.proxies["add_staff"].styleSheet() +
                                                 f"QToolButton:checked{{background:{_accent()};color:#ffffff;}}")
@@ -1152,18 +1190,10 @@ class StructurePane(QWidget):
         self.sys_lbl.setStyleSheet(f"color:{c_['text']};font-size:13px;padding-left:6px;")
         self.sys_lbl.hide()   # (system: in the page number of the bar)
         bl.addWidget(self.sys_lbl)
-        self.status = QLabel("")
-        self.status.setStyleSheet("font-size:13px;padding-left:8px;")
-        self.status.setWordWrap(True)
-        bl.addWidget(self.status, 1)
-        self.read_b = _tool_button("Appliquer et lire", None, "", primary=True)
-        self.read_b.clicked.connect(self.launch.emit)
-        bl.addWidget(self.read_b)
         self.next_b = next_button("3. Corrections ▸", "Étape suivante (Ctrl+Entrée) : corriger la partition lue")
         self.next_b.clicked.connect(lambda: win.set_mode("edition"))
         bl.addWidget(self.next_b)
-        if not __import__("os").environ.get("PS_OLDBAR"):
-            bl.addStretch(1)   # buttons grouped on the left (otherwise they spread over the whole width)
+        bl.addStretch(1)   # buttons grouped on the left (otherwise they spread over the whole width)
         self.next_b.hide()   # next step: the mode tab (single row)
         self.bar = bar
         lay.addWidget(bar)
@@ -1171,36 +1201,14 @@ class StructurePane(QWidget):
         lay.addWidget(self.notice)
         self.banner = QLabel("")
         self.banner.setWordWrap(True)
-        self.banner.setStyleSheet("background:#fff4e5;color:#7a4100;padding:6px 12px;border-bottom:1px solid "
-                                  "#f0c48a;")
+        from ..theme import colors as _cols, status as _st
+        w_, c_ = _st("warn"), _cols()
+        self.banner.setStyleSheet(f"background:{w_['bg']};color:{w_['fg']};padding:6px 12px;"
+                                  f"border-bottom:1px solid {w_['border']};")
         self.banner.hide()
         lay.addWidget(self.banner)
-        # changes of the instruments window not yet applied: orange banner
-        self.pending = QFrame()
-        self.pending.setObjectName("pending")
-        self.pending.setStyleSheet("QFrame#pending{background:#fff1dc;border-bottom:1px solid #f0b45a;}"
-                                   "QFrame#pending QLabel{color:#7a4100;font-weight:600;font-size:13px;}"
-                                   "QFrame#pending QToolButton{border:1px solid #d9730d;border-radius:5px;"
-                                   "padding:3px 12px;color:#7a4100;background:#ffffff;font-size:12px;}"
-                                   "QFrame#pending QToolButton#apply{background:#d9730d;color:#ffffff;"
-                                   "font-weight:600;}")
-        pl_ = QHBoxLayout(self.pending)
-        pl_.setContentsMargins(12, 5, 10, 5)
-        self.pending_lbl = QLabel("Modifications non appliquées")
-        pl_.addWidget(self.pending_lbl, 1)
-        ap_ = QToolButton()
-        ap_.setObjectName("apply")
-        ap_.setText("Appliquer")
-        ap_.setToolTip("Appliquer les modifications des instruments (portée choisie sous la liste)")
-        ap_.clicked.connect(self.apply_pending)
-        ca_ = QToolButton()
-        ca_.setText("Annuler les modifications")
-        ca_.clicked.connect(self.cancel_pending)
-        pl_.addWidget(ap_)
-        pl_.addWidget(ca_)
-        self.pending.hide()
-        lay.addWidget(self.pending)
         self.overview = None
+        self.names = None
         self.host = QVBoxLayout()
         self.host.setContentsMargins(0, 0, 0, 0)
         lay.addLayout(self.host, 1)
@@ -1221,7 +1229,12 @@ class StructurePane(QWidget):
             ov.hide()
             ov.setParent(None)
             ov.deleteLater()
-        self.pending.hide()
+        if self.names is not None:
+            self.names.hide()
+            self.names.setParent(None)
+            self.names.deleteLater()
+            self.names = None
+            self.view_tabs = None
         for b in self.proxies.values():
             b.hide()
         self._bound = {}
@@ -1244,27 +1257,9 @@ class StructurePane(QWidget):
         self.empty.setText(text)
         self.empty.show()
 
-    def set_launch(self, text: str, enabled: bool, tip: str = "", status: str = "", visible: bool = True):
-        if text:
-            self.read_b.setText(text)
-        self.read_b.setEnabled(enabled)
-        self.read_b.setToolTip(tip)
-        self.read_b.setVisible(visible)
-        self.status.setText(status)
-        import os as _os
-        if not _os.environ.get("PS_OLDBAR"):
-            # single row: the reading status in the tooltip of the reading button
-            self.status.hide()
-            t0 = self.read_menu_b.property("tip0")
-            if t0 is None:
-                t0 = self.read_menu_b.toolTip()
-                self.read_menu_b.setProperty("tip0", t0)
-            self.read_menu_b.setToolTip(t0 + (f"\n{status}" if status else ""))
-
     def set_dialog(self, dlg, banner: str = ""):
         self.clear()
-        # navigation buttons of the window: taken into the mode bar; bottom buttons (Close, Apply…) removed:
-        # applying is done by "Start recognition" or by changing mode
+        # navigation buttons of the window: taken into the mode bar; bottom buttons (Close…) removed
         self._bound = {}
         for key, b in self.proxies.items():
             t = getattr(dlg, key, None)
@@ -1274,11 +1269,10 @@ class StructurePane(QWidget):
                 if t is not None:
                     self._bound[key] = t
                     t.hide()
-                    import os as _os
-                    b.setText("Ajouter une portée non détectée" if _os.environ.get("PS_OLDBAR") else "Portée")
+                    b.setText("Portée")
                     b.setToolTip(t.toolTip())
                     vw = getattr(dlg, "viewer", None)
-                    if not _os.environ.get("PS_OLDBAR") and hasattr(vw, "add_side_widget"):
+                    if hasattr(vw, "add_side_widget"):
                         # Page view: vertical toolbar to the left of the page (as in Source mode)
                         from .source_tools import STAFF_ADD_ICON, side_strip, strip_button
                         fr, sl = side_strip()
@@ -1290,29 +1284,41 @@ class StructurePane(QWidget):
                         sb_.toggled.connect(lambda on, t=t: t.isChecked() != on and t.setChecked(on))
                         t.toggled.connect(lambda on, s=sb_: s.isChecked() != on and s.setChecked(on))
                         sl.addWidget(sb_)
-                        # systems of the page: omitted, recognised by mistake, incomplete (systems window, the
-                        # system shown selected)
-                        from .systems_dialog import ICONS as _SI
+                        # systems of the page corrected on the page itself: a system chosen, then its staves
+                        # (page_systems: no window)
+                        from .page_systems import ICONS as _SI, TIPS as _ST, PageSystemsLayer
                         sep_ = QFrame()
                         sep_.setFrameShape(QFrame.HLine)
                         sep_.setStyleSheet(f"color:{_colors()['border']};")
                         sl.addSpacing(4)
                         sl.addWidget(sep_)
                         sl.addSpacing(4)
-                        for key_, tip_ in (
-                                ("select", "Systèmes de la page : sélectionner un système, glisser son bord pour "
-                                           "l'agrandir ou le rétrécir"),
-                                ("add_system", "Ajouter un système omis : tracer sa bande sur la page"),
-                                ("split", "Couper le système en deux (cliquer entre deux portées)"),
-                                ("merge", "Fusionner le système affiché avec le suivant"),
-                                ("delete", "Supprimer le système affiché (reconnu à tort) : il n'est plus lu"),
-                                ("ignore_staff", "Ignorer une portée détectée à tort (cliquer dessus)")):
-                            b_ = strip_button(_SI[key_], tip_)
-                            b_.clicked.connect(lambda _=False, k=key_: self.win.system_tool(k))
+                        from .page_systems import tool_icon as _ti
+                        layer_ = PageSystemsLayer(self.win, dlg, vw)
+                        for key_ in ("draw_system", "assign", "ignore", "delete", "reread"):
+                            if key_ == "reread":
+                                sl.addSpacing(10)
+                            draw_ = key_ == "draw_system"
+                            b_ = strip_button(_SI[key_], _ST[key_], checkable=draw_)
+                            if draw_:
+                                # (checked: white icon on the main colour; greyed when disabled)
+                                b_.toggled.connect(lambda on, b=b_, l_=layer_: (
+                                    b.setIcon(_ti(_SI["draw_system"], "#ffffff" if on else "")),
+                                    l_.drawing != on and l_.set_drawing(on)))
+                            else:
+                                b_.clicked.connect(lambda _=False, k=key_, l_=layer_: l_.action(k))
+                            b_.setIcon(_ti(_SI[key_]))
+                            b_.setEnabled(False)   # greyed until a staff or a system is chosen
                             sl.addWidget(b_)
+                            layer_.buttons[key_] = b_
+                        dlg.systems_layer = layer_
+                        layer_.set_editing(True, quiet=True)   # systems always shown in the Page tab
                         sl.addStretch(1)
                         vw.add_side_widget(fr)
+                        dlg.side = fr
                         b.setVisible(False)
+                        if hasattr(dlg, "tools_ready"):
+                            dlg.tools_ready()
                 continue
             usable = t is not None and not t.isHidden()
             b.setVisible(False)
@@ -1324,12 +1330,9 @@ class StructurePane(QWidget):
         if self._pos is not None:
             self._pos.hide()
         from PySide6.QtWidgets import QPushButton
-        keep_ = (getattr(dlg, "scope_b", None), getattr(dlg, "scope_next_b", None))
         for b in dlg.findChildren(QPushButton):
-            if any(b is k_ for k_ in keep_):
-                continue   # "Apply to …" under the list: stays visible
             from ..i18n import is_text
-            if is_text(b.text(), "Fermer", "Appliquer", "Appliquer et système suivant", "Annuler", "Valider et lire"):
+            if is_text(b.text(), "Fermer", "Annuler", "Valider et lire"):
                 b.hide()
         dlg.setParent(self, Qt.Widget)
         dlg.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -1337,17 +1340,12 @@ class StructurePane(QWidget):
         self.dialog = dlg
         dlg.show()
         self._add_overview(dlg)
-        import os as _os
-        if banner and not _os.environ.get("PS_OLDBAR"):
-            # lighter interface: warning reduced to its title, the detail in the tooltip
-            short = banner.split(" : ")[0].split(". ")[0]
-            self.banner.setText(f"ⓘ  {short}  — survoler pour le détail" if short != banner else banner)
-            self.banner.setToolTip(banner)
-        else:
-            self.banner.setText(banner)
+        # warning of the mode shown in full (the useful sentence, not only its title)
+        self.banner.setText(banner)
+        self.banner.setToolTip("")
         self.banner.setVisible(bool(banner))
-        self._dirty_seen = None
         self._sync()
+        self.win.page_states_later()   # (state of the page on top of the instruments)
 
     # ------------------------------------------------ overview (read full score)
     def _add_overview(self, dlg):
@@ -1355,8 +1353,7 @@ class StructurePane(QWidget):
         instruments panel stays on the right, connected to the column of the chosen system.
         "Page | Overview" tabs at the bottom, level with the zoom."""
         from .system_instruments import ScoreInstrumentsDialog, SystemInstrumentsDialog
-        import os as _os
-        if _os.environ.get("PS_OLDBAR") or not isinstance(dlg, SystemInstrumentsDialog) \
+        if not isinstance(dlg, SystemInstrumentsDialog) \
                 or not hasattr(dlg.viewer, "add_bar_widget"):
             return
         from .overview import OverviewPanel
@@ -1371,7 +1368,7 @@ class StructurePane(QWidget):
             ov.hide()
             ll.insertWidget(ll.indexOf(dlg.viewer) + 1, ov, 1)
             self._add_view_tabs(ll, ov)
-            self.view_tabs.setTabToolTip(1, "Portées détectées sur chaque système de chaque page : contrôler "
+            self.view_tabs.setTabToolTip(self._tab_of("all"), "Portées détectées sur chaque système de chaque page : contrôler "
                                             "la structure avant de lancer la lecture")
             self.overview = ov
             dlg.overview = ov
@@ -1380,23 +1377,34 @@ class StructurePane(QWidget):
         ov = OverviewPanel(self.win, self._select_from_overview)
         ov.grid.clicked.disconnect()
         ov.grid.clicked.connect(self._overview_click)
-        # corrections are made in the right panel (same Apply button as in Page view)
+        # corrections are made in the right panel (applied as in Page view)
         for w_ in (ov.pend, ov.apply_b, ov.cancel_b):
             w_.hide()
         ov._edits_changed = lambda: None
-        ov.grid.tip_suffix = ("\nClic : présent / absent · clic droit : portées, copier ce système · "
+        ov.grid.tip_suffix = ("\nClic : présent / absent · clic droit : portées, vérifié, copier ce système · "
                               "clic sur l'en-tête : afficher le système (onglet Page)")
+        ov.grid.mark_key.disconnect()
+        ov.grid.mark_key.connect(self._overview_mark)
         from .overview import ORANGE
         if getattr(ov, "leg", None) is not None:
-            ov.leg.setText(f"<span style='color:#3b82f6'>■</span> portée sur ce système &nbsp; "
-                           f"<span style='color:gray'>▢</span> absent &nbsp; ■2 deux portées &nbsp; "
-                           f"<span style='color:{ORANGE}'>▣</span> à vérifier &nbsp;·&nbsp; clic : présent / "
-                           "absent &nbsp;·&nbsp; clic droit : portées, copier le système &nbsp;·&nbsp; clic sur "
-                           "l'en-tête (page, système) : l'afficher")
+            from ..i18n import tr as _t   # (rich text in pieces: each one translated)
+            show_ = _t("clic sur l'en-tête (page, système) : l'afficher")
+            ov.leg.setText(f"<span style='color:#3b82f6'>■</span> {_t('portée sur ce système')} &nbsp; "
+                           f"<span style='color:gray'>▢</span> {_t('absent')} &nbsp; ■2 {_t('deux portées')} "
+                           f"&nbsp; ▌{_t('changement de ton')} "
+                           f"&nbsp; <span style='color:{ORANGE}'>▣</span> {_t('à vérifier')} &nbsp;·&nbsp; "
+                           f"{_t('clic : présent / absent')} &nbsp;·&nbsp; "
+                           f"{_t('clic droit : portées, copier le système')} &nbsp;·&nbsp; "
+                           f"{_t('Ctrl+clic sur deux cases, puis clic droit : grouper')} &nbsp;·&nbsp; "
+                           f"{show_}")
         dlg.on_update = self._overview_pending
         ov.grid.context.disconnect()
         ov.grid.context.connect(self._overview_menu)
         ov.grid.header_clicked.connect(self._open_from_overview)
+        ov.grid.row_edit.connect(self._row_edit)
+        ov.grid.row_menu.connect(self._row_menu)
+        ov.grid.row_moved.connect(self._row_moved)
+        ov.grid.add_row.connect(self._row_added)
         ov.hide()
         ll.insertWidget(ll.indexOf(dlg.viewer) + 1, ov, 1)
         self._add_view_tabs(ll, ov)
@@ -1405,27 +1413,34 @@ class StructurePane(QWidget):
         # after each application or system change: the overview follows
         orig_load = dlg._load
 
-        def load_and_follow(orig=orig_load):
-            orig()
+        def follow():
             if self.overview is not None and self.overview.isVisible():
                 self.overview.refresh()
                 self._mark_column()
+
+        def load_and_follow(orig=orig_load):
+            orig()
+            follow()
         dlg._load = load_and_follow
+        dlg.on_applied = follow
 
     def _add_view_tabs(self, ll, ov):
-        """"Page | Overview" tabs, at the bottom of the area (attached to the content above)."""
+        """"Page | Names | Overview" tabs, at the bottom of the area (attached to the content above)."""
         from PySide6.QtWidgets import QTabBar
         c_ = _colors()
+        from .names_panel import NAMES_TAB, NamesPanel
         tabs = QTabBar()
         tabs.setShape(QTabBar.RoundedSouth)
         tabs.setDrawBase(False)
         tabs.setExpanding(False)
         tabs.setFocusPolicy(Qt.NoFocus)
         tabs.setUsesScrollButtons(False)
-        tabs.addTab("Page")
-        tabs.addTab("Vue d'ensemble")
-        tabs.setTabToolTip(0, "Système par système, avec la page")
-        tabs.setTabToolTip(1, "Tous les instruments sur tous les systèmes")
+        for key, text, tip in (("page", "Page", "Système par système, avec la page"),
+                               ("names", NAMES_TAB, "Noms des instruments imprimés devant les portées : ceux à vérifier"),
+                               ("all", "Vue d'ensemble", "Tous les instruments sur tous les systèmes")):
+            k = tabs.addTab(text)
+            tabs.setTabData(k, key)
+            tabs.setTabToolTip(k, tip)
         tabs.setStyleSheet(
             f"QTabBar::tab{{background:{c_['alt']};color:{c_['dim']};border:1px solid {c_['border']};"
             "border-top:none;border-bottom-left-radius:6px;border-bottom-right-radius:6px;"
@@ -1433,69 +1448,91 @@ class StructurePane(QWidget):
             f"QTabBar::tab:selected{{background:{c_['base']};color:{c_['text']};"
             f"border-bottom:3px solid {_accent()};}}"
             f"QTabBar::tab:hover:!selected{{color:{c_['text']};}}")
-        tabs.currentChanged.connect(lambda i: self.show_view("all" if i == 1 else "page"))
-        ll.insertWidget(ll.indexOf(ov) + 1, tabs, 0, Qt.AlignLeft)
+        tabs.currentChanged.connect(lambda i: self.show_view(tabs.tabData(i)))
+        self.names = NamesPanel(self.win)
+        self.names.hide()
+        ll.insertWidget(ll.indexOf(ov) + 1, self.names, 1)
+        ll.insertWidget(ll.indexOf(self.names) + 1, tabs, 0, Qt.AlignLeft)
         self.view_tabs = tabs
+        self.names_changed()
 
-    def _set_tab(self, i: int):
+    def names_changed(self):
+        """Names of the instruments answered, or of more pages known: badge of the tab, and the tab if it is shown."""
         t = getattr(self, "view_tabs", None)
-        if t is not None and t.currentIndex() != i:
+        if t is None or self.names is None:
+            return
+        from .names import unanswered
+        from .names_panel import NAMES_TAB
+        try:
+            n = len(unanswered(self.win))
+            k = self._tab_of("names")
+            text = tr(NAMES_TAB) + (f"  ({n})" if n else "")
+            if t.tabText(k) != text:
+                t.setTabText(k, text)
+            if self.names.isVisible():
+                self.names.refresh()
+        except RuntimeError:   # panel closed in the meantime
+            pass
+
+    def _tab_of(self, key: str) -> int:
+        t = self.view_tabs
+        return next(k for k in range(t.count()) if t.tabData(k) == key)
+
+    def _set_tab(self, key: str):
+        t = getattr(self, "view_tabs", None)
+        if t is None:
+            return
+        i = self._tab_of(key)
+        if t.currentIndex() != i:
             t.blockSignals(True)
             t.setCurrentIndex(i)
             t.blockSignals(False)
 
+    def shown_view(self) -> str:
+        """View shown in the left part (see show_view)."""
+        for key, w in (("all", self.overview), ("names", self.names)):
+            if w is not None and w.isVisible():
+                return key
+        return "page"
+
     def show_view(self, key: str):
-        """Page tab (the page of the system) or Overview, in the left part; the instruments panel
-        stays displayed on the right. Unapplied changes: the question is asked when leaving the
-        tab."""
+        """"page" (the page of the system), "names" (names of the instruments to check) or "all" (overview), in the
+        left part."""
         ov, d = self.overview, self.dialog
         if ov is None or d is None:
             return
-        cur = "all" if ov.isVisible() else "page"
+        cur = self.shown_view()
         from .overview import PreReadOverview
         pre = isinstance(ov, PreReadOverview)
-        if pre and key == "all" and cur != "all" and hasattr(d, "confirm_preview") and not d.confirm_preview():
-            self._set_tab(0)
-            return
-        if pre and key != cur and cur == "all" and getattr(ov, "edits", None):
-            from PySide6.QtWidgets import QMessageBox
-            r = QMessageBox.question(self, "Vue d'ensemble", "Des attributions ont été modifiées dans la vue "
-                                     "d'ensemble. Les appliquer ?",
-                                     QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.Yes)
-            if r == QMessageBox.Cancel:
-                self._set_tab(1)
-                return
-            if r == QMessageBox.Yes:
-                ov.apply_edits()
+        if key != cur:
+            # changes waiting: applied (or their ticks kept if the number of staves does not match)
+            if pre and cur == "all":
+                ov.leave()
+            elif pre:
+                d.leave()
             else:
-                ov.cancel_edits()
-        if key != cur and getattr(d, "dirty", False) and not pre:
-            from PySide6.QtWidgets import QMessageBox
-            r = QMessageBox.question(self, "Instruments des systèmes",
-                                     "Les instruments de ce système ont été modifiés. Appliquer les modifications ?",
-                                     QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.Yes)
-            if r == QMessageBox.Cancel:
-                self._set_tab(1 if cur == "all" else 0)
-                return
-            if r == QMessageBox.Yes:
-                if not d._apply(False):
-                    self._set_tab(1 if cur == "all" else 0)
-                    return
-            else:
-                d._load()
-        self._set_tab(1 if key == "all" else 0)
+                d.flush()
+            if pre and key == "all":
+                ov.take_kept()
+        self._set_tab(key)
+        if self.names is not None:
+            self.names.setVisible(key == "names")
         d.map.show_links = key != "all"
         # overview: all instruments in the panel, without checkboxes (presence: matrix)
         d.map.show_all = key == "all"
         for _o, c_ in d.rows:
-            c_.cb.setVisible(key != "all")
+            c_.cb.setVisible(key != "all" and not c_.grouped())
+        # (the instruments are managed in the list of the overview: no panel beside it)
+        d._right.setVisible(key == "page")
         if pre and key == "all" and hasattr(d, "_restore_model"):
             d._restore_model()   # panel: settings of the model page
         if pre:
             # before reading: instruments panel always there in the overview; Page view: only on the model
             # page
-            d._right.setVisible(True)
-            d.links.setVisible(True)
+            d.links.setVisible(key == "page")
+        else:
+            d.links.setVisible(key != "names")
+        d.viewer.wait_shown = key == "all" and not pre   # (its image is loaded when the page is shown again)
         if key == "all":
             d.viewer.hide()
             ov.show()
@@ -1504,6 +1541,10 @@ class StructurePane(QWidget):
                 ov.detect_all()   # detection of all pages, displayed progressively
             else:
                 self._mark_column(scroll=True)
+        elif key == "names":
+            ov.hide()
+            d.viewer.hide()
+            self.names.refresh()
         else:
             ov.hide()
             d.viewer.show()
@@ -1546,14 +1587,100 @@ class StructurePane(QWidget):
         if d is None:
             return
         if k != d.k:
-            self._select_from_overview(k)   # (question if the displayed system was modified)
+            self._select_from_overview(k)   # (changes of the displayed system applied)
             if k != d.k:
                 return
-        objs = self.overview.grid.data.get("objs") or []
+        # one click = one action: the left click always changes the presence (orange cell included);
+        # "checked": right-click ▸ Mark as checked, or V
+        g = self.overview.grid
+        if g.group_at(row, k) is not None:
+            return   # instruments grouped on one staff: only shown (ungrouped by right-click)
+        objs = g.data.get("objs") or []
         card = next((c for o, c in d.rows if 0 <= row < len(objs) and o is objs[row]), None)
         if card is not None:
             card.set_count(0 if card.count() else 1)
             d._changed()
+
+    # instruments of the score, from the names of the overview
+    def _row_card(self, row: int):
+        objs = self.overview.grid.data.get("objs") or []
+        return next((c for o, c in self.dialog.rows if 0 <= row < len(objs) and o is objs[row]), None)
+
+    def _rows_done(self):
+        """List of the instruments changed: instruments panel and overview shown again."""
+        self.dialog._load()   # (the overview follows)
+        self._mark_column()
+
+    def _row_edit(self, row: int):
+        card = self._row_card(row)
+        if card is not None:
+            self.dialog._edit(card)
+            self._rows_done()
+
+    def _row_remove(self, row: int):
+        card = self._row_card(row)
+        if card is not None:
+            self.dialog._delete(card)
+            self._mark_column()
+
+    def _row_added(self):
+        d = self.dialog
+        d.leave()
+        d._load()
+        n = len(d.rows)
+        d._new_instrument(n)
+        if len(d.rows) > n:
+            d.flush()
+            d._take_made()
+            self._rows_done()
+
+    def _row_moved(self, row: int, to: int):
+        objs = self.overview.grid.data.get("objs") or []
+        if not 0 <= row < len(objs):
+            return
+        part, before = objs[row], objs[to] if to < len(objs) else None
+        self.dialog.leave()
+        if self.win.move_instrument(part, before):
+            self._rows_done()
+
+    def _row_menu(self, row: int, gpos):
+        from ..instrument_merge import pages_of
+        from .merge_dialog import row_menu
+        g = self.overview.grid
+        objs = g.data.get("objs") or []
+        row_menu(self, gpos, row, [(o.instrument, o.name, g.label(r)) for r, o in enumerate(objs)],
+                 lambda r: pages_of(self.win.editor, objs[r]), self._row_edit, self._row_merge, self._row_remove)
+
+    def _row_merge(self, row: int, other: int):
+        from ..instrument_merge import pages_of
+        from .merge_dialog import MergeDialog
+        d, g, win = self.dialog, self.overview.grid, self.win
+        a, b = sorted((row, other))
+        two = [g.data["objs"][r] for r in (a, b)]
+        box = MergeDialog(self, [(g.label(r), g.data["rows"][r][1], pages_of(win.editor, o))
+                                 for r, o in zip((a, b), two)], len(win.project.pages))
+        if not box.exec():
+            return
+        d.leave()
+        if win.merge_instruments(two[box.kept()], two[1 - box.kept()]):
+            self._rows_done()
+
+    def _overview_mark(self, row: int, k: int):
+        """Orange cell of the overview marked checked (right-click ▸ Mark as checked, or V)."""
+        d, ov = self.dialog, self.overview
+        if d is None or ov is None:
+            return
+        g = ov.grid
+        if not g.is_doubt(row, k) or (k == d.k and getattr(d, "dirty", False)):
+            return
+        from .overview import mark_cell_checked
+        if mark_cell_checked(self.win, g.data, row, k):
+            g.update()
+            self.win._update_title()
+            self.win.refresh_pages()
+            ov.refresh()
+            self._mark_column()
+            self.win._refresh_checks()
 
     def _overview_pending(self):
         """Not yet applied settings of the displayed system: shown in its column."""
@@ -1603,47 +1730,63 @@ class StructurePane(QWidget):
         card = None
         if row >= 0 and row < len(objs):
             card = next((c for o, c in d.rows if o is objs[row]), None)
-            m.addSection(f"{g.data['rows'][row][0]} — page {pg + 1}, système {no + 1}")
-            if card is not None:
+            grp = g.group_at(row, k)
+            m.addSection((" / ".join(g.label(r) for r in sorted([grp[0], *grp[1]])) if grp is not None
+                          else g.label(row)) + f" — page {pg + 1}, système {no + 1}")
+            picked = [next(c for o, c in d.rows if o is objs[r]) for r in g.picked(row, k)]
+            if picked:
+                self._group_actions(m, picked)
+            if card is not None and card.grouped():
+                d._group_menu(m, card)
+            elif card is not None and not picked:
                 cur = card.count()
                 for n, lab in ((0, "Absent"), (1, "1 portée"), (2, "2 portées"), (3, "3 portées"), (4, "4 portées")):
                     a = m.addAction(lab, lambda n=n, c=card: (c.set_count(n), d._changed()))
                     a.setCheckable(True)
                     a.setChecked(n == cur)
                 m.addSeparator()
+            if g.is_doubt(row, k):
+                a = m.addAction("Marquer comme vérifié\tV", lambda: self._overview_mark(row, k))
+                a.setEnabled(not getattr(d, "dirty", False))
+                a.setToolTip("" if a.isEnabled() else "Appliquez d'abord les modifications de ce système.")
+                m.setDefaultAction(a)
+                m.addSeparator()
         else:
             m.addSection(f"Page {pg + 1}, système {no + 1}")
-        for i in range(1, d.scope.count()):
-            txt = d.scope.itemText(i)
-            a = m.addAction("Copier ce système sur " + txt[0].lower() + txt[1:],
-                            lambda i=i: (d.scope.setCurrentIndex(i), d._apply(False)))
-            a.setEnabled(d.scope.model().item(i).isEnabled() and d.scope_b.isEnabled())
+        for key, txt in (("page", "Copier ce système sur les systèmes semblables de la page"),
+                         ("after", "Copier ce système sur les systèmes semblables suivants"),
+                         ("all", "Copier ce système sur toute la partition (systèmes semblables)")):
+            n = d.same.get(key, 0)
+            a = m.addAction(f"{txt} ({n})", lambda key=key: d.copy_to(key))
+            a.setEnabled(bool(n) and d.counts_ok() and not d.added and not d.removed)
         m.addSeparator()
         m.addAction("Ouvrir ce système (onglet Page)", lambda: self._open_from_overview(k))
         m.exec(gpos)
 
-    # ------------------------------------------------ pending changes
-    def apply_pending(self):
+    def _group_actions(self, m, cards):
+        """Cells selected together in a column: put on one staff, that of the first one that has a staff."""
         d = self.dialog
-        if d is None:
-            return
-        if hasattr(d, "_apply") and hasattr(d, "systems") and not hasattr(d, "result_layout"):
-            d._apply(False)
-        elif hasattr(d, "apply"):
-            d.apply()
-        else:
-            self.launch.emit()
-        self._sync()
+        host = next(c for c in cards if c.count())
+        others = [c for c in cards if c is not host]
 
-    def cancel_pending(self):
-        d = self.dialog
-        if d is None:
-            return
-        if hasattr(d, "_load") and hasattr(d, "systems") and not hasattr(d, "result_layout"):
-            d._load()
-        else:
-            self.win._enter_structure()
-        self._sync()
+        def group():
+            self.overview.grid.multi = (-1, ())
+            for c in others:
+                d.group_cards(c, host)
+            return d.flush()
+        m.addAction("Grouper sur une seule portée", group)
+        if host.obj is not None and all(c.obj is not None and not c.count() for c in others) and not d.dirty:
+            objs = [c.obj for c in others]
+            alike = d.alike_fn(d.k, host.obj, objs)
+
+            def everywhere():
+                self.overview.grid.multi = (-1, ())
+                d.group_fn([d.cur_range(d.k), *alike], host.obj, objs)
+                d._load()
+            if alike:
+                m.addAction(f"Grouper partout où la portée s'appelle « {d.staff_name(d.k, host.obj)} » "
+                            f"({len(alike) + 1})", everywhere)
+        m.addSeparator()
 
     def _proxy_click(self, key):
         t = getattr(self, "_bound", {}).get(key)
@@ -1656,7 +1799,7 @@ class StructurePane(QWidget):
         self._sync()
 
     def _sync(self):
-        """State of the buttons taken from the window; pending changes → coloured button."""
+        """State of the buttons taken from the window."""
         for key, t in getattr(self, "_bound", {}).items():
             try:
                 b = self.proxies[key]
@@ -1673,22 +1816,6 @@ class StructurePane(QWidget):
         if t_ != getattr(self, "_pos_seen", None):
             self._pos_seen = t_
             self.win._update_page_nav()   # "Page 3 · System 2 / 22" in the bar
-        d = self.dialog
-        dirty = bool(getattr(d, "dirty", False)) if d is not None else None
-        if dirty != getattr(self, "_dirty_seen", None):
-            self._dirty_seen = dirty
-            self.win._update_launch()
-        import os as _os
-        if not _os.environ.get("PS_OLDBAR"):
-            show_ = bool(dirty) and d is not None and d.isVisible() and bool(self.win.project.score.parts)
-            if show_ != self.pending.isVisible():
-                self.pending.setVisible(show_)
-        # page checked: only if the displayed page has systems to confirm
-        pg = self.win.current_page
-        vb = bool(pg is not None and getattr(pg, "uncertain_systems", None))
-        if vb != self.verified_b.isVisible():
-            self.verified_b.setVisible(vb)
-
 
 # ---------------------------------------------------------------------- Export
 class ExportPane(QWidget):
@@ -1711,8 +1838,7 @@ class ExportPane(QWidget):
                                    "(Ctrl+E)", primary=True)
         self.next_b.clicked.connect(win.export_musicxml)
         bl.addWidget(self.next_b)
-        if not __import__("os").environ.get("PS_OLDBAR"):
-            self.next_b.hide()   # ("Export" button under the chosen destination)
+        self.next_b.hide()   # ("Export" button under the chosen destination)
         self.bar = bar
         outer.addWidget(bar)
         self.excluded: set = set()   # unticked parts (not exported)
@@ -1750,39 +1876,29 @@ class ExportPane(QWidget):
             ("Fichier MIDI…", "save", win.export_midi, "Enregistrer un fichier MIDI"),
         ]
         self.dest_buttons = []
-        self._light = not __import__("os").environ.get("PS_OLDBAR")
-        if self._light:
-            # lighter interface: a destination choice and an "Export" button
-            g1.setTitle("")
-            self.dest = QComboBox()
-            for lbl, ic, fn, tip in items:
-                self.dest.addItem(lbl.rstrip("…"), fn)
-                self.dest.setItemData(self.dest.count() - 1, tip, Qt.ToolTipRole)
-            k0 = self.dest.findText(str(win.settings.value("export_dest", "") or ""))
-            self.dest.setCurrentIndex(max(0, k0))
-            self.dest.currentIndexChanged.connect(lambda _i: win.settings.setValue("export_dest",
-                                                                                   self.dest.currentText()))
-            self.dest.setMinimumHeight(40)
-            self.dest.setStyleSheet("font-size:14px;")
-            lab_ = QLabel("Destination :")
-            lab_.setStyleSheet("font-size:14px;font-weight:600;")
-            grid.addWidget(lab_, 0, 0)
-            grid.addWidget(self.dest, 0, 1)
-            go = _tool_button("Exporter", "export", "Exporter vers la destination choisie", primary=True)
-            go.setMinimumHeight(40)
-            go.setMinimumWidth(160)
-            go.clicked.connect(lambda: self.dest.currentData()())
-            grid.addWidget(go, 0, 2)
-            grid.setColumnStretch(1, 1)
-            self.dest_buttons.append(go)
-        else:
-            for k, (lbl, ic, fn, tip) in enumerate(items):
-                b = _tool_button(lbl, ic, tip, primary=(k == 0))
-                b.setMinimumHeight(40)
-                b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-                b.clicked.connect(fn)
-                grid.addWidget(b, k // 3, k % 3)
-                self.dest_buttons.append(b)
+        # lighter interface: a destination choice and an "Export" button
+        g1.setTitle("")
+        self.dest = QComboBox()
+        for lbl, ic, fn, tip in items:
+            self.dest.addItem(lbl.rstrip("…"), fn)
+            self.dest.setItemData(self.dest.count() - 1, tip, Qt.ToolTipRole)
+        k0 = self.dest.findText(str(win.settings.value("export_dest", "") or ""))
+        self.dest.setCurrentIndex(max(0, k0))
+        self.dest.currentIndexChanged.connect(lambda _i: win.settings.setValue("export_dest",
+                                                                               self.dest.currentText()))
+        self.dest.setMinimumHeight(40)
+        self.dest.setStyleSheet("font-size:15px;")
+        lab_ = QLabel("Destination :")
+        lab_.setStyleSheet("font-size:15px;font-weight:600;")
+        grid.addWidget(lab_, 0, 0)
+        grid.addWidget(self.dest, 0, 1)
+        go = _tool_button("Exporter", "export", "Exporter vers la destination choisie", primary=True)
+        go.setMinimumHeight(40)
+        go.setMinimumWidth(160)
+        go.clicked.connect(lambda: self.dest.currentData()())
+        grid.addWidget(go, 0, 2)
+        grid.setColumnStretch(1, 1)
+        self.dest_buttons.append(go)
         lay.addWidget(g1)
         # options
         g2 = QGroupBox("Options du fichier exporté (toutes les destinations)")
@@ -1814,29 +1930,25 @@ class ExportPane(QWidget):
         note.setStyleSheet(f"color:{c['dim']};")
         ol.addWidget(note)
         files_box = self._files_box(c)
-        if self._light:
-            # file options and sections: "Advanced options", closed (number of active options)
-            self.adv_b = QToolButton()
-            self.adv_b.setCheckable(True)
-            self.adv_b.setStyleSheet("QToolButton{border:0;font-size:14px;font-weight:600;text-align:left;"
-                                     "padding:4px 0;}")
-            adv = QWidget()
-            al_ = QVBoxLayout(adv)
-            al_.setContentsMargins(0, 0, 0, 0)
-            al_.setSpacing(12)
-            al_.addWidget(g2)
-            al_.addWidget(files_box)
-            adv.setVisible(False)
-            self.adv_b.toggled.connect(adv.setVisible)
-            self.adv_b.toggled.connect(lambda _on: self._adv_title())
-            lay.addWidget(self.adv_b)
-            lay.addWidget(adv)
-            for cb_ in list(self.opts.values()) + [self.split_multi, self.per_part, self.check_xml]:
-                cb_.toggled.connect(lambda _on: self._adv_title())
-            self._adv_title()
-        else:
-            lay.addWidget(g2)
-            lay.addWidget(files_box)
+        # file options and sections: "Advanced options", closed (number of active options)
+        self.adv_b = QToolButton()
+        self.adv_b.setCheckable(True)
+        self.adv_b.setStyleSheet("QToolButton{border:0;font-size:15px;font-weight:600;text-align:left;"
+                                 "padding:4px 0;}")
+        adv = QWidget()
+        al_ = QVBoxLayout(adv)
+        al_.setContentsMargins(0, 0, 0, 0)
+        al_.setSpacing(12)
+        al_.addWidget(g2)
+        al_.addWidget(files_box)
+        adv.setVisible(False)
+        self.adv_b.toggled.connect(adv.setVisible)
+        self.adv_b.toggled.connect(lambda _on: self._adv_title())
+        lay.addWidget(self.adv_b)
+        lay.addWidget(adv)
+        for cb_ in list(self.opts.values()) + [self.split_multi, self.per_part]:
+            cb_.toggled.connect(lambda _on: self._adv_title())
+        self._adv_title()
         lay.addStretch(1)
         # exported parts
         from PySide6.QtWidgets import QListWidget
@@ -1847,14 +1959,13 @@ class ExportPane(QWidget):
                                    "pas modifiée)")
         self.parts_list.itemChanged.connect(self._part_toggled)
         self.chips_box = None
-        if self._light:
-            # parts as tickable chips (no more large list)
-            from .issues_panel import FlowLayout
-            self.chips_box = QWidget()
-            self.chips_lay = FlowLayout(self.chips_box, 6)
-            self.chips_box.setToolTip(self.parts_list.toolTip())
-            pl.addWidget(self.chips_box)
-            self.parts_list.hide()
+        # parts as tickable chips (no more large list)
+        from .issues_panel import FlowLayout
+        self.chips_box = QWidget()
+        self.chips_lay = FlowLayout(self.chips_box, 6)
+        self.chips_box.setToolTip(self.parts_list.toolTip())
+        pl.addWidget(self.chips_box)
+        self.parts_list.hide()
         pl.addWidget(self.parts_list, 1)
         prow = QHBoxLayout()
         for txt, on in (("Toutes", True), ("Aucune", False)):
@@ -1866,11 +1977,8 @@ class ExportPane(QWidget):
         self.parts_count.setStyleSheet(f"color:{c['dim']};")
         prow.addWidget(self.parts_count)
         pl.addLayout(prow)
-        if self._light:
-            # parts under the destination (no more half-empty right column)
-            lay.insertWidget(lay.indexOf(g1) + 1, g3)
-        else:
-            cols.addWidget(g3, 2)
+        # parts under the destination (no more half-empty right column)
+        lay.insertWidget(lay.indexOf(g1) + 1, g3)
         row = QHBoxLayout()
         row.addStretch(1)
         row.addWidget(box, 10)
@@ -1918,12 +2026,6 @@ class ExportPane(QWidget):
         self.sec_files.toggled.connect(lambda on: s.setValue("export_sections", "files" if on else "single"))
         gl.addWidget(self.sec_files)
         gl.addWidget(self.sec_single)
-        self.check_xml = QCheckBox("Contrôler la conformité de chaque fichier exporté (MusicXML 4.0)")
-        self.check_xml.setChecked(flag("export_check", "true"))
-        self.check_xml.toggled.connect(lambda on: s.setValue("export_check", on))
-        gl.addWidget(self.check_xml)
-        self.check_xml.setChecked(True)
-        self.check_xml.hide()   # (compliance check done at each export)
         return g
 
     def _measure_labels(self):
@@ -1943,7 +2045,7 @@ class ExportPane(QWidget):
             self.win.project.modified = True
         locked = movements.locked(sc)
         self.sec_table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
-        self.sec_table.setToolTip("Mouvements définis dans la partition (Notation ▸ Barre de mesure ▸ Changement de "
+        self.sec_table.setToolTip("Mouvements définis dans la partition (Notation ▸ Barres et reprises ▸ Changement de "
                                   "mouvement) : double-clic pour modifier un titre ; les mesures se modifient dans "
                                   "la partition." if locked else
                                   "Double-clic pour modifier le titre ou les mesures de début et de fin")
@@ -2062,9 +2164,7 @@ class ExportPane(QWidget):
         bad = len(getattr(self.win, "issues", None) or [])
         txt = f"{sc.title or 'Partition sans titre'} — {len(sc.parts)} partie(s), {n} mesure(s)."
         if bad:
-            txt += (f" Attention : {bad} mesure(s) au rythme faux — <a href='#fix'>les corriger</a>."
-                    if getattr(self, "_light", False) else
-                    f" Attention : {bad} mesure(s) au rythme faux (à corriger en mode Corrections).")
+            txt += f" Attention : {bad} mesure(s) au rythme faux — <a href='#fix'>les corriger</a>."
         self.summary.setText(txt)
         self._fill_parts()
         self._fill_sections()
@@ -2087,7 +2187,7 @@ class ExportPane(QWidget):
         self._update_count()
 
     def _adv_title(self):
-        n = sum(1 for cb_ in list(self.opts.values()) + [self.split_multi, self.per_part, self.check_xml]
+        n = sum(1 for cb_ in list(self.opts.values()) + [self.split_multi, self.per_part]
                 if cb_.isChecked() and cb_.isVisibleTo(self))
         arrow = "▾" if self.adv_b.isChecked() else "▸"
         self.adv_b.setText(f"{arrow}  Options avancées et sections · {n} option(s) active(s)")
@@ -2143,32 +2243,56 @@ class ExportPane(QWidget):
 
 
 class _SearchField(QToolButton):
-    """Search field of the Corrections bar: 260 px wide, it narrows (text cut with "…", then the
+    """Search field of the Corrections bar: 230 px wide, it narrows (text cut with "…", then the
     magnifier alone) when the window is too narrow for the bar."""
+    ICON = 34
 
     def __init__(self, text: str, parent=None):
         super().__init__(parent)
         from PySide6.QtWidgets import QSizePolicy
+
+        from .icons import flat_icon
         self._full = text
-        self.setText(text)
-        self.setMinimumWidth(34)
+        self.setIcon(flat_icon("search", _colors()["dim"]) or self.icon())
+        self.setIconSize(QSize(18, 18))
+        self.setAccessibleName(text)
+        self.setMinimumWidth(self.ICON)
+        self.setFixedHeight(32)
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        self._fit_text()
+
+    def set_short(self, on: bool):
+        self.setMaximumWidth(self.ICON if on else 16777215)
 
     def sizeHint(self):  # noqa: N802
-        s = super().sizeHint()
-        s.setWidth(260)
-        return s
+        return QSize(230, 32)
 
     def resizeEvent(self, ev):  # noqa: N802
         super().resizeEvent(ev)
-        room = self.width() - 26
-        fm = self.fontMetrics()
-        self.setText(self._full[:1] if room < fm.horizontalAdvance(self._full[:4] + "…")
-                     else fm.elidedText(self._full, Qt.ElideRight, room))
+        self._fit_text()
+
+    def _fit_text(self):
+        room, fm = self.width() - 48, self.fontMetrics()
+        text = room >= fm.horizontalAdvance(self._full[:4] + "…")
+        self.setText(fm.elidedText(self._full, Qt.ElideRight, room) if text else "")
+        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if text else Qt.ToolButtonIconOnly)
+
+
+class _Air(QWidget):
+    """Space between two groups of a bar: it shares with the other ones the room that is left, up to a limit."""
+
+    def __init__(self, least: int, most: int):
+        super().__init__()
+        self.least = least
+        self.setMinimumWidth(least)
+        self.setMaximumWidth(most)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
 
 
 class EditionPane(QWidget):
-    """Corrections mode: mode toolbar above the editing area."""
+    """Corrections mode: mode toolbar above the editing area. Its groups (page, view, playback, search) are
+    set apart by the same space, which follows the width of the window."""
 
     def __init__(self, win, edition, parent=None):
         super().__init__(parent)
@@ -2177,29 +2301,47 @@ class EditionPane(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         bar, bl = mode_bar_frame("editbar")
+        bl.setSpacing(0)
         win._mode_common(bl)
-        import os as _os0
-        self._combo_first = not _os0.environ.get("PS_OLDBAR")
-        if self._combo_first:
-            # full score / part: just to the right of the page navigation
-            from PySide6.QtWidgets import QComboBox as _QCB
-            self.view_combo = _QCB()
-            self.view_combo.setMinimumWidth(150)
-            self.view_combo.setFocusPolicy(Qt.NoFocus)
-            self.view_combo.setStyleSheet("QComboBox{font-weight:600;}")
-            self.view_combo.setToolTip("Conducteur ou une seule partie (W sur une note : sa partie, puis retour au "
-                                       "conducteur)")
-            self.view_combo.activated.connect(lambda i: win.set_view(self.view_combo.itemData(i)))
-            bl.addWidget(self.view_combo)
-            bl.addWidget(vsep())
+        nav = [bl.itemAt(i) for i in range(bl.count())]     # (tightened on a narrow window)
+        for it in nav:
+            if it.spacerItem() is not None:
+                it.changeSize(0, 0)                         # (spaces of its own, below)
+            elif type(it.widget()) is QFrame:
+                it.widget().hide()
+
+        airs = []
+
+        def air(at=-1):
+            airs.append(_Air(22, 60))
+            bl.insertWidget(at if at >= 0 else bl.count(), airs[-1], 100)
+        air(0)
+        air()
+        # full score / part: just to the right of the page navigation
+        from PySide6.QtWidgets import QComboBox as _QCB
+        self.view_combo = _QCB()
+        self.view_combo.setMinimumWidth(160)
+        self.view_combo.setFocusPolicy(Qt.NoFocus)
+        self.view_combo.setStyleSheet("QComboBox{font-weight:600;}")
+        self.view_combo.setToolTip("Conducteur, ou vue d'ensemble d'une partie : toutes ses mesures, sur la "
+                                   "largeur de l'écran (W sur une note : sa partie, puis retour au conducteur)")
+        self.view_combo.activated.connect(lambda i: win.set_view(self.view_combo.itemData(i)))
+        bl.addWidget(self.view_combo)
+        bl.addSpacing(6)
+        # types of errors and marks shown (an eye), with their panel
+        from .display_menu import DisplayButton, DisplayPanel
+        self.display_b = DisplayButton()
+        self.display_panel = DisplayPanel(win, self.display_b)
+        # (wider with its number: the bar may lack room)
+        self.display_b.resized.connect(lambda: QTimer.singleShot(0, bar._compact))
+        bl.addWidget(self.display_b)
         # jump bar (command, measure, page, part): a search field in the bar, opened by its shortcut too
         c_ = _colors()
-        jb = self.jump_b = _SearchField("⌕  " + _tr_ui("Commande, mesure, page, partie…"))
-        jb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        jb = self.jump_b = _SearchField(_tr_ui("Commande, mesure, page, partie…"))
         jb.setCursor(Qt.IBeamCursor)
         jb.setFocusPolicy(Qt.NoFocus)
         jb.setStyleSheet(f"QToolButton{{text-align:left;border:1px solid {c_['border']};border-radius:6px;"
-                         f"padding:5px 10px;color:{c_['dim']};background:{c_['base']};}}"
+                         f"padding:0 7px;color:{c_['dim']};background:{c_['base']};}}"
                          f"QToolButton:hover{{border-color:{_accent()};}}")
         try:
             sc_ = win.jump_bar_act.shortcut().toString(QKeySequence.NativeText)
@@ -2208,90 +2350,76 @@ class EditionPane(QWidget):
         jb.setToolTip(_tr_ui("Rechercher une commande ou aller à une mesure, une page, une partie")
                       + (f"  ({sc_})" if sc_ else ""))
         jb.clicked.connect(lambda: win.show_jump_bar())
-        self.checks = ErrorNav(win)
-        bl.addWidget(self.checks)
+        # (the measures to correct: Score panel only)
         # score statistics (dashboard: errors by type and by measure, time, engine)
         self.stats_b = _tool_button("Statistiques", "stats", "Tableau de bord de la partition : erreurs par type "
                                     "et par mesure, temps de reconnaissance, moteur utilisé")
         self.stats_b.clicked.connect(lambda: win.show_stats())
         bl.addWidget(self.stats_b)
-        bl.addWidget(vsep())
+        self.stats_b.hide()   # (File ▸ Statistiques…: room for the modes and the playback)
         rr = self.reset_b = _tool_button("Réinitialiser", "reset", "Abandonner les corrections des pages sélectionnées "
-                                         "dans le volet Pages : leurs mesures reviennent à la lecture (annulable). "
+                                         "dans le volet Partition : leurs mesures reviennent à la lecture (annulable). "
                                          "Pour relire une page : mode 2. Reconnaissance.")
         rr.clicked.connect(lambda: win.reset_corrections(use_selection=True))
-        bar.compactable = [self.stats_b, rr]
+        bar.compactable = [self.stats_b, rr, self.display_b]
+
+        def on_compact(short):
+            self.view_combo.setMinimumWidth(127 if short else 160)
+            self.view_combo.setMaximumWidth(134 if short else 16777215)
+            for a in airs:
+                a.setMinimumWidth(4 if short else a.least)
+            bl.setContentsMargins(4 if short else 8, 6, 4 if short else 8, 6)
+            jb.set_short(short)
+            if getattr(win, "transport", None) is not None:
+                win.transport.set_short(short)
+            bl.activate()
+        bar.on_compact = on_compact
         bl.addWidget(rr)
-        # image restored by the network (restored pages only): toggle in the mode bar
-        win.restored_btn.setStyleSheet(
-            "QToolButton{border:1px solid rgba(128,128,128,90);border-radius:5px;padding:5px 10px;font-size:13px;}"
-            "QToolButton:hover{background:rgba(128,128,128,45);}"
-            f"QToolButton:checked{{background:{_accent()};color:#ffffff;border-color:{_accent()};}}")
-        bl.addWidget(win.restored_btn)
+        rr.hide()   # (room for the playback buttons; "Reset" stays in the right-click menu of the pages)
         # full score or a single part (like Dorico's layouts; W key) and focus mode: display options, in the
         # bottom bar
-        from PySide6.QtWidgets import QComboBox
         self.view_label = QLabel("Afficher :")
-        if not self._combo_first:
-            self.view_combo = QComboBox()
-            self.view_combo.setMinimumWidth(150)
-            self.view_combo.setFocusPolicy(Qt.NoFocus)
-            self.view_combo.setToolTip("Conducteur ou une seule partie (W sur une note : sa partie, puis retour au "
-                                       "conducteur)")
-            self.view_combo.activated.connect(lambda i: win.set_view(self.view_combo.itemData(i)))
         self.focus_b = QToolButton()
         self.focus_b.setCheckable(True)
         self.focus_b.setFocusPolicy(Qt.NoFocus)
-        import os as _os
-        if _os.environ.get("PS_OLDBAR"):
-            self.focus_b.setText("Concentration")
-            self.focus_b.setToolTip("Mode concentration (Ctrl+F11) : la partition et les palettes seulement ; "
-                                    "volets, barre du mode et original cachés")
-            self.focus_b.setStyleSheet("QToolButton{border:1px solid rgba(128,128,128,110);border-radius:4px;"
-                                       "padding:1px 8px;font-size:12px;}"
-                                       "QToolButton:hover{background:rgba(128,128,128,50);}"
-                                       f"QToolButton:checked{{background:{_accent()};color:#ffffff;"
-                                       f"border-color:{_accent()};}}")
-        else:
-            # icon: the score area enlarged (arrows towards the corners)
-            from .icons import svg_icon as _svg
-            body_ = ('<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="2.5 2.5"/>'
-                     '<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>')
+        from .icons import svg_icon as _svg
+        body_ = ('<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="2.5 2.5"/>'
+                 '<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>')
 
-            def _fic(col, body_=body_):
-                return _svg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
-                            f'stroke="{col}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
-                            f'{body_}</svg>', 40)
-            fg_ = _colors().get("label_fg", _colors()["text"])
-            self.focus_b.setIcon(_fic(fg_))
-            self.focus_b.setIconSize(QSize(18, 18))
-            self.focus_b.toggled.connect(lambda on: self.focus_b.setIcon(_fic("#ffffff" if on else fg_)))
-            self.focus_b.setToolTip("Partition reconnue agrandie (Ctrl+F11) : la partition et les palettes "
-                                    "seulement ; volets, barre du mode et original cachés")
-            self.focus_b.setStyleSheet("QToolButton{border:1px solid transparent;border-radius:3px;padding:1px;}"
-                                       "QToolButton:hover{background:rgba(128,128,128,50);}"
-                                       f"QToolButton:checked{{background:{_accent()};border-color:{_accent()};}}")
+        def _fic(col, body_=body_):
+            return _svg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+                        f'stroke="{col}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
+                        f'{body_}</svg>', 40)
+        fg_ = _colors().get("label_fg", _colors()["text"])
+        self.focus_b.setIcon(_fic(fg_))
+        self.focus_b.setIconSize(QSize(18, 18))
+        self.focus_b.toggled.connect(lambda on: self.focus_b.setIcon(_fic("#ffffff" if on else fg_)))
+        self.focus_b.setToolTip("Partition reconnue agrandie (Ctrl+F11) : la partition et les palettes "
+                                "seulement ; volets, barre du mode et original cachés")
+        self.focus_b.setStyleSheet("QToolButton{border:1px solid transparent;border-radius:3px;padding:1px;}"
+                                   "QToolButton:hover{background:rgba(128,128,128,50);}"
+                                   f"QToolButton:checked{{background:{_accent()};border-color:{_accent()};}}")
         self.focus_b.clicked.connect(lambda on: win.toggle_concentration(on))
         # full score / part: in the mode bar (top); focus: bottom bar
-        if not self._combo_first:
-            bl.addWidget(vsep())
-            bl.addWidget(self.view_label)
-            bl.addWidget(self.view_combo)
-        else:
-            # (no "Show:" label: without a parent, it opened as a small window)
-            self.view_label.deleteLater()
-            self.view_label = None
-        kp = getattr(win, "keypad", None)
-        if kp is not None and hasattr(kp, "add_after_zoom") and not _os.environ.get("PS_OLDBAR"):
+        self.view_label.deleteLater()
+        self.view_label = None
+        kp = getattr(win, "selection_bar", None)
+        if kp is not None and hasattr(kp, "add_after_zoom"):
             kp.add_after_zoom(self.focus_b)   # to the right of the zoom
         elif kp is not None and hasattr(kp, "add_bar_widget"):
             kp.add_bar_widget(self.focus_b)
+        air()
         bl.addStretch(1)
+        tp_ = getattr(win, "transport", None)
+        if tp_ is not None:
+            bl.addWidget(tp_)   # playback: at the top right, before the search
+            air()
         bl.addWidget(jb)   # search: at the right end of the bar
         self.next_b = next_button("4. Export ▸", "Étape suivante (Ctrl+Entrée) : exporter la partition")
         self.next_b.clicked.connect(lambda: win.set_mode("export"))
         bl.addWidget(self.next_b)
         self.next_b.hide()   # next step: the mode tab (single row)
+        air()
         self.bar = bar
         lay.addWidget(bar)
         self.notice = Notice()
@@ -2330,7 +2458,7 @@ class PartPanel(QWidget):
         self.side, self.side_layout = side, sl
         t = QLabel("Partie séparée")
         self.title_lbl = t
-        t.setStyleSheet("font-size:16px;font-weight:700;")
+        t.setStyleSheet("font-size:17px;font-weight:700;")
         sl.addWidget(t)
         self.state = QLabel("")
         self.state.setWordWrap(True)
@@ -2356,7 +2484,6 @@ class PartPanel(QWidget):
         row.addWidget(self.staves)
         row.addStretch(1)
         sl.addLayout(row)
-        self.dirty = False   # instrument changed (score read): applied by "Start recognition"
         self.combo.currentIndexChanged.connect(self._combo_changed)
         # objects to recognise (before reading; formerly a window at launch)
         from ..instrument_rules import OBJECTS
@@ -2383,14 +2510,14 @@ class PartPanel(QWidget):
         sl.addWidget(note)
         self.note_lbl = note
         lay.addWidget(side)
+        self._init = True   # (the values shown at the opening change nothing)
         self._init_values()
+        self._init = False
         self._extra_init()
-        import os as _os
-        if not _os.environ.get("PS_OLDBAR"):
-            # lighter interface: no more permanent explanation paragraphs; in the title tooltip
-            note.hide()
-            self.title_lbl.setToolTip("\n\n".join(t_ for t_ in (self.state.text(), note.text()) if t_))
-            self.state.hide()
+        # lighter interface: no more permanent explanation paragraphs; in the title tooltip
+        note.hide()
+        self.title_lbl.setToolTip("\n\n".join(t_ for t_ in (self.state.text(), note.text()) if t_))
+        self.state.hide()
         self.show_current()
 
     def _extra_init(self):
@@ -2439,25 +2566,28 @@ class PartPanel(QWidget):
         self.staves.blockSignals(False)
         self.staves.setEnabled(not read)
         self.staves_lbl.setEnabled(not read)
-        self.dirty = False
         for w_ in [self.obj_title, self.one_line, self.remember] + list(self.obj_boxes.values()):
             w_.setVisible(not read)
         self._fill_objects()
-        self.state.setText("Partition lue : changez l'instrument si besoin ; il est appliqué par « Lancer la "
-                           "reconnaissance » ou en changeant de mode." if read else
-                           "Vérifiez l'instrument et le nombre de portées par système, puis « Lancer la "
-                           "reconnaissance ».")
+        self.state.setText("Partition lue : changez l'instrument si besoin ; il est appliqué aussitôt." if read else
+                           "Vérifiez l'instrument et le nombre de portées par système, puis « Lire ».")
         if pr.is_parts():
             groups = pr.page_groups()
             lst = " ; ".join(f"{k + 1}. {n or 'sans nom'} (p. {g[0].index + 1}–{g[-1].index + 1})"
                              for k, (_gid, n, g) in enumerate(groups))
-            self.state.setText(f"Plusieurs parties à la suite : {len(groups)} partie(s) — {lst}. Chaque partie "
-                               "est lue séparément et prend le nom de son groupe de pages (volet Pages, clic droit "
+            self.state.setText(f"Conducteur reconstitué depuis des parties : {len(groups)} partie(s) — {lst}. Chaque partie "
+                               "est lue séparément et prend le nom de son groupe de pages (volet Partition, clic droit "
                                "▸ Parties à la suite pour corriger). Les réglages ci-dessous valent pour toutes.")
 
     def _combo_changed(self, _i):
-        if self.win.project.score.parts and not getattr(self, "_init", False):
-            self.dirty = True
+        if self.win.project.score.parts and not getattr(self, "_init", True):
+            self.apply()
+
+    def reload(self):
+        """Score changed elsewhere (Ctrl+Z): values read again."""
+        self._init = True
+        self._init_values()
+        self._init = False
 
     def _fill_objects(self):
         rules = getattr(self.win, "instrument_rules", None)
@@ -2485,11 +2615,9 @@ class PartPanel(QWidget):
         from .. import dictionaries as dic
         w = self.win
         e = self._entry()
-        self.dirty = False
         if e is None or not w.project.score.parts:
             return
         ch, di = dic.transposition_of(e.get("key", ""), int(e.get("octave", 0) or 0))
-        self.dirty = False
         if w.editor.set_part(0, dic.display_name(e["name"]), ch, di):
             w.project.modified = True
             w.refresh()
@@ -2687,12 +2815,11 @@ class _GapPlus(QWidget):
 
 class PartsPanel(PartPanel):
     """Recognition mode, "several parts in sequence" project: the page with its staves, the list
-    of parts (name, instrument, staves per system), detection of the part starts and the
-    "Rebuild the full score" option."""
+    of parts (name, instrument, staves per system) and detection of the part starts (the full score
+    is always rebuilt from the parts)."""
 
     def _init_values(self):
         # (no single instrument to guess: each part has its own)
-        self.dirty = False
         self.detected.setText("")
         self.staves.blockSignals(True)
         self.staves.setRange(0, 4)
@@ -2701,35 +2828,26 @@ class PartsPanel(PartPanel):
 
     def _extra_init(self):
         from PySide6.QtWidgets import QScrollArea
-        c = _colors()
         for w_ in (self.combo, self.detected, self.staves, self.staves_lbl, self.obj_title, self.one_line,
                    self.remember, *self.obj_boxes.values()):
             w_.hide()
         for lb in self.side.findChildren(QLabel):
             if __import__("partiscan.i18n", fromlist=["is_text"]).is_text(lb.text(), "Instrument :"):
                 lb.hide()
-        self.title_lbl.setText("Plusieurs parties à la suite")
+        from .dialogs import project_type_label
+        self.title_lbl.setText(project_type_label("parts"))
         self.note_lbl.setText("Les portées reconnues sont encadrées sur la page. Corriger les débuts de parties : "
                               "clic droit sur une miniature ▸ Parties à la suite.")
         sl = self.side_layout
         at = sl.indexOf(self.combo)
         self.side.setFixedWidth(380)
-        self.rebuild = QCheckBox("Reconstituer le conducteur à partir des parties")
-        self.rebuild.setToolTip("Une fois lues, les parties sont réunies en un conducteur, affiché en continu "
-                                "(défilement horizontal, sans pages) ; un clic sur une note montre la page de sa "
-                                "partie. Sans cette option, chaque partie s'affiche seule, avec ses pages.")
-        self.rebuild.setStyleSheet(f"color:{c['text']};font-weight:600;")
-        self.rebuild.setChecked(bool(getattr(self.win.project.score, "rebuild_conductor", False)))
-        self.rebuild.toggled.connect(self._rebuild_toggled)
-        sl.insertWidget(at, self.rebuild)
         if self.win.project.is_score_parts():
-            self.rebuild.hide()
-            self.title_lbl.setText("Conducteur + parties")
+            self.title_lbl.setText(project_type_label("score_parts"))
         self.detect_b = QPushButton("Détecter les débuts de parties")
         self.detect_b.setToolTip("Chercher les pages où commence une partie (nom de l'instrument en haut de la "
                                  "page, premier système en retrait ou plus bas, pas de numéro de mesure)")
         self.detect_b.clicked.connect(lambda: self.win.detect_parts(force=True))
-        sl.insertWidget(at + 1, self.detect_b)
+        sl.insertWidget(at, self.detect_b)
         self.rows_area = QScrollArea()
         self.rows_area.setWidgetResizable(True)
         self.rows_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -2789,7 +2907,7 @@ class PartsPanel(PartPanel):
             self.state.setText(f"{n} partie(s). Vérifiez le nom, l'instrument et le nombre de pages de chacune "
                                "(curseur ; « + » entre deux parties pour en ajouter, ✕ pour en supprimer)" +
                                (" ; les changements sont appliqués aux parties lues." if read else
-                                ", puis « Lancer la reconnaissance » : chaque partie est lue séparément."))
+                                ", puis « Lire » : chaque partie est lue séparément."))
         self._mark_current()
 
     def edit(self, op, k, n=0):
@@ -2825,15 +2943,12 @@ class PartsPanel(PartPanel):
         for k, v in kw.items():
             setattr(first, k, v)
         pr.modified = True
+        pr.check_groups()
         if pr.score.parts and ("part_instrument" in kw or "part_name" in kw):
             pr.arrange_parts()
             w.refresh()
         w.refresh_pages()
         w._update_title()
-
-    def _rebuild_toggled(self, on):
-        w = self.win
-        w.set_rebuild_conductor(bool(on))
 
     def objects_result(self):
         # objects to recognise: according to the instrument of each part (per-instrument rules)
@@ -2843,7 +2958,7 @@ class PartsPanel(PartPanel):
         return ""
 
     def apply(self):
-        self.dirty = False
+        return
 
 
 def _detect_boxes(win, page):
@@ -2874,7 +2989,8 @@ def staff_marks(win, page, per: int = 1, on_ready=None):
         sysno = {s_: k + 1 for k, s_ in enumerate(sorted({b[4] for b in boxes}))}
         return [(x, y, w_, h, str(sysno[s_])) for x, y, w_, h, s_ in boxes]
     cache = win.__dict__.setdefault("_staff_boxes", {})
-    key = (page.index, page.image_file, tuple(page.crop or ()), str(page.adjust or {}))
+    from .pre_assign import _staff_key
+    key = _staff_key(page)
     got = cache.get(key)
     if got is None or hasattr(got, "done"):
         # background detection: the interface stays usable; on_ready() at the end
@@ -2924,7 +3040,10 @@ def staff_marks(win, page, per: int = 1, on_ready=None):
 
 class ReadingPanel(QWidget):
     """Recognition mode during reading: the displayed page of the panel with its staves (read,
-    otherwise detected) and its reading progress."""
+    otherwise detected) and its reading progress. While a page of a full score waits, its staves and its systems
+    can be corrected: its reading uses them."""
+
+    draws_staves = True   # (staves drawn: stored on the page by PageSystemsLayer)
 
     def __init__(self, win, parent=None):
         super().__init__(parent)
@@ -2936,10 +3055,31 @@ class ReadingPanel(QWidget):
         self.viewer = PageViewer(self._load, len(win.project.pages), 0, header=False)
         lay.addWidget(self.viewer, 1)
         self._state = None
+        self.side = self.systems_layer = None   # toolbar and systems of the page (StructurePane.set_dialog)
+        if win.project.score.kind == "score":
+            from PySide6.QtWidgets import QPushButton
+            self.add_staff = QPushButton(self)
+            self.add_staff.setCheckable(True)
+            self.add_staff.hide()
+            self.add_staff.toggled.connect(self._drawing)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(700)
         self.show_current()
+
+    def _drawing(self, on: bool):
+        vp = self.viewer.view.viewport()
+        if on:
+            vp.setCursor(Qt.CrossCursor)
+        else:
+            vp.unsetCursor()
+
+    def tools_ready(self):
+        self.show_current()
+
+    def _editable(self, page) -> bool:
+        from .reading_guard import view_of
+        return self.systems_layer is not None and view_of(self.win, page) == "wait"
 
     def _load(self, i):
         from .page_viewer import gray_to_qimage
@@ -2966,16 +3106,25 @@ class ReadingPanel(QWidget):
         v.show_page(i)
         per = max(1, int(self.win.project.score.staves_per_system or 1)) \
             if self.win.project.score.kind == "part" else 1
-        marks = staff_marks(self.win, cur, per, on_ready=self.show_current)
+        edit = self._editable(cur)
+        # (staves to be corrected: drawn with their systems)
+        marks = [] if edit else staff_marks(self.win, cur, per, on_ready=self.show_current)
+        if self.systems_layer is not None:
+            if not edit and self.add_staff.isChecked():
+                self.add_staff.setChecked(False)
+            self.side.setVisible(edit)
+            if self.systems_layer.editing != edit:
+                self.systems_layer.set_editing(edit, quiet=True)
         v.set_marks(i, marks)
-        self._state = (i, bool(cur.read))
+        self._state = (i, bool(cur.read), edit)
         self._tick()
 
     def _tick(self):
         cur, i = self._page()
         if cur is None:
             return
-        if self._state != (i, bool(cur.read)):
+        edit = self._editable(cur)
+        if self._state != (i, bool(cur.read), edit):
             self.show_current()   # page changed or read in the meantime: read staves
             return
         d = self.win.page_delegate
@@ -2986,11 +3135,13 @@ class ReadingPanel(QWidget):
                 (_tr_ui(st) + " · " if st and st not in ("start", "end") else "") + \
                 f"{int(100 * d.progress.get(i, 0))} %"
         elif i in d.waiting:
-            what = _tr_ui("en attente de lecture")
+            what = _tr_ui("en attente de lecture") + (" : " + _tr_ui("portées et systèmes modifiables") if edit else "")
         elif cur.read:
             what = _tr_ui("lue — portées reconnues")
         else:
             what = _tr_ui("non lue — portées détectées")
         n = len(getattr(self.viewer, "_marks", (0, []))[1])
+        if edit and self.systems_layer.m is not None:
+            n = sum(1 for st in self.systems_layer.m["staves"] if not st.get("removed"))
         self.viewer.info.setText(_tr_ui(f"Page {i + 1} / {len(self.win.project.pages)}") + " · "
                                  + _tr_ui(f"{n} portée(s)") + " · " + what)

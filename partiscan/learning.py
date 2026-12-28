@@ -890,7 +890,7 @@ def _attribute_examples(pim: PageImages, m, att):
         if r:
             out.append((r[0], label, r[1], r[2]))
 
-    if "time" in att:
+    if "time" in att and att["time"][0]:   # (not the free time signature: no digit)
         beats, bt = att["time"]
         mid = (top + bot) / 2
         digit = [c for c in comps if 1.3 * d <= c[1][3] <= 2.6 * d and c[1][2] <= 2.0 * d

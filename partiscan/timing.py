@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import os
 from fractions import Fraction
+from functools import lru_cache
 
-from .model import Measure, Score
+from .model import Measure, Score, is_free
 
 
 def voice_quarters(m: Measure, voice: int) -> Fraction:
@@ -41,6 +41,7 @@ _VALUES = ((Fraction(4), "\U0001D15D"), (Fraction(3), "\U0001D15E."), (Fraction(
            (Fraction(1, 4), "\U0001D161"), (Fraction(1, 8), "\U0001D162"))   # 𝅝 𝅗𝅥 ♩ ♪ 𝅘𝅥𝅯 𝅘𝅥𝅰
 
 
+@lru_cache(maxsize=4096)
 def value_symbols(q: Fraction) -> str:
     """Duration in quarter notes written with note symbols: 1 → "♩", 5/2 → "𝅗𝅥 ♪"; a rest that
     cannot be written that way (tuplets) is written as a fraction of a quarter note ("1/3 ♩")."""
@@ -62,6 +63,8 @@ def fmt_q(q: Fraction) -> str:
 def check_measure(score: Score, pi: int, mi: int) -> list[TimingIssue]:
     part = score.parts[pi]
     m = part.measures[mi]
+    if len(m.events) == 1 and m.events[0].measure_rest:
+        return []   # nothing to count
     expected = score.expected_quarters(part, mi)
     issues = []
     # measure repeat (⁒) with no note other than the copy of the repeated measure(s): any error is reported on
@@ -75,21 +78,27 @@ def check_measure(score: Score, pi: int, mi: int) -> list[TimingIssue]:
         if not m.events or sig(m) == sig(src) or (n_rep == 2 and sig(m) == sig(part.measures[mi - 1])):
             return []
     if not m.events:
-        if m.bbox is None and not m.directions and m.clef is None and m.key is None and not m.time \
-                and not os.environ.get("PS_EMPTYABSENT"):
+        if m.bbox is None and not m.directions and m.clef is None and m.key is None and not m.time:
             # measure of a part with no staff on the page (projects read before 0.52.0 gave empty
             # measures, not rests, to an instrument absent from a batch of pages): nothing to show
             # in red on the page, so not an error
             return []
         return [TimingIssue(pi, mi, 1, Fraction(0), expected)]
-    for v in m.voices():
-        evs = m.voice_events(v)
+    by_voice: dict = {}
+    for e in m.events:
+        by_voice.setdefault(e.voice, []).append(e)
+    for v in sorted(by_voice):
+        evs = by_voice[v]
         if any(e.measure_rest for e in evs):
             if len(evs) > 1:
                 issues.append(TimingIssue(pi, mi, v, voice_quarters(m, v) + expected, expected))
             continue
-        q = voice_quarters(m, v)
+        q = evs[0].quarters() if len(evs) == 1 else sum([e.quarters() for e in evs], Fraction(0))
         if q == expected:
+            continue
+        if is_free(score.attributes_at(part, mi)[2]):
+            # free time signature: no expected length, but the voices (and the parts) last as long as one another
+            issues.append(TimingIssue(pi, mi, v, q, expected))
             continue
         # anacrusis: a shorter first measure is accepted, as is the last measure if it completes the anacrusis
         if q < expected and mi == 0 and getattr(score, "pickup", None) is not False:
@@ -103,9 +112,14 @@ def check_measure(score: Score, pi: int, mi: int) -> list[TimingIssue]:
     return issues
 
 
-def bad_timing(score: Score) -> list[TimingIssue]:
+def bad_timing(score: Score, kept: dict | None = None) -> list[TimingIssue]:
+    """kept: {(part, measure): issues} already found, used as they are and completed (live_checks)."""
     issues = []
+    kept = {} if kept is None else kept
     for pi, part in enumerate(score.parts):
         for mi in range(len(part.measures)):
-            issues.extend(check_measure(score, pi, mi))
+            found = kept.get((pi, mi))
+            if found is None:
+                found = kept[pi, mi] = check_measure(score, pi, mi)
+            issues.extend(found)
     return issues

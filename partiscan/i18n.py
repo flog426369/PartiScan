@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from .plurals import plurals
+
 LANGS = [("fr", "Français"), ("en", "English (US)"), ("en_GB", "English (UK)"), ("de", "Deutsch"),
          ("es", "Español")]
 _COL = {"en": 1, "en_GB": 1, "de": 2, "es": 3}
@@ -104,6 +106,11 @@ def _load(lang: str) -> None:
     _patterns.sort(key=lambda p: -len(p[0].pattern))
 
 
+def decimal(text: str) -> str:
+    """Number written with a decimal point ("85.1 %") in the interface language: a comma, except in English."""
+    return text if LANG[0] == "en" else re.sub(r"(?<=\d)\.(?=\d)", ",", text)
+
+
 def tr(text: str) -> str:
     """Translates a French interface text (unchanged if unknown)."""
     if LANG[0] == "fr" or not text:
@@ -167,7 +174,16 @@ def _translate_new(text: str) -> str:
     t = _instrument(text, LANG[0])
     if t is not None:
         return t
+    # extra staff of an instrument ("Harpe portée 2", "Contrebasse div. 2", layout.extra_staff_name)
+    m = _EXTRA_STAFF.match(text)
+    if m:
+        root = _translate(m.group(1))
+        if root != m.group(1) or m.group(2) == "portée":
+            return f"{root} {_translate(m.group(2))} {m.group(3)}"
     return _translate_parts(text)
+
+
+_EXTRA_STAFF = re.compile(r"^(.+) (portée|div\.) (\d+)$")
 
 
 _NOTE_RX = re.compile(r"^(Do|Ré|Mi|Fa|Sol|La|Si)([♯♭𝄪𝄫#b]*)(-?\d)?$")
@@ -384,13 +400,94 @@ def install(app, setting: str | None) -> str:
         _patch_setters()
         _hook_entry_points()
         _start_sweep(app)
+    else:
+        # French: no translation, only the plurals of counted texts ("3 page(s)" → "3 pages")
+        _patch_setters()
+        _hook_plurals_fr()
+    _hook_message_boxes()
     return lang
+
+
+def _hook_plurals_fr() -> None:
+    """French interface: the counted texts given to a constructor (QLabel("3 page(s)")) or to a
+    standard box (QMessageBox.question…) get their plurals; the other languages do this when
+    translating (_tx)."""
+    from PySide6.QtGui import QAction
+    from PySide6.QtWidgets import QCheckBox, QLabel, QMessageBox, QPushButton, QRadioButton
+
+    def ctor(cls, getter="text", setter="setText"):
+        orig = cls.__init__
+        if getattr(orig, "_i18n", False):
+            return
+
+        def f(self, *a, **k):
+            orig(self, *a, **k)
+            try:
+                t = getattr(self, getter)()
+                if "(" in t:
+                    fixed = plurals(t, "fr")
+                    if fixed != t:
+                        getattr(self, setter)(fixed)
+            except Exception:  # noqa: BLE001
+                pass
+        f._i18n = True
+        cls.__init__ = f
+    for cls in (QLabel, QPushButton, QCheckBox, QRadioButton, QAction, QMessageBox):
+        try:
+            ctor(cls)
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        orig_set = QAction.setText
+        if not getattr(orig_set, "_i18n", False):
+            def set_text(self, t, _o=orig_set):
+                return _o(self, _tx(t))
+            set_text._i18n = True
+            QAction.setText = set_text
+    except Exception:  # noqa: BLE001
+        pass
+
+    def static(name):
+        orig = getattr(QMessageBox, name)
+        if getattr(orig, "_i18n", False):
+            return
+
+        def f(*a, **k):
+            a = [_tx(v) if i in (1, 2) and isinstance(v, str) else v for i, v in enumerate(a)]
+            for key in ("title", "text"):
+                if isinstance(k.get(key), str):
+                    k[key] = _tx(k[key])
+            return orig(*a, **k)
+        f._i18n = True
+        setattr(QMessageBox, name, staticmethod(f))
+    for name in ("information", "warning", "question", "critical"):
+        try:
+            static(name)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _hook_message_boxes() -> None:
+    """Text of a message box built by the code (QMessageBox(…); box.setText(…)): plurals, and
+    translation outside French."""
+    from PySide6.QtWidgets import QMessageBox
+    for name in ("setText", "setInformativeText"):
+        orig = getattr(QMessageBox, name)
+        if getattr(orig, "_i18n", False):
+            continue
+
+        def f(self, t, _o=orig):
+            return _o(self, _tx(t))
+        f._i18n = True
+        setattr(QMessageBox, name, f)
 
 
 def _tx(t):
     if not isinstance(t, str) or not t:
         return t
-    return _translate(t) if "<" not in t else _translate_rich(t)
+    if LANG[0] != "fr":
+        t = _translate(t) if "<" not in t else _translate_rich(t)
+    return plurals(t, LANG[0]) if "(" in t else t
 
 
 def _patch_setters() -> None:

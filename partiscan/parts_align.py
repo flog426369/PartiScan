@@ -15,7 +15,6 @@ reported in the Errors area where it was filled.
 """
 from __future__ import annotations
 
-import os
 from statistics import median
 
 PAD_PREFIX = "mpad"
@@ -196,35 +195,61 @@ def _gap_positions(short, long_) -> list:
     return out
 
 
+MOVEMENT = 5.0   # landmark that opens a movement: indented system, and at least two of time, key and tempo changed
+
+
+def last_movement(score, parts, real_len) -> tuple:
+    """(Start of the last movement in each part, ranks of the parts that do not play it), when some parts do not play
+    it (tacet): these end where it starts. ([], empty set) if there is none, or if in doubt. Without this landmark,
+    the measures they do not have were spread all over what they play."""
+    med = _page_medians(score)
+    starts = []
+    for p in parts:
+        a = [i for i, sc_, _k in anchors(score, p, med) if sc_ >= MOVEMENT]
+        starts.append(a[-1] if a else None)
+    seen = [i for i in starts if i is not None]
+    if len(seen) < 2 or len(seen) == len(parts):
+        return [], set()
+    first, last = min(seen), max(seen)
+    if last - first > max(4, 0.06 * last) or max(real_len) - last < 8:
+        return [], set()
+    ends = [n for n, i in zip(real_len, starts) if i is None]
+    if sum(abs(n - last) <= max(4, 0.06 * last) for n in ends) < 0.5 * len(ends):
+        return [], set()       # (these parts go on: the start of the movement was not seen in them)
+    return ([i if i is not None else min(n, last) for n, i in zip(real_len, starts)],
+            {k for k, i in enumerate(starts) if i is None})
+
+
 def align(score, parts, real_len) -> list:
     """Rest measures inserted to align the parts on their common landmarks (and on their end).
     real_len: number of measures of each part (without the trailing rests).
     Returns [(part, position, count)]; the parts are modified."""
     from .model import Event, Measure, new_id
-    if os.environ.get("PS_NOPARTSALIGN") or len(parts) < 2:
+    if len(parts) < 2:
         return []
     rows = common_anchors(score, parts)
-    if not os.environ.get("PS_NOALIGNEND") and all(n > 0 for n in real_len):
+    ended: set = set()       # parts that do not play the last movement: nothing to line up after its start
+    if not rows and all(n > 0 for n in real_len):
+        row, ended = last_movement(score, parts, real_len)
+        rows = [row] if row else []
+    if all(n > 0 for n in real_len):
         rows = rows + [list(real_len)]   # the end of the piece is a common landmark
     if not rows:
         return []
     plan = []
     prev = [0] * len(parts)
-    for row in rows:
+    for r, row in enumerate(rows):
         lens = [row[k] - prev[k] for k in range(len(parts))]
         T = max(lens)
         ref = lens.index(T)
         long_ = parts[ref].measures[prev[ref]:row[ref]]
         for k, L in enumerate(lens):
-            if L >= T or L <= 0:
+            if L >= T or L <= 0 or (r and k in ended):
                 continue
             short = parts[k].measures[prev[k]:row[k]]
-            if os.environ.get("PS_ALIGNATEND"):
-                gaps = [L - 1] * (T - L)
-            else:
-                # the last measure of the section (final barline, final chord) stays opposite the one of the
-                # longest part
-                gaps = _gap_positions(short[:-1], long_[:-1])
+            # the last measure of the section (final barline, final chord) stays opposite the one of the
+            # longest part
+            gaps = _gap_positions(short[:-1], long_[:-1])
             for gi in gaps:
                 plan.append((k, prev[k] + gi))
         prev = row

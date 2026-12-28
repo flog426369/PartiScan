@@ -31,11 +31,15 @@ def _bboxes() -> dict:
                           float(g.get("h-a-x", g.get("w", 0))))
     except (OSError, ET.ParseError):
         pass
+    out.setdefault("E09C", (0.0, -377.0, 405.0, 752.0, 405.0))
     return out
 
 
 @lru_cache(maxsize=None)
 def _path(code: str) -> str | None:
+    if code == "E09C":   # free time signature: not in the fonts of every version of Verovio
+        from ..verovio_worker import FREE_TIME_PATH
+        return FREE_TIME_PATH
     try:
         with open(os.path.join(_data_dir(), FONT, code + ".xml"), encoding="utf-8") as f:
             m = re.search(r'\sd="([^"]+)"', f.read())
@@ -258,6 +262,7 @@ FLAT = {
     "next": '<path d="M9 6l6 6-6 6"/>',
     "up": '<path d="M6 15l6-6 6 6"/>',
     "down": '<path d="M6 9l6 6 6-6"/>',
+    "search": '<circle cx="10.5" cy="10.5" r="6.2"/><path d="M15.2 15.2L20.5 20.5"/>',
     "zoom_in": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.3 15.3L21 21"/><path d="M10.5 7.5v6M7.5 10.5h6"/>',
     "zoom_out": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.3 15.3L21 21"/><path d="M7.5 10.5h6"/>',
     "fit_width": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12h10"/>'
@@ -337,7 +342,8 @@ def palette_icon(kind: str, value, color: str = "#202020") -> QIcon | None:
             w = 330
             x0 = 200 - (len(s) - 1) * w / 2
             return [(f"E08{d}", x0 + i * w, y) for i, d in enumerate(s)]
-        g = digits(b, 750) + digits(t, 250)
+        # (free time signature: "X" on the middle line)
+        g = digits(b, 750) + digits(t, 250) if b else [("E09C", 60, 500)]
         extra = _staff_extra(-200, 650 + 150 * max(len(str(b)), len(str(t))))
     elif kind == "dyn":
         # dynamic letters as glyphs, the rest ("sub.", "più"…) in italics

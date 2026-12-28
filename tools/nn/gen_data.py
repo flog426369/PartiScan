@@ -7,7 +7,7 @@ pixel map without manual labelling. The image is degraded like a scan, then cut 
 rescaled staff strips (staff space D_OUT pixels).
 
 Usage: python tools/nn/gen_data.py output_folder number_of_pages [seed] [processes]
-GEN_OLD=1: old engraving style (e.g. IMSLP scans) — bleeding ink with irregular edges, wavy
+GEN_OLD=1: old engraving style (e.g. old scans) — bleeding ink with irregular edges, wavy
 and broken lines, stained paper, show-through from the back of the page, Leipzig /
 Gootville fonts preferred.
 GEN_XML=folder[+folder…]: pages taken from real MusicXML files (.mxl, .xml) instead of

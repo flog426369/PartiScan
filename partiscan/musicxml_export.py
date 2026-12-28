@@ -1,7 +1,6 @@
 """MusicXML 4.0 export (score-partwise), .musicxml files or compressed .mxl."""
 from __future__ import annotations
 
-import os
 
 import zipfile
 from fractions import Fraction
@@ -15,7 +14,7 @@ def escape(text: str) -> str:
     """XML escaping; control characters (forbidden in XML) are removed."""
     return _escape(_CTRL.sub("", str(text)))
 
-from .model import TYPE_QUARTERS, Pitch, DIVISIONS, TYPE_BEAMS, Direction, Event, Measure, Part, Score
+from .model import TYPE_QUARTERS, Pitch, DIVISIONS, TYPE_BEAMS, Direction, Event, Measure, Part, Score, attributes_once, is_free
 
 MXL_DYNAMICS = {"p", "pp", "ppp", "pppp", "ppppp", "pppppp", "f", "ff", "fff", "ffff", "fffff", "ffffff",
                 "mp", "mf", "sf", "sfp", "sfpp", "fp", "rf", "rfz", "sfz", "sffz", "fz", "n", "pf", "sfzp"}
@@ -77,6 +76,16 @@ def _direction_xml1(dr: Direction, with_ids: bool) -> str:
             f"<voice>{dr.voice}</voice>{sound}</direction>")
 
 
+def _in_voice(dr: Direction, voice: int) -> Direction:
+    """The marking with the number of the voice it is written in. With another number (marking moved to a
+    note of the other voice by the second reading), Verovio puts all voices in a single layer: 2nd voice
+    shown after the 1st instead of under it."""
+    if dr.voice == voice:
+        return dr
+    import dataclasses
+    return dataclasses.replace(dr, voice=voice)
+
+
 _SUB_RX = re.compile(r"^\s*(?:(sub(?:ito)?\.?)\s+(\w+)|(\w+)\s+(sub(?:ito)?\.?))\s*$", re.I)
 
 
@@ -118,9 +127,6 @@ def export_divisions(score: Score) -> int:
     (tuplets of 5, 7, 9…: 1/10 of a quarter note was 4.8 divisions, rounded to 5; Dorico then
     recomputed the barlines: extra barline and time signature)."""
     import math
-    import os
-    if os.environ.get("PS_NOEXACTDIV"):
-        return DIVISIONS
     d = DIVISIONS
     for p in score.parts:
         for m in p.measures:
@@ -205,7 +211,7 @@ def _tuplet_marks(events: list[Event]) -> dict[str, str]:
     """Finds the start and end of each tuplet group.
 
     A group ends: at a group start marked in the editor; when its duration reaches `actual`
-    times the note value of its first note; or, earlier, when it is exactly `actual` times
+    times the value counted (tuplet_base, otherwise that of its first note); or, without tuplet_base, earlier, when it is exactly `actual` times
     one of the note values of the passage and the beaming changes (quarter-eighth followed by
     three beamed eighths: two triplets, not a quarter-note triplet)."""
     from .model import TYPE_QUARTERS
@@ -218,7 +224,8 @@ def _tuplet_marks(events: list[Event]) -> dict[str, str]:
             i += 1
             continue
         actual, normal = e.tuplet
-        span = TYPE_QUARTERS.get(e.duration_type, Fraction(1)) * actual  # "non-tupletised" duration
+        base = e.tuplet_base
+        span = TYPE_QUARTERS.get(base or e.duration_type, Fraction(1)) * actual  # "non-tupletised" duration
         k = i
         while k < n and events[k].tuplet == e.tuplet:
             k += 1
@@ -233,7 +240,7 @@ def _tuplet_marks(events: list[Event]) -> dict[str, str]:
             j += 1
             if acc >= span:
                 break
-            if j < k and acc in exact and (events[j - 1].beam_group or None) != (events[j].beam_group or None):
+            if j < k and not base and acc in exact and (events[j - 1].beam_group or None) != (events[j].beam_group or None):
                 break
         marks[events[i].id] = "start"
         marks[events[j - 1].id] = "stop" if j - 1 != i else "single"
@@ -262,8 +269,9 @@ def _clef_xml(c, number: int = 0) -> str:
 
 def _attributes_xml(m: Measure, first: bool, multi: int = 0, part: Part = None, style: str = "",
                     staff_clefs: list = None, hide_time: bool = False, staff_shown: list = None,
-                    transpose: tuple | None = None) -> str:
-    """staff_clefs: multi-staff instrument, clef of each staff (None: unchanged);
+                    transpose: tuple | None = None, free_as: tuple | None = None) -> str:
+    """free_as: free time signature, ordinary one that lasts as long as this measure.
+    staff_clefs: multi-staff instrument, clef of each staff (None: unchanged);
     staff_shown: [(staff no. or 0, shown?)] — staff hidden or shown again from this system
     on (full score: staff absent from the original)."""
     parts = []
@@ -272,10 +280,14 @@ def _attributes_xml(m: Measure, first: bool, multi: int = 0, part: Part = None, 
     if m.key is not None or first:
         parts.append(f"<key><fifths>{m.key or 0}</fifths></key>")
     if m.time is not None or first:
-        beats, bt = m.time or (4, 4)
+        time = m.time or (4, 4)
         # excerpt (displayed page): time signature in force, but not rewritten at the top of the page
         hide = ' print-object="no"' if hide_time else ""
-        parts.append(f"<time{hide}><beats>{beats}</beats><beat-type>{bt}</beat-type></time>")
+        # (free, score to display: "C" with the length of the measure, drawn as "X" by verovio_worker.svg_page)
+        sym = ""
+        if is_free(time):
+            sym, time = ' symbol="common"', free_as or (4, 4)
+        parts.append(f"<time{hide}{sym}><beats>{time[0]}</beats><beat-type>{time[1]}</beat-type></time>")
     if staff_clefs is not None:
         from .model import Clef
         if first:
@@ -320,8 +332,8 @@ def staff_visibility(score: Score, first: int = 0, last: int | None = None) -> d
         return {}
     n = len(parts[0].measures)
     last = n - 1 if last is None else min(last, n - 1)
-    ms = parts[0].measures
-    starts = [0] + [i for i, m in enumerate(ms) if i and (m.new_system or m.new_page)]
+    from .system_align import break_columns
+    starts = [0] + sorted(i for i in break_columns(score) if i < n)
     systems = [(a, (starts[k + 1] - 1) if k + 1 < len(starts) else n - 1) for k, a in enumerate(starts)]
     systems = [(max(a, first), b) for a, b in systems if b >= first and a <= last]
     read = [p for p in parts if any(m.bbox is not None for m in p.measures)]
@@ -357,7 +369,7 @@ def _event_xml(e: Event, beams, tuplet_mark, measure_q: Fraction, with_ids: bool
     for k, n in enumerate(heads):
         nid = (n.id if n is not None else e.id)
         attr = f' id="{nid}"' if with_ids else ""
-        x = [f"<note{attr}>"]
+        x = [f"<note{attr}{' print-object=\"no\"' if (e.is_rest and getattr(e, 'hidden', False)) else ''}>"]
         if e.grace:
             x.append('<grace slash="yes"/>' if e.grace_slash else "<grace/>")
         if e.cue and not e.grace:
@@ -384,8 +396,11 @@ def _event_xml(e: Event, beams, tuplet_mark, measure_q: Fraction, with_ids: bool
             x.append(f"<accidental>{n.accidental}</accidental>")
         if e.tuplet:
             a, nn = e.tuplet
+            # value counted by the ratio, when the note has another one
+            unit = f"<normal-type>{e.tuplet_base}</normal-type>" \
+                if e.tuplet_base and e.tuplet_base != e.duration_type else ""
             x.append(f"<time-modification><actual-notes>{a}</actual-notes>"
-                     f"<normal-notes>{nn}</normal-notes></time-modification>")
+                     f"<normal-notes>{nn}</normal-notes>{unit}</time-modification>")
         if n is not None and e.stem:
             x.append(f"<stem>{e.stem}</stem>")
         if n is not None and e.notehead:
@@ -561,6 +576,26 @@ def _balanced_gliss(part: Part, measures=None) -> None:
                 e._xg_stop = seq[i - 1]._xg_start
 
 
+def _hidden_time(q: Fraction) -> tuple:
+    """Time signature that lasts q quarter notes (free measure: written hidden in an exported file)."""
+    for bt in (4, 8, 16, 32, 64):
+        if (q * bt / 4).denominator == 1:
+            return int(q * bt / 4), bt
+    return max(1, round(q * 16)), 64
+
+
+def _free_time(score: Score, part: Part, mi: int, first_index: int):
+    """Exported file, measure with a free time signature: the hidden time signature to write there (the "X" is
+    not known by every software), () if the one before still holds; None: ordinary measure."""
+    if not is_free(score.attributes_at(part, mi)[2]):
+        return None
+    t = _hidden_time(score.expected_quarters(part, mi))
+    if mi > first_index and is_free(score.attributes_at(part, mi - 1)[2]) \
+            and _hidden_time(score.expected_quarters(part, mi - 1)) == t:
+        return ()
+    return t
+
+
 def _measure_at(score: Score, part: Part, mi: int, first_index: int) -> Measure:
     m = part.measures[mi]
     if mi == first_index and mi > 0:
@@ -581,7 +616,7 @@ def measure_xml(score: Score, part: Part, mi: int, with_ids: bool = True, layout
         slur_state = {}
     m = _measure_at(score, part, mi, first_index)
     mq = score.expected_quarters(part, mi)
-    if m.number == "0" and not os.environ.get("PS_NOPICKUPREST"):
+    if m.number == "0":
         pq = _pickup_q(score, mi)
         if pq is not None:
             mq = pq   # pickup: whole-measure rest with the duration of the pickup
@@ -594,8 +629,7 @@ def measure_xml(score: Score, part: Part, mi: int, with_ids: bool = True, layout
             # new page: marked during reading or, failing that, deduced from the measure box (on another page
             # of the original than the previously read measure); single part only
             np_ = m.new_page
-            if not np_ and m.bbox is not None and getattr(score, "kind", "") == "part" \
-                    and not os.environ.get("PS_NOPAGEFROMBOX"):
+            if not np_ and m.bbox is not None and getattr(score, "kind", "") == "part":
                 pv = next((part.measures[j] for j in range(min(mi, len(part.measures)) - 1, -1, -1)
                            if part.measures[j].bbox is not None), None)
                 np_ = pv is not None and pv.bbox.page != m.bbox.page
@@ -619,11 +653,19 @@ def measure_xml(score: Score, part: Part, mi: int, with_ids: bool = True, layout
         tone_change = bool(part.measures[mi].tone) and mi > first_index and _T.has_changes(part)
         if _T.has_changes(part) and (mi == first_index or tone_change):
             tr = _T.transposition_at(part, mi)
+        free = _free_time(score, part, mi, first_index) if not with_ids else None
+        if free is not None:
+            import copy as _copy
+            m = _copy.copy(m)
+            m.time = free or None
         out.append(_attributes_xml(m, mi == first_index, span, part, _repeat_style(part, mi, first_index),
                                    staff_clefs=clefs, staff_shown=shown,
-                                   hide_time=0 < mi == first_index and part.measures[mi].time is None,
-                                   transpose=tr if (tone_change or (mi == first_index and tr is not None)) else None))
-        if tone_change:
+                                   hide_time=bool(free) or 0 < mi == first_index and part.measures[mi].time is None,
+                                   transpose=tr if (tone_change or (mi == first_index and tr is not None)) else None,
+                                   free_as=_hidden_time(score.expected_quarters(part, mi))
+                                   if is_free(m.time) else None))
+        # (display: also when the excerpt engraved starts at this measure)
+        if tone_change or (with_ids and mi > 0 and part.measures[mi].tone):
             # change of key of the instrument: indication above the staff, and instrument change (MusicXML 4.0)
             t = _T.tone_at(part, mi)
             out.append(f'<direction placement="above"><direction-type><words>{escape(_T.change_text(t, "fr" if with_ids else EXPORT_OPTIONS.get("names", "fr")))}'
@@ -637,16 +679,24 @@ def measure_xml(score: Score, part: Part, mi: int, with_ids: bool = True, layout
         if getattr(dr, "_x_skip", False):
             continue
         if dr.event_id in ev_ids:
-            (dirs_after if dr.after else dirs_before).setdefault(dr.event_id, []).append(dr)
+            after_ = dr.after
+            if after_ and dr.kind == "wedge" and dr.value in ("crescendo", "diminuendo"):
+                # hairpin start placed after a note (read under a held note, projects read before the rule):
+                # written before it, otherwise the hairpin starts at the end of the note — often at the same
+                # place as its end — and is not drawn
+                after_ = False
+            (dirs_after if after_ else dirs_before).setdefault(dr.event_id, []).append(dr)
+        elif dr.after and voices and m.voice_events(voices[0]) and not (
+                dr.kind == "wedge" and dr.value in ("crescendo", "diminuendo")):
+            # end of a hairpin (or marking) placed after the last note, without its note: end of the measure
+            # (written at the start, the hairpin had no length and was not drawn)
+            dirs_after.setdefault(m.voice_events(voices[0])[-1].id, []).append(dr)
         else:
             # written at the start of the measure, before the notes of the 1st voice: it carries that voice
             # number (another voice makes Verovio put all voices in a single layer: 2nd voice shifted after
             # the 1st)
-            if voices and dr.voice != voices[0]:
-                import dataclasses as _dc
-                dr = _dc.replace(dr, voice=voices[0])
-            out.append(_direction_xml(dr, with_ids))
-    if not m.events and frame != "body" and not os.environ.get("PS_NOEMPTYREST"):
+            out.append(_direction_xml(_in_voice(dr, voices[0]) if voices else dr, with_ids))
+    if not m.events and frame != "body":
         # empty measure (all its notes erased): whole-measure rest, otherwise the measure has no duration and
         # software shifts the rest of the part
         out.append(f'<note><rest measure="yes"/><duration>{_dur(mq)}</duration><voice>1</voice></note>')
@@ -669,13 +719,13 @@ def measure_xml(score: Score, part: Part, mi: int, with_ids: bool = True, layout
                 if free is not None:
                     st.append(free)
                     marks.append(("start", free))
-            out.extend(_direction_xml(dr, with_ids) for dr in dirs_before.get(e.id, []))
+            out.extend(_direction_xml(_in_voice(dr, v), with_ids) for dr in dirs_before.get(e.id, []))
             if getattr(e, "clef", None) is not None and not any(
                     getattr(o, "clef", None) is not None for o in m.events if o.voice in voices[:vi]):
                 # clef change in the middle of the measure
                 out.append(f"<attributes>{_clef_xml(e.clef, _STAFF[0])}</attributes>")
             out.extend(_event_xml(e, beams, tmarks.get(e.id), mq, with_ids, marks))
-            out.extend(_direction_xml(dr, with_ids) for dr in dirs_after.get(e.id, []))
+            out.extend(_direction_xml(_in_voice(dr, v), with_ids) for dr in dirs_after.get(e.id, []))
     if frame == "full":
         out.append(_right_barline(m, open_ending_at(part, mi) if m.ending_end else ""))
         out.append("</measure>")
@@ -807,6 +857,9 @@ def directions_in_export_order(m: Measure) -> list[Direction]:
             continue
         if dr.event_id in ev_ids:
             (after if dr.after else before).setdefault(dr.event_id, []).append(dr)
+        elif dr.after and m.voices() and m.voice_events(m.voices()[0]) and not (
+                dr.kind == "wedge" and dr.value in ("crescendo", "diminuendo")):
+            after.setdefault(m.voice_events(m.voices()[0])[-1].id, []).append(dr)   # (as in the export)
         else:
             out.append(dr)
     for v in m.voices():
@@ -829,8 +882,9 @@ def to_musicxml(score: Score, with_ids: bool = True, layout: bool = True, credit
     _MOVEMENT[0] = movement
     _DIV[0] = export_divisions(score)
     from .model import attributes_memo
+    from .tones import changes_memo
     try:
-        with attributes_memo():   # read-only export: clefs / key signatures computed once per part
+        with attributes_memo(), changes_memo():   # read-only export: clefs / key signatures computed once per part
             return _to_musicxml(score, with_ids, layout, credits, measures, merge_staves)
     finally:
         _MOVEMENT[0] = None
@@ -902,6 +956,19 @@ def _to_musicxml(score: Score, with_ids: bool, layout: bool, credits: bool, meas
         name = custom or (_staves_name(score, k, merged[k]) if k in merged else p.full_name())
         if not with_ids and not custom:
             name = _export_name(name)   # export: language chosen for the instrument names (not a custom label)
+        elif with_ids and not custom:
+            from .i18n import tr as _tr
+            name = _tr(name)   # display in PartiScan: names in the interface language, as in the panels
+            if k not in merged:
+                # key of the instrument after its name ("Trompette en si♭ 1"): the transposition read is seen
+                from .i18n_instruments import ui_key
+                from .tones import keys_shown
+                kys = keys_shown(p)
+                if kys:
+                    # several keys in the piece (natural horn in E♭ then in G): all of them
+                    name = _tr(p.name) + " " + _tr("en #").replace("#", " / ".join(ui_key(x) for x in kys))
+                    if p.number:
+                        name += " " + p.number
         # display in PartiScan (ids): name on all systems, to see it and right-click it (reassignment) even
         # without an abbreviation (full score only: a separate part has its name on the first system only)
         conductor = getattr(score, "kind", "") == "score" and len(score.parts) > 1
@@ -967,7 +1034,17 @@ def _export_name(name: str) -> str:
     if lang == "fr" or not name:
         return name
     from .i18n_instruments import translate
-    return translate(name, lang) or name
+    t = translate(name, lang)
+    if t:
+        return t
+    # extra staff of an instrument ("Harpe portée 2", "Contrebasse div. 2"): root translated
+    import re as _re
+    m = _re.match(r"^(.+) (portée|div\.) (\d+)$", name)
+    if m:
+        root = translate(m.group(1), lang) or m.group(1)
+        word = {"en": "staff", "de": "Zeile", "es": "pentagrama"}.get(lang, "") if m.group(2) == "portée" else "div."
+        return f"{root} {word} {m.group(3)}"
+    return name
 
 
 def set_export_options(pad: bool, trim: bool, staves: bool = True, hide: bool = True) -> None:
@@ -1111,11 +1188,20 @@ def drop_restated_attributes(score: Score) -> None:
 
 def prepare_export(score: Score) -> Score:
     """Score as it is written in the file (export options applied)."""
-    import copy
-    sc = copy.deepcopy(score)
+    from .editing import clone
+    from .shared_staves import expanded
+    sc = clone(expanded(score))   # instruments grouped on one staff: each one has its measures
+    sc.freeze_free()   # (parts written one by one: length of the free measures of the full score)
     from .tones import clear_percussion_keys
     clear_percussion_keys(sc)      # never a key signature under a percussion clef
     drop_restated_attributes(sc)   # never the same clef / key signature written twice
+    _written_measures(sc)
+    return sc
+
+
+@attributes_once
+def _written_measures(sc: Score) -> None:
+    """Content of the measures as it is written in the file (their clefs, key and time signatures do not change)."""
     from .conductor_rules import unify_barlines
     unify_barlines(sc)  # same barlines on all staves
     from .slurs import clean_slurs
@@ -1137,10 +1223,8 @@ def prepare_export(score: Score) -> Score:
                 beam_graces(m)  # consecutive grace notes
     except Exception:  # noqa: BLE001
         pass
-    if not (EXPORT_OPTIONS["pad"] or EXPORT_OPTIONS["trim"]):
-        return sc
-    regularize_measures(sc, EXPORT_OPTIONS["pad"], EXPORT_OPTIONS["trim"])
-    return sc
+    if EXPORT_OPTIONS["pad"] or EXPORT_OPTIONS["trim"]:
+        regularize_measures(sc, EXPORT_OPTIONS["pad"], EXPORT_OPTIONS["trim"])
 
 
 def export_xml(score: Score, measures: range | None = None, movement: tuple | None = None,

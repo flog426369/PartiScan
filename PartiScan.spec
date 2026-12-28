@@ -2,7 +2,7 @@
 from PyInstaller.utils.hooks import collect_dynamic_libs
 from PyInstaller.utils.hooks import collect_all
 
-datas = [('partiscan/omr/symbols_model.npz', 'partiscan/omr'), ('partiscan/omr/expressions_model.npz', 'partiscan/omr'), ('partiscan/omr/restore_model.onnx', 'partiscan/omr'), ('partiscan/omr/symbols_net.onnx', 'partiscan/omr'), ('partiscan/gui/icon.png', 'partiscan/gui'), ('partiscan/manual', 'partiscan/manual')]
+datas = [('partiscan/omr/symbols_model.npz', 'partiscan/omr'), ('partiscan/omr/expressions_model.npz', 'partiscan/omr'), ('partiscan/omr/time_digits.npz', 'partiscan/omr'), ('partiscan/omr/key_signs.npz', 'partiscan/omr'), ('partiscan/omr/restore_model.onnx', 'partiscan/omr'), ('partiscan/omr/symbols_net.onnx', 'partiscan/omr'), ('partiscan/gui/icon*.png', 'partiscan/gui'), ('partiscan/manual', 'partiscan/manual')]
 binaries = []
 hiddenimports = ['PySide6.QtSvg']
 binaries += collect_dynamic_libs('onnxruntime')

@@ -272,9 +272,8 @@ class PassageOps:
         loc = self.current()
         if not clip or not loc:
             return False
-        import os as _os
         dest = self.selected_measures()
-        if len(dest) > 1 and not _os.environ.get("PS_NOPASTEFILL"):
+        if len(dest) > 1:
             # several measures selected (like Dorico): the copied passage is repeated to fill the whole
             # selection
             return self._paste_fill(clip, dest)

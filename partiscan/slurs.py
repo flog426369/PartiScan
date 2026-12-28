@@ -8,7 +8,6 @@ Slurs are followed voice by voice, in measure order.
 """
 from __future__ import annotations
 
-import os
 from fractions import Fraction
 
 MAX_MEASURES = 8
@@ -18,8 +17,6 @@ LONG_REST = Fraction(1)  # quarter rest or longer
 def clean_slurs(score) -> int:
     """Applies the rules (phrasing slurs and ties); returns the number of slurs changed or
     removed."""
-    if os.environ.get("PS_NOSLURRULES"):
-        return 0
     n = clean_ties(score)
     for part in score.parts:
         voices = sorted({e.voice for m in part.measures for e in m.events})

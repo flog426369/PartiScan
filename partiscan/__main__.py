@@ -12,6 +12,9 @@ import traceback
 import sys
 
 
+_OWN_ENV = set()   # variables of the environment set here: not handed down to a restart
+
+
 def convert(inputs, output, verbose=True):
     from .musicxml_export import save_musicxml
     from .project import Project
@@ -53,7 +56,7 @@ def main(argv=None):
     try:
         from . import crashdump as _CD
         from .crashlog import log_dir as _ld
-        if mode != "logiciel" and not os.environ.get("PS_NOAUTOSOFT") and _CD.previous_gpu_crash(_ld()):
+        if mode != "logiciel" and _CD.previous_gpu_crash(_ld()):
             mode = "logiciel"
             QSettings("PartiScan", "PartiScan").setValue("score_render", "logiciel")
             os.environ["PS_AUTOSOFT"] = "1"
@@ -63,6 +66,7 @@ def main(argv=None):
              "logiciel": "--disable-gpu --disable-gpu-compositing"}.get(mode, "--disable-gpu-rasterization")
     if flags and "QTWEBENGINE_CHROMIUM_FLAGS" not in os.environ:
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = flags
+        _OWN_ENV.add("QTWEBENGINE_CHROMIUM_FLAGS")
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
     from . import debug_mode
@@ -122,7 +126,7 @@ def main(argv=None):
                                 "Aide ▸ Journaux et rapports de plantage pour retrouver les rapports."
                                 + ("\n\nL'arrêt venait de l'affichage de la partition par la carte graphique "
                                    "(pilote). Le rendu logiciel est maintenant activé ; il peut être changé dans "
-                                   "Affichage ▸ Rendu de la partition." if os.environ.get("PS_AUTOSOFT") else ""))
+                                   "Préférences ▸ Apparence ▸ Rendu de la partition." if os.environ.get("PS_AUTOSOFT") else ""))
     if args.fichiers:
         first = args.fichiers[0]
         if first.lower().endswith(".psproj"):
@@ -137,14 +141,15 @@ def main(argv=None):
 def _stop_executors() -> None:
     """Computation threads and processes still open (parallel reading, page preparation,
     chunked engraving, background detection): stopped without waiting."""
-    import gc
     from concurrent.futures import Executor, ProcessPoolExecutor
+
+    from .collection import all_objects
     try:
         from . import parallel_read
         parallel_read.shutdown_pool()
     except Exception:  # noqa: BLE001
         pass
-    for ex in [o for o in gc.get_objects() if isinstance(o, Executor)]:
+    for ex in [o for o in all_objects() if isinstance(o, Executor)]:
         try:
             # (processes recorded before shutdown, which forgets the list)
             procs = list((getattr(ex, "_processes", None) or {}).values()) \
@@ -178,11 +183,53 @@ def _note_startup(lang_setting: str, errors: list) -> None:
         pass
 
 
+def restart_command(path=None) -> list:
+    """Command that starts PartiScan again as it was started, with the project instead of the files given then."""
+    start = sys.argv[0] if sys.argv else ""
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable]
+    elif os.path.basename(start) == "run_partiscan.py" and os.path.exists(start):
+        cmd = [sys.executable, os.path.abspath(start)]
+    else:
+        cmd = [sys.executable, "-m", "partiscan"]
+    return cmd + ([path] if path else [])
+
+
+def relaunch(path=None) -> None:
+    """New process, independent of this one (settings already written)."""
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if k not in _OWN_ENV and k != "PS_AUTOSOFT"}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"   # packaged application: a new instance, not a child of this one
+    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if not getattr(sys, "frozen", False):   # the package is found from any folder
+        env["PYTHONPATH"] = os.pathsep.join([root] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p])
+    subprocess.Popen(restart_command(path), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, close_fds=True, **kw)
+
+
+def _leave(code: int) -> None:
+    """Immediate end of the process. On Windows, os._exit still runs the end code of every loaded library:
+    PySide6 crashed there at each closing (minidump written), and sometimes the process stayed for good, without a
+    window, keeping its memory. TerminateProcess runs none of it; everything is already saved."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32")
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+            k32.TerminateProcess(k32.GetCurrentProcess(), code & 0xFFFFFFFF)
+        except Exception:  # noqa: BLE001
+            pass
+    os._exit(code)
+
+
 def _finish(code: int, w, crashlog) -> None:
     """End of the interface. Letting Python destroy the Qt objects itself (windows, web engine,
     computation threads) in an arbitrary order sometimes made PartiScan crash when quitting
     (access violation in Qt6Core, minidumps of December 2026). The settings are saved, the
-    tasks stopped, then the process exits directly (os._exit), without this destruction
+    tasks stopped, then the process exits directly (_leave), without this destruction
     phase. PS_NORMALEXIT=1 restores Python's usual exit."""
     try:
         crashlog.log("fermeture : enregistrement des réglages et arrêt des tâches")
@@ -197,6 +244,11 @@ def _finish(code: int, w, crashlog) -> None:
     except Exception:  # noqa: BLE001
         pass
     crashlog.shutdown()
+    if getattr(w, "restart_wanted", False):
+        try:
+            relaunch(getattr(w, "restart_path", None))
+        except Exception:  # noqa: BLE001 — closed anyway: PartiScan is started again by hand
+            traceback.print_exc()
     if os.environ.get("PS_NORMALEXIT"):
         return
     try:
@@ -207,7 +259,7 @@ def _finish(code: int, w, crashlog) -> None:
                 f.flush()
     except Exception:  # noqa: BLE001
         pass
-    os._exit(int(code or 0))
+    _leave(int(code or 0))
 
 
 if __name__ == "__main__":

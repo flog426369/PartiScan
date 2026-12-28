@@ -278,7 +278,10 @@ def parse_musicxml(text: str) -> Score:
                     if k is not None:
                         m.key = int(k.text)
                     t = child.find("time")
-                    if t is not None and t.findtext("beats"):
+                    if t is not None and t.find("senza-misura") is not None:
+                        from .model import FREE_TIME
+                        m.time = FREE_TIME
+                    elif t is not None and t.findtext("beats"):
                         try:
                             m.time = (int(t.findtext("beats").split("+")[0]), int(t.findtext("beat-type")))
                         except ValueError:
@@ -338,6 +341,16 @@ def parse_musicxml(text: str) -> Score:
                         # gap in a started voice (<forward>, HOMR): rests
                         if voice in vend and pos > vend[voice]:
                             gap_rests(voice, pos - vend[voice])
+                        elif vend and voice not in vend and pos > 0:
+                            # voice that starts later than the others: hidden rests before it (and before
+                            # its grace notes), otherwise it would go back to the start of the measure
+                            k0 = len(m.events)
+                            lead = [x for x in m.events if x.voice == voice]   # grace notes only
+                            gap_rests(voice, pos)
+                            for x in m.events[k0:]:
+                                x.hidden = True
+                            if lead and len(m.events) > k0:
+                                m.events[:] = [x for x in m.events if not any(x is y for y in lead)] + lead
                         pos += Fraction(int(float(child.findtext("duration", "0") or 0)), divisions)
                         vend[voice] = pos
                     is_chord = child.find("chord") is not None
@@ -383,6 +396,8 @@ def parse_musicxml(text: str) -> Score:
                             q = dur * (Fraction(tuplet[0], tuplet[1]) if tuplet else 1)
                             ev.duration_type, ev.dots = _type_from_duration(q)
                         ev.tuplet = tuplet
+                        if tuplet:
+                            ev.tuplet_base = tm.findtext("normal-type") or ""
                         if tuplet and any(t.get("type") == "start" for t in child.findall("notations/tuplet")):
                             ev.tuplet_start = True
                         if rest is not None and (rest.get("measure") == "yes" or not ntype):

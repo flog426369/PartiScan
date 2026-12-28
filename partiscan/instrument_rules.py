@@ -17,7 +17,6 @@ OBJECTS = [
     ("gliss", "Glissandos"),
     ("ornaments", "Ornements baroques (mordants, pralltriller)"),
 ]
-OBJECT_LABELS = dict(OBJECTS)
 ALL = {k for k, _ in OBJECTS}
 OFF_BY_DEFAULT = {"ornaments"}  # rare (baroque music): often false positives
 UNKNOWN = "(instrument non identifié)"
@@ -103,7 +102,6 @@ def _unpair_voice_measure(m, expected) -> int:
     """Two-note tremolo on a voice (impossible: a singer does not alternate two notes): it is
     a beam read as tremolo strokes. The pair is removed; when the measure no longer adds up and
     its notes are all of a uniform value that fills it, they get that value and one beam."""
-    import os
     from fractions import Fraction
     paired = [e for e in m.events if e.tremolo_pair]
     if not paired:
@@ -112,7 +110,7 @@ def _unpair_voice_measure(m, expected) -> int:
         e.tremolo, e.tremolo_pair = 0, ""
         if e.tuplet == (2, 1):
             e.tuplet = None
-    if expected and not os.environ.get("PS_NOVOICEUNPAIR"):
+    if expected:
         for v in sorted({e.voice for e in m.events}):
             seq = [e for e in m.events if e.voice == v and not e.grace]
             if not any(e in paired for e in seq):

@@ -18,11 +18,14 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 import tempfile
 from fractions import Fraction
 from typing import Callable, Optional
 
 import numpy as np
+
+from . import silent_tuplets, two_voices
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENABLED = [True]
@@ -32,6 +35,7 @@ ONLY = [False]  # experiment: all measures read by HOMR (to compare the two read
 # PartiScan only gives the staves, the measure frames on the original and the markings (dynamics,
 # texts). On a full score, the engine works as HOMR/PS.
 PURE = [False]
+CANCEL = [None]  # function () -> bool: reading stopped by the user, the lines not started yet are given up
 _inference = [None, None]  # (Staff2Score, erreur)
 
 
@@ -62,7 +66,7 @@ def pure_for(score) -> bool:
     the parts of a full score + parts project, which only serve to check the full score)."""
     kind = str(getattr(score, "kind", "") or "")
     return bool(PURE[0] and ONLY[0] and (kind == "part" or (not kind and len(score.parts) == 1))
-                and not getattr(score, "_no_pure", False) and not os.environ.get("PS_NOHOMRPURE"))
+                and not getattr(score, "_no_pure", False))
 
 
 def available(force: bool = False) -> bool:
@@ -117,11 +121,9 @@ def homr_workers(n_lines: int = 10 ** 6) -> int:
         except ValueError:
             pass
     cores = os.cpu_count() or 2
-    if BOOST[0] and not os.environ.get("PS_NOHOMRBOOST"):
+    if BOOST[0]:
         # no more pages to read at the same time (last batch): the reading cores serve the HOMR readers
         return max(1, min(n_lines, 8, cores // 2 if cores >= 8 else 1))
-    if os.environ.get("PS_HOMR4"):
-        return max(1, min(n_lines, 4, cores // 4 if cores >= 8 else 1))
     # HOMR writes a line symbol by symbol (small successive computations, which only use part of a core): more
     # lines read at the same time, one thread each
     return max(1, min(n_lines, 6, (3 * cores) // 8 if cores >= 8 else 1))
@@ -188,10 +190,19 @@ def _predict(canvas):
         _free.put(model)
 
 
+def _stop_if_cancelled() -> None:
+    c = CANCEL[0]
+    if c is not None and c():
+        from ..page_progress import Cancelled
+        raise Cancelled()
+
+
 def _run_job(job):
-    """job: ("line" | "grand", image of the line) → read measures."""
-    kind, img = job
-    return _read_grand(img) if kind == "grand" else _read_line(img)
+    """job: ("line", image of the line) → read measures; ("grand", image of two staves) → symbols."""
+    _stop_if_cancelled()
+    if job[0] == "grand":
+        return _predict(_canvas(job[1]))
+    return _read_line(job[1])
 
 
 def _predict_all(jobs: dict, progress=None, msg="", on_done=None, page_of=None) -> dict:
@@ -217,6 +228,7 @@ def _predict_all(jobs: dict, progress=None, msg="", on_done=None, page_of=None) 
                 out[n] = _run_job(job)
             except Exception:  # noqa: BLE001 — an unreadable line does not stop the reading
                 out[n] = None
+            _stop_if_cancelled()
             _done(n)
         return out
     from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -236,6 +248,7 @@ def _predict_all(jobs: dict, progress=None, msg="", on_done=None, page_of=None) 
             _done(futs[f])
             if progress:
                 progress(done, len(jobs), msg)
+    _stop_if_cancelled()
     return out
 
 
@@ -276,8 +289,24 @@ def _job_order(jobs: dict, page_of=None) -> list:
 MAX_H, MAX_W = 256, 1280
 
 
+PALE_INK = 68              # median grey of the ink from which a line is a pale scan
+WHITE_PAPER = 250          # median grey of its paper: on a grainy one, more contrast breaks the thin lines
+PALE_LEVELS = (110, 190)   # greys that become black and white on a pale scan
+_PALE_LUT = np.clip((np.arange(256) - PALE_LEVELS[0]) * 255.0 / (PALE_LEVELS[1] - PALE_LEVELS[0]), 0, 255).astype(np.uint8)
+
+
+def _is_pale(img: np.ndarray) -> bool:
+    """Grey scan whose ink is not black: HOMR takes the grey heads of the quarter notes for half notes."""
+    import cv2
+    level, _ = cv2.threshold(img, 0, 255, cv2.THRESH_OTSU)
+    ink = img[img <= level]
+    if not ink.size or ink.size == img.size:
+        return False
+    return float(np.median(ink)) >= PALE_INK and float(np.median(img[img > level])) >= WHITE_PAPER
+
+
 def _canvas(img: np.ndarray) -> np.ndarray:
-    """Staff rescaled into the reader's frame (256 x 1280), aligned left."""
+    """Staff rescaled into the reader's frame (256 x 1280), aligned left; ink made black on a pale scan."""
     import cv2
     h, w = img.shape[:2]
     if h / w > MAX_H / MAX_W:
@@ -289,23 +318,24 @@ def _canvas(img: np.ndarray) -> np.ndarray:
     out = np.full((MAX_H, MAX_W), 255, np.uint8)
     y = (MAX_H - nh) // 2
     out[y:y + nh, :nw] = small
-    return out
+    return _PALE_LUT[out] if _is_pale(img) else out
 
 
-def _line_crop(gray, ms, ext, pg, staff=None):
+def _line_crop(gray, ms, ext, pg, staff=None, space=None, margin=3.5):
     """Image of a staff line (measures ms: (pi, mi, bbox)), ink of the neighbouring staves
     erased beyond the middle of the space separating them. The line starts at the start of
-    the staff: HOMR must see the clef and the key signature."""
-    d = max(4.0, sum(b.h for _, _, b in ms) / len(ms) / 4.0)
+    the staff: HOMR must see the clef and the key signature. space: staff space, when the frames
+    hold two staves."""
+    d = space or max(4.0, sum(b.h for _, _, b in ms) / len(ms) / 4.0)
     y = min(b.y for _, _, b in ms)
     h = max(b.y + b.h for _, _, b in ms) - y
     x0 = max(0, int(min(b.x for _, _, b in ms) - 3 * d))
-    if staff is not None and getattr(staff, "x0", None) is not None and not os.environ.get("PS_HOMRNOCLEF"):
+    if staff is not None and getattr(staff, "x0", None) is not None:
         sp = (staff.lines[-1] - staff.lines[0]) / 4.0 if len(getattr(staff, "lines", [])) >= 2 else d
         x0 = max(0, min(x0, int(staff.x0 - 0.5 * sp)))
     x1 = min(gray.shape[1], int(max(b.x + b.w for _, _, b in ms) + d))
-    y0 = max(0, int(y - 3.5 * d))
-    y1 = min(gray.shape[0], int(y + h + 3.5 * d))
+    y0 = max(0, int(y - margin * d))
+    y1 = min(gray.shape[0], int(y + h + margin * d))
     cy = y + h / 2
     up = [e[1] for k, e in ext.items() if k[0] == pg and (e[0] + e[1]) / 2 < cy - h / 2 and e[1] < cy]
     dn = [e[0] for k, e in ext.items() if k[0] == pg and (e[0] + e[1]) / 2 > cy + h / 2 and e[0] > cy]
@@ -346,54 +376,11 @@ def _read_line(img: np.ndarray):
     """Measures read by HOMR on a line (list of Measure), or None."""
     from .homr.transformer.vocabulary import is_upper_or_has_no_position
     syms = [s for s in _predict(_canvas(img)) if is_upper_or_has_no_position(s.position)]
-    return _syms_to_measures(syms)
-
-
-def _split_staff(syms, lower: bool):
-    """Grand staff (piano) read in one block: symbols of the upper staff (lower=False) or of the
-    lower staff (lower=True), as a single-staff sequence. Chords mixing the two staves are
-    split; symbols without a staff (barlines) go to both."""
-    import copy as _copy
-    want = "lower" if lower else "upper"
-    groups, cur, joined = [], [], False
-    for s in syms:
-        if s.rhythm == "chord":
-            joined = True
-            continue
-        if cur and not joined:
-            groups.append(cur)
-            cur = []
-        cur.append(s)
-        joined = False
-    if cur:
-        groups.append(cur)
-    out = []
-    for g in groups:
-        keep = [s for s in g if s.position in (want, ".", "", None) or (s.position not in ("upper", "lower"))]
-        keep = [s for s in keep if s.position == want or s.position not in ("upper", "lower")]
-        for k, s in enumerate(keep):
-            if k:
-                out.append(_chord_token(syms))
-            if lower and s.position == "lower":
-                s = _copy.copy(s)
-                s.position = "upper"
-            out.append(s)
-    return out
-
-
-def _chord_token(syms):
-    import copy as _copy
-    for s in syms:
-        if s.rhythm == "chord":
-            return _copy.copy(s)
-    from .homr.transformer.vocabulary import EncodedSymbol
-    return EncodedSymbol("chord")
-
-
-def _read_grand(img: np.ndarray):
-    """The two staves of a piano read together: (upper measures, lower measures)."""
-    syms = _predict(_canvas(img))
-    return _syms_to_measures(_split_staff(syms, False)), _syms_to_measures(_split_staff(syms, True))
+    measures = _syms_to_measures(syms)
+    if measures:
+        silent_tuplets.give_beams(measures, syms)
+        two_voices.keep_symbols(measures, syms)
+    return measures
 
 
 # ---------------------------------------------------------------- positions on the page
@@ -416,8 +403,6 @@ def _give_positions(m, old_events, new_events) -> None:
     nature and time), otherwise a position deduced from its placed neighbours, at the height
     of the note on the staff — so that the original (top area) follows the selection and the
     frames fall on the notes."""
-    if os.environ.get("PS_HOMROLDPOS"):
-        return _give_positions_old(m, old_events, new_events)
     import copy as _copy
     from ..model import BBox
     mb = m.bbox
@@ -452,6 +437,10 @@ def _give_positions(m, old_events, new_events) -> None:
             if a is None or b is None:
                 return -1.0
             dd = abs(a - shift - b)
+            if dd and len(eo.notes) > 1:
+                # chord of the PartiScan reading that gathered the notes of two voices (same stem
+                # place): the note may be any of them
+                dd = min(abs(a - shift - n_.pitch.diatonic()) for n_ in eo.notes)
             if dd == 0:
                 sc += 2.0
             elif dd == 1:
@@ -524,6 +513,7 @@ def _give_positions(m, old_events, new_events) -> None:
         src = pos.get(id(e))
         if src is not None:
             e.bbox = _copy.copy(src.bbox)
+            e._src = src   # (beams: those of the PartiScan note it stands for)
             for n_ in e.notes:
                 twin = next((o for o in src.notes if o.bbox is not None
                              and o.pitch.diatonic() == n_.pitch.diatonic() - shift), None)
@@ -570,8 +560,6 @@ def _give_positions(m, old_events, new_events) -> None:
 def _give_lyrics(m, old_events, new_events) -> None:
     """HOMR does not read lyrics: each syllable read by PartiScan goes to the closest HOMR note on
     the page (same x, within one staff space), if it is free."""
-    if os.environ.get("PS_NOHOMRLYRICS"):
-        return
     d = (m.bbox.h / 8.0) if m.bbox is not None else 20.0
     news = [e for e in new_events if not e.is_rest and not e.grace and e.bbox is not None]
     taken = set()
@@ -586,44 +574,6 @@ def _give_lyrics(m, old_events, new_events) -> None:
         if not best.lyrics:
             best.lyrics = list(o.lyrics)
         taken.add(id(best))
-
-
-def _give_positions_old(m, old_events, new_events) -> None:
-    """The notes read by HOMR have no position on the page: they take that of the PartiScan note
-    falling at the same time in the measure, otherwise a position interpolated over the
-    measure — so that the original (top area) follows the selection."""
-    import copy as _copy
-    from ..model import BBox
-    olds = [(t, e) for t, e in _onsets(old_events) if e.bbox is not None]
-    news = _onsets(new_events)
-    mb = m.bbox
-    pts = sorted({(float(t), e.bbox.x + e.bbox.w / 2) for t, e in olds})
-    tot = float(sum(e.quarters() for e in new_events if e.voice == (new_events[0].voice if new_events else 1)
-                    and not e.grace)) or 4.0
-    d = (mb.h / 4.0) if mb is not None else 20.0
-    for t, e in news:
-        same = [o for to, o in olds if to == t]
-        if same:
-            src = min(same, key=lambda o: (o.is_rest != e.is_rest, o.voice != e.voice))
-            e.bbox = _copy.copy(src.bbox)
-            if len(e.notes) == 1 and len(src.notes) == 1 and src.notes[0].bbox is not None \
-                    and src.notes[0].pitch.diatonic() == e.notes[0].pitch.diatonic():
-                e.notes[0].bbox = _copy.copy(src.notes[0].bbox)
-            continue
-        if mb is None:
-            continue
-        ft = float(t)
-        if len(pts) >= 2:
-            # interpolation (or extrapolation) between the neighbouring PartiScan notes
-            lo = max([p for p in pts if p[0] <= ft], default=pts[0])
-            hi = min([p for p in pts if p[0] >= ft], default=pts[-1])
-            if hi[0] == lo[0]:
-                x = lo[1]
-            else:
-                x = lo[1] + (hi[1] - lo[1]) * (ft - lo[0]) / (hi[0] - lo[0])
-        else:
-            x = mb.x + d + (mb.w - 2 * d) * ft / tot
-        e.bbox = BBox(mb.page, int(x - 0.6 * d), int(mb.y), max(1, int(1.2 * d)), int(mb.h))
 
 
 # ---------------------------------------------------------------- ligatures
@@ -657,10 +607,20 @@ def give_beams(score, part, mi, old_events, new_events) -> int:
     for t, e in news:
         if not beamable(e):
             continue
-        same = [o for to, o in olds if to == t and not o.is_rest]
-        src = min(same, key=lambda o: o.voice != e.voice) if same else None
+        src = getattr(e, "_src", None)
+        if src is None or src.is_rest or not any(src is o for _, o in olds):
+            # (the times of the PartiScan reading are wrong when its voices are not separated yet: the
+            # note matched by position, pitch and order is preferred)
+            same = [o for to, o in olds if to == t and not o.is_rest]
+            src = min(same, key=lambda o: o.voice != e.voice) if same else None
         if src is not None and src.beam_group:
             groups.setdefault((src.beam_group, e.voice), []).append(e)
+    if os.environ.get("PS_DBGGIVEBEAMS"):
+        print("GIVEBEAMS", part.name, mi, [(str(t), e.voice, [str(n_.pitch) for n_ in e.notes][:2],
+                                            e.bbox.x if e.bbox else None,
+                                            getattr(getattr(e, "_src", None), "beam_group", "-")) for t, e in news],
+              [(str(t), o.voice, [str(n_.pitch) for n_ in o.notes][:3], o.bbox.x if o.bbox else None, o.beam_group)
+               for t, o in olds], flush=True)
     n = 0
     for (_, v), evs in groups.items():
         if len(evs) >= 2:
@@ -751,8 +711,21 @@ def repair_beams(score) -> int:
     for part in score.parts:
         for mi, m in enumerate(part.measures):
             if m.events and any(e.beam_group for e in m.events) and not beams_contiguous(m.events):
+                if all(
+                        re.match(r"^g\d+_\d+_\d+$", e.beam_group) for e in m.events if e.beam_group):
+                    # beams of the image reading (stems joined by the same stroke): right by construction;
+                    # they only look scattered because the voices of the staff are not separated yet
+                    continue
+                # only the voices whose beams are scattered (a voice read right keeps its beams)
+                bad = {v for v in {e.voice for e in m.events}
+                       if not beams_contiguous([e for e in m.events if e.voice == v])}
+                if os.environ.get("PS_DBGBEAMREPAIR"):
+                    print("BEAMREPAIR", part.name, m.number, bad, [(e.voice, e.beam_group, e.duration_type, e.is_rest)
+                                                                 for e in m.events], flush=True)
+                if not bad:
+                    bad = {e.voice for e in m.events}
                 for e in m.events:
-                    if not e.grace:
+                    if not e.grace and e.voice in bad:
                         e.beam_group = None
                 give_beams(score, part, mi, [], m.events)
                 n += 1
@@ -794,6 +767,217 @@ ALTERS = not os.environ.get("PS_NOHOMRALT")
 # accidentals re-read by HOMR on ALL lines (even without a wrong measure): much slower (mixed mode: each line
 # went through HOMR); by default, only on the lines already re-read for a wrong measure
 ALTERS_ALL = bool(os.environ.get("PS_HOMRALTALL"))
+
+
+def _complete_voices(score, part, mi, events) -> None:
+    """Two voices, one of them ending before the measure: hidden rests up to the end, provided that
+    the other voice fills the measure exactly."""
+    from ..model import Event
+    from ..musicxml_export import _exact_plain
+    voices = sorted({e.voice for e in events})
+    if len(voices) != 2 or any(e.measure_rest for e in events):
+        return
+    expected = score.expected_quarters(part, mi)
+    tot = {v: sum((e.quarters() for e in events if e.voice == v and not e.grace), Fraction(0)) for v in voices}
+    if expected not in tot.values():
+        return
+    for v in voices:
+        if tot[v] < expected:
+            for t, d in (_exact_plain(expected - tot[v]) or []):
+                events.append(Event(kind="rest", voice=v, duration_type=t, dots=d, hidden=True))
+
+
+def _grand_pairs(project, lines, todo) -> dict:
+    """{line of todo: line of the staff below} for the keyboards and harps whose two staves are read, with the
+    same measures (the two staves are then also read in one image, see grand_staff)."""
+    from .grand_staff import staff_pairs
+
+    def system_of(pg, si):
+        try:
+            return project.pages[pg].staves[si].system
+        except (IndexError, AttributeError):
+            return None
+    at = {k: n for n, (k, _ms, _bad) in enumerate(todo)}
+    out = {}
+    for up, low in staff_pairs(project.score, lines, system_of):
+        if up in at and low in at and [mi for _, mi, _ in todo[at[up]][1]] == [mi for _, mi, _ in todo[at[low]][1]]:
+            out[at[up]] = at[low]
+    return out
+
+
+def _grand_jobs(gray, ms, below, ext, pg, staff):
+    """Reading of two staves in one image: two jobs (the same staves at two sizes: HOMR does not make the same
+    mistakes in both), and for each measure whether a stem or a beam joins the staves. ms: line of the upper staff; below: line of the lower staff (its key, its measures, …)."""
+    from ..model import BBox
+    from .grand_staff import joined_staves
+    key, ms2 = below[0], below[1]
+    space = max(4.0, sum(b.h for _, _, b in ms + ms2) / len(ms + ms2) / 4.0)
+    both, joined = [], []
+    for (pi, mi, b), (_pi, _mi, c) in zip(ms, ms2):
+        x0, x1 = min(b.x, c.x), max(b.x + b.w, c.x + c.w)
+        both.append((pi, mi, BBox(b.page, x0, b.y, x1 - x0, c.y + c.h - b.y)))
+        joined.append(joined_staves(gray, b, c))
+    others = {k: v for k, v in ext.items() if k != key}
+    return [("grand", _line_crop(gray, both, others, pg, staff, space, m)) for m in (5, 3.5)], joined
+
+
+def _two_staves(score, todo, n, n2, read, joined):
+    """Reading of the lines n and n2 (staves of a keyboard or a harp) in one image: the lists of measures and the
+    marks of grand_staff.two_lines, or None."""
+    from .grand_staff import Seen, two_lines
+    syms = read.get(n + 0.5)
+    if not syms or not joined:
+        return None
+    lines = [todo[n][1], todo[n2][1]]
+    alone = [read.get(k) for k in (n, n2)]
+    if not all(hm and len(hm) == len(joined) for hm in alone):
+        alone = None
+
+    def chords(m):
+        return [e for e in m.events if not e.is_rest and not e.grace]
+    seen = []
+    for k, (pi, mi, b) in enumerate(lines[0]):
+        own = [chords(score.parts[ms[k][0]].measures[ms[k][1]]) for ms in lines]
+        places = tuple(sorted(e.bbox.x + e.bbox.w / 2 for e in evs) for evs in own) \
+            if all(e.bbox is not None for evs in own for e in evs) else None
+        seen.append(Seen(score.expected_quarters(score.parts[pi], mi), joined[k],
+                         tuple(len(chords(hm[k])) for hm in alone) if alone else None, places, b.h / 8.0,
+                         bool(alone) and any(e.is_rest for hm in alone for e in hm[k].events)))
+    return two_lines(syms, seen)
+
+
+def _read_grand(score, todo, n, n2, read, joined, readings) -> dict:
+    """Lines n and n2 (staves of a keyboard or a harp): {line: (measures, numbers of those taken from the readings
+    of the two staves in one image, whether only these may be taken)}. These readings are taken where their times are
+    exact, for the measures where the two hands share a beam, and for those where the staff read alone has a wrong
+    length."""
+    # (HOMR leaves clefs out more often than it makes them up: the reading with the most clefs comes first)
+    readings = sorted((g for g in readings if g is not None),
+                      key=lambda g: -sum(m.clef is not None for side in g[:2] for m in side))
+    if not readings:
+        return {}
+    count = len(todo[n][1])
+    # clefs in force: a reading of the two staves that misses a change of clef, seen by the staff read alone, comes last
+    clefs = {id(two): _homr_clefs(score, todo[line][1], two)
+             for side, line in ((0, n), (1, n2)) for two in [read.get(line)] + [g[side] for g in readings]
+             if two and len(two) == count}
+
+    def same_clefs(g, k):
+        return sum(clefs[id(g[side])][k] == clefs[id(read[line])][k]
+                   for side, line in ((0, n), (1, n2)) if id(read.get(line)) in clefs)
+
+    def extra(g, k):        # shared beam: of two readings as sure, the one without a stray rest or a hand counted twice
+        return sum(not e.hidden for side in g[:2] for e in side[k].events) if joined[k] else 0
+    best = [max(readings, key=lambda g: (g[2][k], -extra(g, k), same_clefs(g, k))) for k in range(count)]
+    out = {}
+    for side, line in ((0, n), (1, n2)):
+        ms, hm = todo[line][1], read.get(line)
+        if not hm or len(hm) != count:
+            # staff read alone cut into other measures (a hand that hardly plays): its sure measures are those of
+            # the two staves, the others stay PartiScan's
+            take = {k: g[side] for k, g in enumerate(best) if g[2][k]}
+            if take:
+                out[line] = (_mixed_line(score, ms, readings[0][side], take), set(take), True)
+            continue
+        for k in range(count):
+            for g in readings:
+                if _agreed_clef(score, ms, hm, g[side], k):
+                    break
+        take = {k: g[side] for k, g in enumerate(best) if g[2][k] and (
+            joined[k] or not _homr_measure_ok(hm[k], score.expected_quarters(score.parts[ms[k][0]], ms[k][1])))}
+        if take:
+            out[line] = (_mixed_line(score, ms, hm, take), set(take), False)
+    return out
+
+
+def _agreed_clef(score, ms, hm, two, start: int = 0) -> int:
+    """Clef printed before measure number start of the line, that the staff read alone and the two staves read together
+    both see, while PartiScan keeps the one before (the staves of a keyboard change clef often): it is taken,
+    and the notes PartiScan read under the other clef keep their written place. Returns 1 if it was changed."""
+    c, c2 = hm[start].clef, two[start].clef
+    pi, mi, _ = ms[start]
+    part = score.parts[pi]
+    old = score.attributes_at(part, mi)[0]
+    if c is None or c2 is None or c != c2 or c == old or c.sign not in "GFC" or old.sign not in "GFC" or \
+            (start and part.measures[mi].clef is not None):
+        return 0
+    after = score.attributes_at(part, ms[-1][1] + 1)[0] if ms[-1][1] + 1 < len(part.measures) else None
+    for k, (_pi, j, _b) in enumerate(ms[start:]):
+        m = part.measures[j]
+        if k and m.clef is not None:
+            break                       # change of clef read by PartiScan: right from here on
+        to_written_place(m.events, old, c)
+        if any(getattr(e, "clef", None) is not None for e in m.events):
+            break
+    part.measures[mi].clef = copy.deepcopy(c)
+    if after is not None:
+        m = part.measures[ms[-1][1] + 1]
+        if m.clef is None and score.attributes_at(part, ms[-1][1] + 1)[0] != after:
+            m.clef = after
+    return 1
+
+
+def _heads_place(old_events, new_events) -> int:
+    """Chords of a hand that crosses to the other staff: HOMR sometimes gives them far from their place, between the
+    two staves. When PartiScan sees the same chords (same number, same number of notes), those that HOMR puts more
+    than a third away take the pitches of the heads. Both readings are under the same clef. Returns the number of
+    chords moved."""
+    olds = sorted((e for e in old_events if not e.is_rest and not e.grace),
+                  key=lambda e: e.bbox.x + e.bbox.w / 2 if e.bbox is not None else 0)
+    news = [e for e in new_events if not e.is_rest and not e.grace]
+    if len(olds) != len(news) or len({e.voice for e in news}) > 1 or any(e.bbox is None for e in olds):
+        return 0
+
+    def heads(e):
+        return sorted(e.notes, key=lambda nt: nt.pitch.diatonic())
+
+    def places(e):          # (a head seen twice counts once)
+        return list({nt.pitch.diatonic(): nt for nt in heads(e)}.values())
+    n = 0
+    for a, b in zip(olds, news):
+        pairs = list(zip(places(a), heads(b)))
+        if len(places(a)) != len(b.notes) or min(abs(x.pitch.diatonic() - y.pitch.diatonic()) for x, y in pairs) <= 2:
+            continue
+        for x, y in pairs:
+            y.pitch, y.accidental = copy.deepcopy(x.pitch), x.accidental
+        n += 1
+    return n
+
+
+def _middle(events):
+    """Mean height of the notes, None without notes."""
+    d = [nt.pitch.diatonic() for e in events for nt in e.notes]
+    return sum(d) / len(d) if d else None
+
+
+def _mixed_line(score, ms, hm, take: dict) -> list:
+    """Line of the staff read alone (hm), with the measures of take ({number: line that gives it}) from the readings
+    of the two staves. When the two readings do not have the same clef, these notes keep their written place under
+    the clef of hm."""
+    clefs = _homr_clefs(score, ms, hm)
+    out = []
+    last = None        # clef at the end of the measure before, when it changes inside a measure taken
+    for k, m in enumerate(hm):
+        m = copy.copy(m)
+        if last is not None and m.clef is None and clefs[k] != last:
+            m.clef = clefs[k]
+        last = None
+        if k in take:
+            m.events = copy.deepcopy(take[k][k].events)
+            other = _homr_clefs(score, ms, take[k])[k]
+            if other != clefs[k]:
+                # (HOMR writes the pitches of the clef it sees, even when it leaves the clef itself out: they are
+                # right then, near those of the staff read alone)
+                was, alone = _middle(m.events), _middle(hm[k].events)
+                moved = copy.deepcopy(m.events)
+                to_written_place(moved, other, clefs[k])
+                if was is None or alone is None or abs(_middle(moved) - alone) < abs(was - alone):
+                    m.events = moved
+            last = next((e.clef for e in reversed(m.events) if getattr(e, "clef", None) is not None), None)
+            if last is None and k + 1 < len(hm) and clefs[k + 1] != clefs[k] and hm[k + 1].clef is None:
+                last = clefs[k]        # change of clef inside the measure of hm, that the other reading does not have
+        out.append(m)
+    return out
 
 
 def _silent_line(score, ms) -> bool:
@@ -851,7 +1035,8 @@ def _take_homr_system_time(score, todo, read, jobs) -> int:
     while almost none fills PartiScan's, it is taken for all the parts of the system (before the measures are
     compared, so that HOMR's measures of the right length are taken). Returns the number of systems changed."""
     from fractions import Fraction
-    if os.environ.get("PS_NOHOMRSYSTIME") or _is_separate_part(score) or not score.parts:
+    from .column_time import printed
+    if _is_separate_part(score) or not score.parts:
         return 0
     groups: dict = {}
     for n, ((pg, _si), ms, _bad) in enumerate(todo):
@@ -884,7 +1069,7 @@ def _take_homr_system_time(score, todo, read, jobs) -> int:
         except ZeroDivisionError:
             continue
         pi0 = items[0][0][0][0]
-        if mi >= len(score.parts[pi0].measures):
+        if mi >= len(score.parts[pi0].measures) or printed(score.parts, score.pages, mi):
             continue
         qp = score.expected_quarters(score.parts[pi0], mi)
         cur = score.attributes_at(score.parts[pi0], mi)[2]
@@ -910,14 +1095,14 @@ def _take_homr_system_time(score, todo, read, jobs) -> int:
 
 
 def _match_line_clef(score, ms, hm) -> int:
-    """Clef read differently by HOMR (Boosey old C clef taken for a bass or treble clef, bass
+    """Clef read differently by HOMR (old C clef taken for a bass or treble clef, bass
     clef "seen" in the middle of a violin line): a clef the instrument never uses is a HOMR
     error. The pitches that depend on it are realigned on PartiScan's current clef (same
     position on the staff) and the clef is removed. A clef possible for the instrument is
     authoritative for what follows. Returns 1 if the line was realigned."""
     from ..model import Pitch
     try:
-        from ..conductor_rules import CLEFS, _clef_code, _entry
+        from ..conductor_rules import CLEFS, SKIP_NAMES, _clef_code, _entry
     except Exception:  # noqa: BLE001
         return 0
     if not ms or not hm:
@@ -926,21 +1111,24 @@ def _match_line_clef(score, ms, hm) -> int:
     part = score.parts[pi]
     e = _entry(part)
     allowed = CLEFS.get(e["name"]) if e else None
-    if not allowed and e and not os.environ.get("PS_NOCLEFDEFAULT"):
+    if not allowed and e:
         # single-clef instrument (violin, flute, trumpet…): that of the dictionary
         c = (e.get("clef") or "G").strip()
         allowed = {{"G": "G2", "F": "F4", "C": "C3"}.get(c, c)} if c != "percussion" else None
+    keyboard = bool(e) and e["name"] in SKIP_NAMES
+    if keyboard:
+        allowed = {"G2", "F4"}      # staves of a keyboard or a harp: either clef on both, with many changes
     pclef = score.attributes_at(part, mi)[0]
     hc0 = hm[0].clef
     if pclef.sign == "percussion" and hc0 is not None and hc0.sign in "GFC" and \
-            (not e or (e.get("clef") or "").strip() != "percussion") and not os.environ.get("PS_PERCCLEFKEEP"):
+            (not e or (e.get("clef") or "").strip() != "percussion"):
         # PartiScan reads a percussion clef (on a scan, a bass or treble clef taken for the two bars) on the staff of
         # an instrument that is not a percussion: the clef HOMR sees at the start of the line is taken, with its
         # pitches (before: HOMR's notes were brought back to their place in treble clef, a twelfth too high
         # under a bass clef)
         part.measures[mi].clef = copy.deepcopy(hc0)
         return 1
-    if pclef.sign == "percussion" and not os.environ.get("PS_NOHOMRPERC"):
+    if pclef.sign == "percussion":
         # percussion staff: HOMR guesses a clef there (bass, treble…) and its pitches change from one line to
         # the next; they are brought back to the position of the heads on the staff (read as in treble clef,
         # as PartiScan does), and the percussion clef is kept
@@ -977,14 +1165,14 @@ def _match_line_clef(score, ms, hm) -> int:
         if c is not None and c.sign in "GFC":
             hcl = c
             spurious = False
-            if k > 0 and k < len(ms) and _clef_code(c) != _clef_code(target) and not os.environ.get("PS_HOMRMIDCLEF"):
+            if k > 0 and k < len(ms) and _clef_code(c) != _clef_code(target) and not keyboard:
                 # clef change in the middle of a line that PartiScan did not see: often a HOMR error (e.g. a
                 # cello measure read in treble clef)
                 ppi, pmi, _ = ms[k]
                 spurious = score.parts[ppi].measures[pmi].clef is None and \
                     _clef_code(score.attributes_at(score.parts[ppi], pmi)[0]) != _clef_code(c)
-            elif k == 0 and mi > 0 and _clef_code(c) != _clef_code(pclef) and not os.environ.get("PS_HOMRMIDCLEF") \
-                    and (not _is_separate_part(score) or os.environ.get("PS_PSLINECLEF")):
+            elif k == 0 and mi > 0 and _clef_code(c) != _clef_code(pclef) \
+                    and (not _is_separate_part(score)):
                 # clef at the start of a line: PartiScan (after its vote) keeps the clef of the previous line;
                 # HOMR reads another one without an announced change: HOMR error (full score). In a separate
                 # part, the clef HOMR sees at the start of the line is taken: PartiScan misreads it on a scan
@@ -996,19 +1184,21 @@ def _match_line_clef(score, ms, hm) -> int:
                 cur = target.bottom_line_diatonic() - c.bottom_line_diatonic()
                 m.clef = target if k == 0 else None
                 changed = 1
-        elif 0 < k < len(ms) and not os.environ.get("PS_NOPSMIDCLEF"):
+        elif 0 < k < len(ms):
             # clef change read by PartiScan (in the middle of the previous measure, or at the start of the
             # measure) that HOMR did not see: its pitches are realigned from this measure on
             ppi, pmi, _ = ms[k]
             ps = score.attributes_at(score.parts[ppi], pmi)[0]
-            if ps.sign in "GFC" and _clef_code(ps) != _clef_code(target) and _clef_code(ps) in allowed:
+            if keyboard and ps == score.attributes_at(score.parts[ppi], ms[k - 1][1])[0]:
+                pass        # no change for PartiScan, that missed the one HOMR read before
+            elif ps.sign in "GFC" and _clef_code(ps) != _clef_code(target) and _clef_code(ps) in allowed:
                 target = ps
                 cur = ps.bottom_line_diatonic() - hcl.bottom_line_diatonic()
                 m.clef = ps
                 changed = 1
         for ev in m.events:
             c = getattr(ev, "clef", None)
-            if c is not None and c.sign in "GFC" and not os.environ.get("PS_NOHOMREVCLEF"):
+            if c is not None and c.sign in "GFC":
                 # change of clef in the middle of the measure, read by HOMR: its following pitches are computed
                 # with it, not with the clef of the start of the measure (before: a cello line whose start clef
                 # was realigned shifted the notes after the bass clef too)
@@ -1055,8 +1245,7 @@ def to_written_place(events, homr_clef, ps_clef, drop_clefs: bool = False) -> in
     too. Returns the number of notes moved."""
     from fractions import Fraction
     from ..model import Pitch
-    if homr_clef is None or ps_clef is None or homr_clef.sign not in "GFC" or ps_clef.sign not in "GFC" \
-            or os.environ.get("PS_NOWRITTENPITCH"):
+    if homr_clef is None or ps_clef is None or homr_clef.sign not in "GFC" or ps_clef.sign not in "GFC":
         return 0
     at, starts = {}, []
     for e in events:
@@ -1147,8 +1336,6 @@ def _ps_absurd(score, pi, mi, events=None) -> bool:
     """PartiScan's measure, even when it fills the measure, cannot be right: a note more than four
     ledger lines away from the staff, or an incomplete tuplet group (triplet marks lost on some notes).
     HOMR/PS does not keep such a measure in preference to HOMR's."""
-    if os.environ.get("PS_NOPSABSURD"):
-        return False
     part = score.parts[pi]
     m = part.measures[mi]
     evs = [e for e in (m.events if events is None else events) if not e.grace and not e.cue]
@@ -1194,10 +1381,15 @@ def _take_homr_time(score, ms, hm) -> int:
     read 3/8). HOMR's is taken when most of HOMR's measures on the line fill it, and none fills PartiScan's: PartiScan
     then cut the line into measures of the wrong length. Returns 1 if the time signature was changed."""
     from fractions import Fraction
-    if not ms or not hm or os.environ.get("PS_NOHOMRTIME") or not _is_separate_part(score):
+    if not ms or not hm or not _is_separate_part(score):
         return 0
     pi, mi, _ = ms[0]
-    m0 = score.parts[pi].measures[mi]
+    measures = score.parts[pi].measures
+    b0, prev = measures[mi].bbox, measures[mi - 1] if mi else None
+    if prev is not None and prev.multi_rest > 1 and prev.bbox is not None and b0 is not None and \
+            (prev.bbox.page, prev.staff_index, prev.bbox.x) == (b0.page, measures[mi].staff_index, b0.x):
+        mi -= 1       # line that starts with a rest of several measures: the time signature is on its first one
+    m0 = measures[mi]
     ht = hm[0].time
     if m0.time is None or not ht or tuple(ht) == tuple(m0.time):
         return 0
@@ -1208,6 +1400,7 @@ def _take_homr_time(score, ms, hm) -> int:
     qp = score.expected_quarters(score.parts[pi], mi)
     if not qh or qh == qp:
         return 0
+    hm = [h for h in hm if not any(e.measure_rest for e in h.events)]    # (such a rest fills any time signature)
     fit_h = sum(1 for h in hm if _homr_measure_ok(h, qh))
     fit_p = sum(1 for h in hm if _homr_measure_ok(h, qp))
     if fit_h >= max(2, 0.6 * len(hm)) and fit_p == 0:
@@ -1216,10 +1409,92 @@ def _take_homr_time(score, ms, hm) -> int:
     return 0
 
 
+def _mark_silent_triplets(score, ms, hm, shared=(), pure: bool = False) -> int:
+    """Triplets printed without their number, on a line of HOMR aligned with that of PartiScan (silent_tuplets). A
+    measure whose rhythm PartiScan read right without any triplet is left alone: HOMR's excess is then a misread value.
+    shared: measures taken from the reading of two staves, already sure. Returns the number of triplets."""
+    from ..timing import check_measure
+    n = 0
+    for k, (pi, mi, _) in enumerate(ms):
+        if k in shared:
+            continue
+        part = score.parts[pi]
+        own = part.measures[mi].events
+        if not pure and own and not any(e.tuplet for e in own) and not check_measure(score, pi, mi):
+            continue
+        n += silent_tuplets.mark(hm[k], score.expected_quarters(part, mi), score.attributes_at(part, mi)[2])
+    return n
+
+
+def _mend_two_voices(score, ms, hm, shared=()) -> int:
+    """Measures in two voices where HOMR gives a value that cannot be right (two_voices), on a line of HOMR aligned with
+    that of PartiScan. shared: measures taken from the reading of two staves, already sure. Returns their number."""
+    n = 0
+    for k, (pi, mi, _) in enumerate(ms):
+        expected = score.expected_quarters(score.parts[pi], mi)
+        # (a voice that only ends early is completed later, see _complete_voices)
+        if k not in shared and not two_voices.fits(hm[k], expected):
+            n += two_voices.mend(hm[k], expected, _syms_to_measures)
+    return n
+
+
 def _is_padding(m) -> bool:
     """Empty measure added at the assembly (no place on the page, nothing in it)."""
     return (m.bbox is None and not m.events and not m.directions and not m.new_system and not m.clef
             and not m.key and not m.time)
+
+
+def _without_rest_blocks(score, ms, hm):
+    """Line containing a rest of several measures (one printed measure, a number above it), that PartiScan has
+    expanded into N measures: that rest is taken out on both sides, so that only the other measures are compared.
+    HOMR often misreads the number, and PartiScan's is kept. Returns (ms, hm); hm is None when the rest cannot be
+    placed in HOMR's reading (PartiScan's line is then kept)."""
+    if not ms or not hm:
+        return ms, hm
+    measures = score.parts[ms[0][0]].measures
+    ps = []       # printed measures of PartiScan: an entry of ms, or None for a rest of several measures
+    inside: dict = {}    # measure that expands such a rest -> first measure of this rest
+    for mi in range(max(0, ms[0][1] - 1), ms[-1][1] + 1):
+        if measures[mi].multi_rest > 1 and mi not in inside:
+            inside.update(dict.fromkeys(range(mi + 1, mi + measures[mi].multi_rest), mi))
+    kept = []
+    prev = None
+    for t in ms:
+        if t[1] in inside:
+            if inside[t[1]] != prev:
+                ps.append(None)
+            prev = inside[t[1]]
+        else:
+            ps.append(t)
+            kept.append(t)
+    if len(kept) == len(ms):
+        return ms, hm
+    # printed measures of HOMR: lists of measures (several for a rest of several measures)
+    printed = []
+    k = 0
+    while k < len(hm):
+        n = max(1, hm[k].multi_rest)
+        printed.append(hm[k:k + n])
+        k += n
+    first = hm[0]
+    if len(printed) == len(ps):
+        left = [g for g, t in zip(printed, ps) if t is not None]
+    else:
+        # barline missed by one of the two: only a rest at the start or at the end of the line is sure
+        a, b = 0, len(ps)
+        while a < b and ps[a] is None and printed and len(printed[0]) > 1:
+            a += 1
+            printed = printed[1:]
+        while b > a and ps[b - 1] is None and printed and len(printed[-1]) > 1:
+            b -= 1
+            printed = printed[:-1]
+        if any(t is None for t in ps[a:b]):
+            return kept, None
+        left = printed
+    out = [m for g in left for m in g]
+    if out and out[0] is not first and out[0].clef is None:
+        out[0].clef = first.clef     # clef of the start of the line, needed to place HOMR's notes
+    return kept, out
 
 
 def _take_homr_measures(project, lines, split_lines, st, pure: bool = False, lenient=None) -> int:
@@ -1424,10 +1699,19 @@ def reread_bad_measures(project, page_indices=None,
     st = {"lignes": 0, "mesures_fausses": 0, "remplacees": 0, "non_alignees": 0, "alterations": 0}
     if not available(force=everything):
         return st
+    from ..octave_lines import at_written_place
+    pages = None if page_indices is None else set(page_indices)
+    # HOMR ignores the octave lines: it gives the notes where they are printed. Compared with, and put in the
+    # place of, notes already raised by an octave line, they made the passage lose its octave
+    with at_written_place(project.score, pages):
+        return _reread_lines(project, pages, progress, everything, st)
+
+
+def _reread_lines(project, pages, progress, everything: bool, st: dict) -> dict:
+    """Reading and choice of the measures of reread_bad_measures (notes at their written place)."""
     from ..model import respell_measure
     from ..timing import check_measure
     score = project.score
-    pages = None if page_indices is None else set(page_indices)
     lines: dict = {}
     for pi, part in enumerate(score.parts):
         if part.staff_lines == 1:
@@ -1438,13 +1722,12 @@ def reread_bad_measures(project, page_indices=None,
                 continue
             lines.setdefault((b.page, m.staff_index), []).append((pi, mi, b))
     ext = {k: (min(b.y for _, _, b in v), max(b.y + b.h for _, _, b in v)) for k, v in lines.items()}
-    full_mode = getattr(score, "kind", "") == "part" and not os.environ.get("PS_NOHOMRPART")
+    full_mode = getattr(score, "kind", "") == "part"
     pure = bool(everything and pure_for(score))
     if PURE[0] and everything and not pure:
         st["pur_ignore"] = 1   # "HOMR seul" chosen, but a full score: read as HOMR/PS
     if pure:
         st["pur"] = 1
-    allr = pure or bool(os.environ.get("PS_HOMRALL"))
     todo = []
     for k, ms in sorted(lines.items()):
         ms.sort(key=lambda t: t[2].x)
@@ -1454,15 +1737,13 @@ def reread_bad_measures(project, page_indices=None,
             bad = [(pi, mi) for pi, mi, _ in ms
                    if score.parts[pi].measures[mi].events and check_measure(score, pi, mi)
                    and not any(e.measure_rest for e in score.parts[pi].measures[mi].events)]
-        if _silent_line(score, ms) and not allr:
+        if _silent_line(score, ms) and not pure:
             # line where all measures are whole-measure rests (full score: silent instrument): HOMR would
             # replace nothing, line not re-read
             st["silencieuses"] = st.get("silencieuses", 0) + 1
             continue
         if bad or full_mode or (ALTERS and ALTERS_ALL):
             todo.append((k, ms, bad))
-    grand = full_mode and len(score.parts) == 2 and bool(os.environ.get("PS_HOMRGRAND")) \
-        and all(p.staff_lines != 1 for p in score.parts)
     msg = ("Lecture des portées par HOMR (essai)…" if everything else
            "Vérification des mesures fausses pour améliorer la reconnaissance…")
     # 1) images of the lines (page by page); 2) readings by HOMR, several lines at the same time; 3) measures
@@ -1475,11 +1756,12 @@ def reread_bad_measures(project, page_indices=None,
     except Exception:  # noqa: BLE001
         _EI = None
     jobs: dict = {}
-    from_grand: set = set()  # 2nd staff of a piano read in one block: taken from the reading of the 1st
+    joined: dict = {}        # first staff of a pair -> for each measure, whether a stem or a beam joins the staves
+    again: dict = {}         # the same two staves in another image, read only if a measure is not sure
+    pairs = _grand_pairs(project, lines, todo) if everything and not pure else {}
     grays: dict = {}
     for n, ((pg, _si), ms, bad) in enumerate(todo):
-        if (pg, _si) in from_grand:
-            continue
+        _stop_if_cancelled()
         if pg not in grays:
             grays.clear()
             try:
@@ -1493,14 +1775,10 @@ def reread_bad_measures(project, page_indices=None,
                 staff = sts[_si] if 0 <= _si < len(sts) else None
             except Exception:  # noqa: BLE001
                 staff = None
-            nxt = lines.get((pg, _si + 1))
-            if grand and nxt and {t[0] for t in ms} == {0} and {t[0] for t in nxt} == {1}:
-                # piano: the two staves read in one block (chords and voices passing from one hand to the
-                # other)
-                jobs[n] = ("grand", _line_crop(grays[pg], ms + nxt, ext, pg, staff))
-                from_grand.add((pg, _si + 1))
-            else:
-                jobs[n] = ("line", _line_crop(grays[pg], ms, ext, pg, staff))
+            jobs[n] = ("line", _line_crop(grays[pg], ms, ext, pg, staff))
+            if n in pairs:
+                # keyboard, harp: the two staves are also read in one image (rhythm shared by the two hands)
+                (jobs[n + 0.5], again[n]), joined[n] = _grand_jobs(grays[pg], ms, todo[pairs[n]], ext, pg, staff)
         except Exception:  # noqa: BLE001 — an unreadable line does not stop the reading
             jobs[n] = ("none", None)
     grays.clear()
@@ -1512,7 +1790,7 @@ def reread_bad_measures(project, page_indices=None,
         live = {n for n, j in jobs.items() if j[0] != "none"}
         tot_pg: dict = {}
         for n in live:
-            pg_ = todo[n][0][0]
+            pg_ = todo[int(n)][0][0]
             tot_pg[pg_] = tot_pg.get(pg_, 0) + 1
         got_pg: dict = {}
         for pg_ in {k_[0] for k_, _ms, _b in todo} | set(pages or []):
@@ -1528,11 +1806,11 @@ def reread_bad_measures(project, page_indices=None,
                     pass
 
         def on_done(n):
-            pg_ = todo[n][0][0]
+            pg_ = todo[int(n)][0][0]
             got_pg[pg_] = got_pg.get(pg_, 0) + 1
             per_page(pg_, got_pg[pg_], tot_pg.get(pg_, 1))
     read = _predict_all({n: j for n, j in jobs.items() if j[0] != "none"}, progress, msg, on_done=on_done,
-                        page_of={n: todo[n][0][0] for n in jobs})
+                        page_of={n: todo[int(n)][0][0] for n in jobs})
     t2 = _time.perf_counter()
     if everything and not pure:
         try:
@@ -1543,24 +1821,39 @@ def reread_bad_measures(project, page_indices=None,
             st["chiffrages"] = st.get("chiffrages", 0) + n_sys
             # the wrong measures of the lines are measured again with the new time signature
             todo = [(k, ms, [(pi, mi) for pi, mi, _ in ms]) for k, ms, _b in todo]
-    grand_cache: dict = {}
+    grand: dict = {}         # lines of a keyboard or a harp -> measures taken from the reading of the two staves
+    try:
+        first = {n: _two_staves(score, todo, n, n2, read, joined.get(n)) for n, n2 in pairs.items()}
+        # not sure everywhere the hands share a beam: the two staves are read once more, at another size
+        retry = {n + 0.5: again[n] for n in pairs if n in again and any(joined[n]) and (
+            first[n] is None or any(j and mark < 3 for j, mark in zip(joined[n], first[n][2])))}
+        read2 = {**read, **_predict_all(retry, None, msg, page_of={k: todo[int(k)][0][0] for k in retry})}
+        for n, n2 in pairs.items():
+            second = _two_staves(score, todo, n, n2, read2, joined[n]) if n + 0.5 in retry else None
+            grand.update(_read_grand(score, todo, n, n2, read, joined.get(n), [first[n], second]))
+    except Exception as ex:  # noqa: BLE001 — each staff keeps its own reading
+        if type(ex).__name__ == "Cancelled":
+            raise
     split_lines: dict = {}   # HOMR alone: lines where HOMR finds another number of measures
     lenient: dict = {}       # HOMR/PS: lines where PartiScan has wrong measures (their number)
     for n, ((pg, _si), ms, bad) in enumerate(todo):
-        if (pg, _si) in grand_cache:
-            hm = grand_cache.pop((pg, _si))
-        elif n not in jobs:
+        if n not in jobs:
             continue  # unreadable page
-        else:
-            r = read.get(n)
-            if jobs[n][0] == "grand":
-                hm, hm2 = r if r else (None, None)
-                grand_cache[(pg, _si + 1)] = hm2
-            else:
-                hm = r
+        hm = read.get(n)
         st["lignes"] += 1
         if everything and hm:
             st["chiffrages"] = st.get("chiffrages", 0) + _take_homr_time(score, ms, hm)
+        shared: set = set()      # measures taken from the reading of the two staves of a keyboard or a harp
+        if n in grand:
+            hm, shared, alone = grand[n]
+            if alone:
+                bad = [(pi, mi) for k, (pi, mi, _) in enumerate(ms) if k in shared and (pi, mi) in bad]
+            st["deux_portees"] = st.get("deux_portees", 0) + len(shared)
+        ms, hm = _without_rest_blocks(score, ms, hm)
+        if not ms:
+            continue  # nothing but a rest of several measures
+        kept = {(pi, mi) for pi, mi, _ in ms}
+        bad = [t for t in bad if t in kept]
         if not hm or len(hm) != len(ms):
             if everything:
                 st["non_alignees"] += 1
@@ -1568,7 +1861,7 @@ def reread_bad_measures(project, page_indices=None,
                 if hm and (len(hm) > len(ms) or pure):
                     # HOMR finds more measures (barline missed by PartiScan, which does not invent any): see below
                     split_lines[(pg, _si)] = (ms, hm)
-                if hm and not pure and not os.environ.get("PS_NOHOMRLINEFIX"):
+                if hm and not pure:
                     # HOMR/PS: PartiScan's line has wrong measures (length, or absurd notes): HOMR's cut is
                     # taken if it has fewer wrong measures (_take_homr_measures)
                     ps_bad = sum(1 for pi_, mi_, _ in ms if score.parts[pi_].measures[mi_].events and (
@@ -1577,8 +1870,10 @@ def reread_bad_measures(project, page_indices=None,
                         split_lines[(pg, _si)] = (ms, hm)
                         lenient[(pg, _si)] = ps_bad
             continue
+        st["deux_voix"] = st.get("deux_voix", 0) + _mend_two_voices(score, ms, hm, shared)
+        st["triolets"] = st.get("triolets", 0) + _mark_silent_triplets(score, ms, hm, shared, pure)
         idx = {(pi, mi): k for k, (pi, mi, _) in enumerate(ms)}
-        if not os.environ.get("PS_NOHOMRCLEFFIX") and not pure:
+        if not pure:
             st["cles_ligne"] = st.get("cles_ligne", 0) + _match_line_clef(score, ms, hm)
         try:
             hclefs = _homr_clefs(score, ms, hm)
@@ -1608,8 +1903,16 @@ def reread_bad_measures(project, page_indices=None,
             if not new:
                 continue
             old_events = list(m.events)
-            if any(getattr(e, "clef", None) is not None for e in old_events) and not pure and \
-                    not os.environ.get("PS_NOPSMIDCLEF") and (not everything or os.environ.get("PS_HOMRCLEFSHIFT")):
+            if not pure:
+                if len({e.voice for e in new}) > 1 and not any(e.is_rest for e in old_events) and \
+                        idx[(pi, mi)] not in shared:
+                    # two voices, no rest seen by PartiScan: those written by HOMR only fill a voice
+                    for e in new:
+                        if e.is_rest:
+                            e.hidden = True
+                if check_measure(score, pi, mi):
+                    _complete_voices(score, part, mi, new)   # (a correct PartiScan measure stays)
+            if any(getattr(e, "clef", None) is not None for e in old_events) and not pure and (not everything):
                 # clef change in the middle of the measure, read by PartiScan: HOMR, which misses it, would
                 # read the end of the measure in the old clef
                 st["cles"] = st.get("cles", 0) + 1
@@ -1617,15 +1920,15 @@ def reread_bad_measures(project, page_indices=None,
             if everything:
                 # HOMR reads (whole-measure) rests poorly: PartiScan's stay; a HOMR measure with a wrong
                 # rhythm does not replace a correct PartiScan measure
-                if any(e.measure_rest for e in old_events) and not allr:
+                if any(e.measure_rest for e in old_events) and not pure and idx[(pi, mi)] not in shared:
                     continue
                 old_ok = not check_measure(score, pi, mi)
                 m.events = new
-                if old_ok and check_measure(score, pi, mi) and not allr and not _ps_absurd(score, pi, mi, old_events):
+                if old_ok and check_measure(score, pi, mi) and not pure and not _ps_absurd(score, pi, mi, old_events):
                     m.events = old_events
                     continue
-                if old_ok and _clef_shift(old_events, new) and not pure and not os.environ.get("PS_NOHOMRCLEF") and \
-                        (not everything or os.environ.get("PS_HOMRCLEFSHIFT")):
+                if old_ok and _clef_shift(old_events, new) and not pure and \
+                        (not everything):
                     # (HOMR alone: its reading is taken, with the clefs it saw — small clef at the end of a
                     # measure, now kept: PartiScan placed it at the start of the measure, notes shifted)
                     # same rhythm, all notes shifted by the same interval: HOMR did not see a clef change
@@ -1645,7 +1948,7 @@ def reread_bad_measures(project, page_indices=None,
                 hc_ = hclefs[idx[(pi, mi)]]
                 ps_ = score.attributes_at(part, mi)[0]
                 if everything and hc_ is not None and hc_.sign in "GFC" and ps_.sign in "GFC" and \
-                        hc_ != ps_ and not os.environ.get("PS_NOHOMRCLEFTAKE"):
+                        hc_ != ps_:
                     # HOMR alone: the change of clef it saw (often a small clef at the end of the previous
                     # measure, that PartiScan missed) is taken with its notes; the pitches are those of the
                     # original
@@ -1655,6 +1958,9 @@ def reread_bad_measures(project, page_indices=None,
                     # pitches computed by HOMR with a clef PartiScan does not have: written place kept
                     st["place_ecrite"] = st.get("place_ecrite", 0) + to_written_place(
                         m.events, hc_, ps_, drop_clefs=not everything)
+                    if idx[(pi, mi)] in shared and not any(getattr(e, "clef", None) is not None
+                                                           for e in old_events + new):
+                        _heads_place(old_events, new)
             except Exception:  # noqa: BLE001
                 pass
             try:
@@ -1672,14 +1978,29 @@ def reread_bad_measures(project, page_indices=None,
                 pass
             for e in new:
                 e._homr = True
-            # markings attached to the replaced notes: at the start of the measure
+            # markings attached to the replaced notes: on the new note at the same place (that of the marking
+            # read under the note, otherwise that of its former note), at the start of the measure failing that
             ids = {e.id for e in new}
+            old_x = {e.id: e.bbox.x + e.bbox.w / 2 for e in old_events if e.bbox is not None}
+            cands = [e for e in new if e.bbox is not None and not e.grace]
+            sp_ = (m.bbox.h / 4.0) if m.bbox is not None and m.bbox.h else 30.0
             for d in m.directions:
-                if d.event_id and d.event_id not in ids:
-                    d.event_id = None
+                if d.event_id and d.event_id in ids:
+                    continue
+                x = None
+                if d.kind in ("dynamic", "dyntext") and d.bbox is not None and not d.after:
+                    x = d.bbox.x + d.bbox.w / 2
+                elif d.event_id in old_x:
+                    x = old_x[d.event_id]
+                d.event_id = None
+                if x is None or not cands:
+                    continue
+                e = min(cands, key=lambda e: abs(e.bbox.x + e.bbox.w / 2 - x))
+                if abs(e.bbox.x + e.bbox.w / 2 - x) <= 3 * sp_:
+                    d.event_id, d.voice = e.id, e.voice
             respell_measure(score, part, mi)
             st["remplacees"] += 1
-        if after_ is not None and not os.environ.get("PS_NOHOMRCLEFTAKE"):
+        if after_ is not None:
             m_next = score.parts[lp_].measures[lm_ + 1]
             if m_next.clef is None and score.attributes_at(score.parts[lp_], lm_ + 1)[0] != after_:
                 m_next.clef = after_

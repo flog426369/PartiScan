@@ -139,7 +139,7 @@ class _Veil(QWidget):
         card = QWidget(self)
         card.setObjectName("busycard")
         card.setStyleSheet("QWidget#busycard{background:palette(window);border-radius:10px;}"
-                           "QLabel{background:transparent;font-size:14px;}")
+                           "QLabel{background:transparent;font-size:15px;}")
         card.setFixedWidth(420)
         cl = QVBoxLayout(card)
         cl.setContentsMargins(22, 18, 22, 18)
@@ -200,3 +200,51 @@ def wait_for(win, done, text: str, progress=None, delay_ms: int = 250, timeout: 
             veil.hide()
             veil.deleteLater()
     return done()
+
+
+class ReadingBadge(QWidget):
+    """Small card at the top of a page view while that page is being read: spinner, text, gauge (the
+    rest of the view stays usable)."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setObjectName("readbadge")
+        self.setStyleSheet("QWidget#readbadge{background:rgba(30,30,30,215);border-radius:9px;}"
+                           "QLabel{background:transparent;color:white;font-size:13px;}")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 7, 14, 7)
+        lay.setSpacing(9)
+        self.spin = Spinner(18, self)
+        self.label = QLabel("")
+        self.bar = QProgressBar()
+        self.bar.setFixedWidth(110)
+        self.bar.setFixedHeight(8)
+        self.bar.setTextVisible(False)
+        self.bar.setStyleSheet("QProgressBar{background:rgba(255,255,255,45);border:none;border-radius:4px;}"
+                               f"QProgressBar::chunk{{background:{_accent()};border-radius:4px;}}")
+        lay.addWidget(self.spin)
+        lay.addWidget(self.label)
+        lay.addWidget(self.bar)
+        self.hide()
+
+    def set_state(self, text: str, frac: float | None):
+        self.label.setText(text)
+        if frac is None:
+            self.bar.setRange(0, 0)
+        else:
+            self.bar.setRange(0, 100)
+            self.bar.setValue(int(max(0.0, min(1.0, frac)) * 100))
+        self.adjustSize()
+        p = self.parentWidget()
+        if p is not None:
+            self.move(max(0, (p.width() - self.width()) // 2), 12)
+        if not self.isVisible():
+            self.show()
+            self.raise_()
+            self.spin.start()
+
+    def done(self):
+        self.spin.stop()
+        self.hide()

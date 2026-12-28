@@ -80,7 +80,7 @@ def _structure_body(win):
 STEPS = {
     "main": [
         (None, "Bienvenue dans PartiScan",
-         "PartiScan lit une partition (PDF, scan, capture d'écran) et la transforme en partition modifiable, "
+         "PartiScan lit une partition (PDF, scan, copie d'écran) et la transforme en partition modifiable, "
          "que vous corrigez puis envoyez vers Dorico, MuseScore ou Sibelius.<br><br>Cette visite montre les bases "
          "en deux minutes. <b>→</b> ou <b>Entrée</b> : étape suivante, <b>Échap</b> : quitter. Vous la "
          "retrouverez dans <b>Aide ▸ Visite guidée</b>."),
@@ -90,11 +90,10 @@ STEPS = {
          "<b>Export</b> (envoyer la partition). Un onglet grisé n'est pas encore utile : par exemple, Corrections "
          "s'ouvre une fois la partition lue. Ctrl+Maj+1 à 4 passent d'un mode à l'autre, Ctrl+Entrée va à "
          "l'étape suivante."),
-        (_children("_Card", "home_pane"), "Créer un projet",
-         "Choisissez des fichiers ou collez une capture d'écran (Win+Maj+S).<br><b>Projet rapide</b> : pour "
-         "une partition simple et nette, PartiScan prépare, lit et vous amène directement aux corrections.<br>"
-         "<b>Projet complet</b> : pour un conducteur, des parties séparées ou un scan difficile, vous passez par "
-         "chaque étape."),
+        (_children("_TypeCard", "home_pane"), "Créer un projet",
+         "Choisissez ce que vous voulez numériser : une partie, un conducteur, une copie d'écran (rapide : lue "
+         "automatiquement jusqu'aux corrections), un conducteur reconstitué depuis des parties ou un conducteur "
+         "amélioré avec des parties. Le schéma de chaque carte montre ce que fait le type."),
         (_attr("home_pane.engine"), "Moteur de reconnaissance",
          "Le moteur qui lira les notes de ce projet (mode debug). Il reste modifiable ensuite dans le menu "
          "Reconnaissance."),
@@ -115,17 +114,18 @@ STEPS = {
          "MusicXML, MIDI, ou envoi direct vers Dorico, MuseScore ou Sibelius, avec le choix des parties."),
         (None, "À vous de jouer",
          "Ouvrez une partition : la première fois que vous entrerez dans chaque mode, une courte visite de ses "
-         "commandes vous sera proposée.<br><br><b>Aide ▸ Manuel d'utilisation</b> explique tout en détail, <b>F1</b> liste les "
-         "raccourcis clavier. Pour revoir les visites : <b>Préférences ▸ Général ▸ Visites guidées</b>."),
+         "commandes vous sera proposée.<br><br><b>Aide ▸ Manuel d'utilisation</b> (F1) explique tout en détail, <b>Ctrl+F1</b> liste "
+         "les raccourcis clavier. Pour revoir les visites : <b>Préférences ▸ Général ▸ Visites guidées</b>."),
     ],
     "source": [
         (_attr("source_pane.viewer"), "Mode Source : la page",
          "La page sélectionnée, telle qu'elle sera lue. Ctrl+molette pour zoomer, glisser pour se déplacer. En "
          "bas, <b>Avant / Après</b> compare avec l'image d'origine : rien n'est perdu, l'original est gardé."),
-        (_attr("pages_dock"), "Le volet Pages",
-         "Toutes les pages en miniatures. La sélection (Ctrl+clic, Maj+clic) désigne les pages sur lesquelles "
-         "agissent les outils. Glissez une miniature pour réordonner. Clic droit : informations du projet, "
-         "parties à la suite, restaurer l'image d'origine."),
+        (_attr("pages_dock"), "Le volet Partition",
+         "L'avancement de la partition et toutes ses pages, en miniatures ou en liste réduite. La sélection "
+         "(Ctrl+clic, Maj+clic) désigne les pages sur lesquelles agissent les outils. Glissez une page pour la "
+         "déplacer ; clic droit pour les autres commandes. Un clic sur une pastille ouvre la page dans le mode où "
+         "cela se traite. Le volet se place à gauche ou à droite."),
         (_attr("source_pane.strip"), "Outils de retouche",
          "Main, recadrer, redresser le long d'une ligne, gomme, trait ; puis pivoter, découper une feuille qui "
          "porte plusieurs pages, supprimer. Ils agissent sur la page ou sur les pages sélectionnées."),
@@ -133,8 +133,8 @@ STEPS = {
          "Ouvre le panneau des traitements : optimisation automatique, résolution, redressement, recadrage, "
          "contraste, nettoyage, restauration des scans abîmés. Pour la page, la sélection ou toutes les pages."),
         (_attr("source_pane.bar"), "La barre du mode",
-         "Annuler / rétablir, <b>Ajouter</b> des pages (document ou capture d'écran) et la liste des points à "
-         "vérifier. Une page déjà lue puis retouchée porte une marque orange : PartiScan propose de la relire."),
+         "<b>Ajouter</b> des pages (document ou copie d'écran), puis le bouton bleu : la prochaine chose à "
+         "faire. Une page déjà lue puis retouchée passe à l'état « À relire »."),
         (_tab("structure"), "Étape suivante",
          "Quand les pages sont prêtes, passez à <b>2. Reconnaissance</b> (ou Ctrl+Entrée)."),
     ],
@@ -143,15 +143,16 @@ STEPS = {
          "La page avec ses portées détectées et, à côté, les instruments. Partie séparée : l'instrument et le "
          "nombre de portées par système. Conducteur : chaque portée reliée à son instrument, à vérifier avant "
          "de lire. Clic droit sur une portée détectée par erreur pour la retirer."),
-        (_attr("structure_pane.checks"), "À vérifier",
-         "Les points à confirmer avant la lecture (instrument incertain, portée douteuse). F8 et Maj+F8 passent "
-         "de l'un à l'autre ; un clic sur le compteur ouvre la liste."),
-        (_attr("structure_pane.verified_b"), "Page vérifiée",
-         "Quand l'attribution des portées d'une page vous paraît juste, marquez-la vérifiée : le « ? » violet "
-         "disparaît (la flèche le fait pour toutes les pages)."),
-        ([_attr("structure_pane.read_b"), _attr("structure_pane.read_menu_b")], "Lancer la lecture",
-         "Lit les pages sélectionnées (ou toutes). La lecture se fait en arrière-plan : l'avancement s'affiche "
-         "sur les miniatures et vous pouvez déjà corriger les pages lues. <b>Arrêter</b> l'interrompt."),
+        (_attr("blue"), "Le bouton bleu",
+         "L'action suivante, selon l'état de la page affichée : confirmer les instruments, lire, relire, "
+         "corriger. Un texte qui finit par ▸ change seulement de mode."),
+        (_attr("structure_pane.read_b"), "Lire et relire",
+         "Relire la page affichée ou les pages sélectionnées. La flèche ouvre les autres commandes de lecture et de "
+         "vérification ; ce sont les mêmes que dans le menu Reconnaissance et au clic droit sur une page."),
+        (_attr("pages_summary"), "L'avancement",
+         "Les pages terminées, puis l'essentiel du mode : ici, les pages aux portées à vérifier, que les flèches (F8 et Maj+F8) "
+         "parcourent. Pendant une lecture, <b>Arrêter</b> s'affiche ici, et vous pouvez déjà corriger les pages "
+         "lues."),
         (_tab("edition"), "Étape suivante",
          "Une fois la lecture faite, passez à <b>3. Corrections</b> (ou Ctrl+Entrée)."),
     ],
@@ -162,7 +163,7 @@ STEPS = {
         (_attr("score_view"), "La partition lue",
          "C'est elle que vous corrigez. Clic : sélectionner ; ← → : élément suivant ; Alt+↑ ↓ : monter ou "
          "descendre d'un degré ; lettres A à G : insérer une note ; Suppr : effacer ; clic droit : toutes les "
-         "commandes de l'élément. Espace pour écouter. Ctrl+Z annule."),
+         "commandes de l'élément. Double-clic sur une note : mode insertion. Espace pour écouter. Ctrl+Z annule."),
         (_attr("note_bar"), "Outils de notes",
          "Durées, point, silence, altérations, n-olets, liaisons, voix… Chaque bouton affiche son raccourci, "
          "selon votre modèle (Dorico, MuseScore ou Sibelius, dans les Préférences). Clic droit sur un bouton "
@@ -170,25 +171,24 @@ STEPS = {
         (_attr("object_bar"), "Autres objets",
          "Clés, armures, chiffrages, nuances, articulations, textes, reprises… Un clic ouvre la palette ; vous "
          "pouvez l'épingler pour la garder ouverte."),
-        (_attr("edition_pane.checks"), "Les erreurs",
-         "Les mesures à vérifier (rythme faux, altérations, armures…). F8 et Maj+F8 vont à la suivante ou à la "
-         "précédente ; un clic sur le compteur ouvre la liste, avec un filtre par type. Commencez par elles : "
-         "elles réunissent l'essentiel des erreurs de lecture."),
+        (_attr("pages_summary.foot"), "Les erreurs",
+         "Les mesures à corriger (rythme faux, altérations, armures…). Les flèches, F8 et Maj+F8 vont à la suivante "
+         "ou à la précédente, page après page ; l'onglet <b>Erreurs</b>, en haut du volet, les donne toutes. Une "
+         "mesure signalée à tort s'accepte avec le bouton ✓, sous la mesure quand la souris passe dessus."),
         (_attr("edition_pane.jump_b"), "Recherche",
          "Tapez un numéro de mesure, une page, une partie ou le nom d'une commande pour y aller directement."),
-        (_attr("edition_pane.reset_b"), "Réinitialiser",
-         "Abandonne les corrections des pages sélectionnées et revient à la lecture d'origine (annulable avec "
-         "Ctrl+Z)."),
-        (_attr("keypad"), "Barre du bas",
+        (_attr("transport"), "Lecture audio",
+         "Lecture depuis l'élément sélectionné (Espace) ou depuis le début (Maj+Espace), vitesse et mixer."),
+        (_attr("selection_bar"), "Barre du bas",
          "Zoom de la partition et grille rythmique utilisée pour la saisie."),
         (_tab("export"), "Étape suivante",
-         "Quand la partition vous convient, passez à <b>4. Export</b>. F1 affiche à tout moment la liste des "
+         "Quand la partition vous convient, passez à <b>4. Export</b>. Ctrl+F1 affiche à tout moment la liste des "
          "raccourcis clavier."),
     ],
     "export": [
         (_export_card, "Mode Export : la partition",
-         "Le titre, le nombre de mesures justes et celles qui restent à vérifier (un clic vous ramène aux "
-         "corrections)."),
+         "Le titre, la part de mesures sans rien à signaler et les pages qui restent à traiter, comptées comme dans le volet "
+         "Partition ; <b>Voir</b> mène à la première. L'export reste toujours possible."),
         (_export_tiles, "Où envoyer la partition ?",
          "Choisissez la destination : fichier MusicXML ou MIDI, ou envoi direct vers Dorico, MuseScore ou "
          "Sibelius (le logiciel s'ouvre avec la partition)."),

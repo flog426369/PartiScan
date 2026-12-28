@@ -47,29 +47,33 @@ def _glow(p, cx, cy, r, color, alpha):
 
 
 def _logo(p, x, y, s):
-    """Logo: rounded square, staff, reading beam."""
-    r = QRectF(x, y, s, s)
-    g = QLinearGradient(r.topLeft(), r.bottomRight())
-    g.setColorAt(0, QColor(ACC))
-    g.setColorAt(1, QColor("#7c5cff"))
-    path = QPainterPath()
-    path.addRoundedRect(r, s * 0.24, s * 0.24)
-    p.fillPath(path, g)
-    p.setPen(QPen(QColor(255, 255, 255, 230), max(1.2, s * 0.035)))
-    for i in range(5):
-        yy = y + s * (0.3 + i * 0.1)
-        p.drawLine(QPointF(x + s * 0.18, yy), QPointF(x + s * 0.82, yy))
+    """The application icon (same drawing as icon.svg, 256 units with a margin of 8)."""
     p.save()
-    p.translate(x + s * 0.42, y + s * 0.6)
-    p.rotate(-20)
+    p.translate(x, y)
+    p.scale(s / 240, s / 240)
+    p.translate(-8, -8)
     p.setPen(Qt.NoPen)
+    g = QLinearGradient(8, 8, 248, 248)
+    g.setColorAt(0, QColor("#3f82ff"))
+    g.setColorAt(1, QColor("#7440f5"))
+    p.setBrush(g)
+    p.drawRoundedRect(QRectF(8, 8, 240, 240), 58, 58)
+    p.setBrush(QColor(255, 255, 255, 153))
+    for yy in (80, 104, 128, 152, 176):
+        p.drawRoundedRect(QRectF(36, yy - 3.5, 184, 7), 3.5, 3.5)
     p.setBrush(QColor("#ffffff"))
-    p.drawEllipse(QRectF(-s * 0.08, -s * 0.055, s * 0.16, s * 0.11))
+    for cx, cy in ((74, 170), (144, 156)):      # two beamed quavers
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(-20)
+        p.drawEllipse(QRectF(-25, -18, 50, 36))
+        p.restore()
+    p.drawRect(QRectF(88, 74, 11, 92))
+    p.drawRect(QRectF(158, 60, 11, 92))
+    p.drawPolygon([QPointF(88, 74), QPointF(169, 58), QPointF(169, 84), QPointF(88, 100)])
+    p.setBrush(QColor("#3df0ff"))               # reading beam
+    p.drawRoundedRect(QRectF(191, 36, 14, 184), 7, 7)
     p.restore()
-    p.setPen(QPen(QColor("#ffffff"), max(1.2, s * 0.035)))
-    p.drawLine(QPointF(x + s * 0.493, y + s * 0.58), QPointF(x + s * 0.493, y + s * 0.26))
-    p.setPen(QPen(QColor(ACC2), max(1.5, s * 0.05)))
-    p.drawLine(QPointF(x + s * 0.68, y + s * 0.16), QPointF(x + s * 0.68, y + s * 0.84))
 
 
 def _score_sheet(p, x0, y0, w, h, scan_x):

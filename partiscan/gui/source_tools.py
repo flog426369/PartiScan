@@ -2,17 +2,22 @@
 
 - ToolStrip: vertical toolbar (hand, crop, straighten, eraser, line);
 - PrepPanel: settings panel (automatic, resolution, deskewing, cropping, colours and
-  contrast, cleaning, restoration, tools), applied to the displayed page, to the selected
-  pages or to all pages;
+  contrast, cleaning, restoration, tools): every change is first a preview on the displayed page, then
+  applied to this page, to the selected pages or to all pages with the button at the bottom;
 - CanvasTools: mouse gestures on the image (frame, straightening line, eraser, line).
 """
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QFontMetrics, QPainterPath, QPen
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDoubleSpinBox, QFrame, QGraphicsView, QHBoxLayout,
                                QLabel, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout,
                                QWidget)
+
+
+def _tr(s):
+    from ..i18n import tr
+    return tr(s)
 
 
 def _c():
@@ -180,7 +185,6 @@ _FOLD = []   # collapsible sections created (title, button, content)
 def _section(title, fold: bool = False):
     """Panel section; fold: collapsed under a "▸ Title   value" header (lightening: fine
     settings closed, their value visible)."""
-    import os as _os
     c = _c()
     box = QFrame()
     box.setObjectName("prepsec")
@@ -188,7 +192,7 @@ def _section(title, fold: bool = False):
     lay = QVBoxLayout(box)
     lay.setContentsMargins(0, 8, 0, 4)
     lay.setSpacing(5)
-    if not fold or _os.environ.get("PS_OLDBAR"):
+    if not fold:
         t = QLabel(title)
         t.setStyleSheet("font-weight:700;font-size:13px;")
         lay.addWidget(t)
@@ -202,6 +206,13 @@ def _section(title, fold: bool = False):
     head.setStyleSheet(f"QPushButton{{border:0;text-align:left;font-weight:700;font-size:13px;color:{c['text']};"
                        "padding:2px 0;background:transparent;}QPushButton:checked{background:transparent;}")
     lay.addWidget(head)
+    val = QLabel("", head)   # value, on the right of the header
+    val.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+    val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    hl = QHBoxLayout(head)
+    hl.setContentsMargins(0, 0, 0, 0)
+    hl.addStretch(1)
+    hl.addWidget(val)
     body = _QW()
     bl = QVBoxLayout(body)
     bl.setContentsMargins(0, 2, 0, 0)
@@ -210,13 +221,20 @@ def _section(title, fold: bool = False):
     lay.addWidget(body)
     head.toggled.connect(body.setVisible)
     head._title = title
-    head._value = ""
 
-    def upd(value=None, head=head):
+    def upd(value=None, old=None, head=head):
+        """value: setting of the section; old: the one of the page, when a change waits to be applied."""
         if value is not None:
-            head._value = value
-        arrow = "▾" if head.isChecked() else "▸"
-        head.setText(f"{arrow}  {head._title}" + (f"   ·  {head._value}" if head._value else ""))
+            from ..i18n import tr
+            val.setStyleSheet("background:transparent;font-size:12px;color:"
+                              + (_c()["dim"] if old is None else _acc()) + ";")
+            text = tr(value)
+            if old is not None:
+                both = f"{tr(old)} → {text}"
+                room = 270 - QFontMetrics(head.font()).horizontalAdvance("▸  " + tr(title))
+                text = (both if QFontMetrics(val.font()).horizontalAdvance(both + "  ●") <= room else text) + "  ●"
+            val.setText(text)
+        head.setText(f"{'▾' if head.isChecked() else '▸'}  {head._title}")
     head.toggled.connect(lambda _on: upd())
     head.set_value = upd
     upd()
@@ -224,92 +242,107 @@ def _section(title, fold: bool = False):
     return box, bl
 
 
-class PrepPanel(QScrollArea):
-    """Image settings: each change calls changed(op, value). Pages already read (hold_check() true):
-    the changes are held and applied together by the "Appliquer" button (applied(dict)), so that the
-    user is not asked about re-reading at each setting."""
-    changed = Signal(str, object)
-    applied = Signal(dict)        # held changes {op: value}, applied together
-    action = Signal(str)          # "auto", "orig", "crop_auto", "crop_none", "deskew_auto"…
+AUTO = "auto"   # value of a setting worked out for each page (scale, deskew, crop)
+OPS = ("scale", "deskew", "crop", "levels", "clean", "restore")
+SECTION = {"scale": "Résolution", "deskew": "Redressement", "crop": "Recadrage", "levels": "Contraste",
+           "clean": "Nettoyage", "restore": "Restauration par réseau"}
+
+
+def norm(op, val):
+    """Value of a setting in a form that can be compared (absent = without effect)."""
+    if op == "scale":
+        return round(float(val or 1.0), 3)
+    if op == "deskew":
+        return round(float(val or 0), 2)
+    if op == "clean":
+        return int(val or 0)
+    if op == "crop":
+        return tuple(val) if val else ()
+    if op == "levels":
+        v = val or {}
+        if v.get("auto"):
+            return ("auto",)
+        c = (round(float(v.get("contrast", 1.0)), 2), int(v.get("brightness", 0) or 0))
+        return () if c == (1.0, 0) else c
+    return val or ""
+
+
+def value_text(op, prep) -> str:
+    """Value of a setting of a page, as shown in the header of its section."""
+    v = norm(op, (prep or {}).get(op))
+    if op == "scale":
+        return f"× {v:.2f}".replace(".", ",")
+    if op == "deskew":
+        return f"{v:.2f}°".replace(".", ",")
+    if op == "crop":
+        return "recadrée" if v else "page entière"
+    if op == "levels":
+        if not v:
+            return "inchangé"
+        if v == ("auto",):
+            return "automatique"
+        return f"{v[0]:.2f}".replace(".", ",") + (f" / {v[1]:+d}" if v[1] else "")
+    if op == "clean":
+        return {0: "aucun", 1: "léger", 2: "moyen", 3: "fort"}[v]
+    return {"": "aucune", "light": "réparation", "full": "reconstruction"}.get(v, str(v))
+
+
+class PrepPanel(QWidget):
+    """Image settings. A change is held and shown as a preview on the displayed page (held_changed); the footer
+    applies it to this page, to the selected pages or to all pages (apply_asked), or drops it."""
+    held_changed = Signal(bool)   # held changes; True: the widgets have to follow (button, change dropped)
+    apply_asked = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         c = _c()
-        self.setWidgetResizable(True)
-        self.setFrameShape(QFrame.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setFixedWidth(310)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        outer.addWidget(area, 1)
         w = QWidget()
         w.setObjectName("preppanel")
         w.setStyleSheet(f"QWidget#preppanel{{background:{c['panel']};}}"
                         f"QWidget#preppanel QLabel{{color:{c['text']};}}")
-        self.setWidget(w)
+        area.setWidget(w)
         lay = QVBoxLayout(w)
         lay.setContentsMargins(14, 12, 14, 12)
         lay.setSpacing(8)
         self._heads = {}
-        head = QLabel("Réglages avancés")
-        head.setStyleSheet("font-size:16px;font-weight:700;")
+        self._held = {}        # {"base": "auto" | "orig", setting: value | AUTO}
+        self._page_prep = {}   # settings of the displayed page
+        self._shown = {}       # the same with the held changes
+        self._reads = {"page": (1, 0), "sel": (0, 0), "all": (0, 0)}   # scope: (pages, pages already read)
+        head = QLabel("Réglages de l'image")
+        head.setStyleSheet("font-size:17px;font-weight:700;")
         lay.addWidget(head)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Appliquer à :"))
-        self.scope = QComboBox()
-        self.scope.addItem("Cette page", "page")
-        self.scope.addItem("Pages sélectionnées", "sel")
-        self.scope.addItem("Toutes les pages", "all")
-        self.scope.setToolTip("Pages modifiées par les réglages du panneau (les outils de dessin : page affichée)")
-        row.addWidget(self.scope, 1)
-        lay.addLayout(row)
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
         self.summary.setStyleSheet(f"color:{c['dim']};font-size:12px;")
         lay.addWidget(self.summary)
-        # held changes (pages already read): applied together
-        self.hold_check = None
-        self._held = {}
-        self.apply_box = QFrame()
-        self.apply_box.setObjectName("applybox")
-        self.apply_box.setStyleSheet(f"QFrame#applybox{{border:1px solid {_acc()};border-radius:6px;}}")
-        al = QVBoxLayout(self.apply_box)
-        al.setContentsMargins(8, 6, 8, 8)
-        al.setSpacing(6)
-        self.apply_lbl = QLabel("")
-        self.apply_lbl.setWordWrap(True)
-        self.apply_lbl.setStyleSheet("font-size:12px;")
-        al.addWidget(self.apply_lbl)
-        ar = QHBoxLayout()
-        self.apply_b = QPushButton("Appliquer")
-        self.apply_b.setStyleSheet(f"QPushButton{{background:{_acc()};color:white;border:0;border-radius:5px;"
-                                   "padding:5px 12px;font-weight:600;}")
-        self.apply_b.setToolTip("Applique en une fois les réglages modifiés aux pages choisies")
-        self.apply_b.clicked.connect(self._apply_held)
-        ar.addWidget(self.apply_b)
-        cb_ = QPushButton("Annuler")
-        cb_.setToolTip("Abandonne les réglages modifiés : retour aux réglages de la page")
-        cb_.clicked.connect(self._drop_held)
-        ar.addWidget(cb_)
-        ar.addStretch(1)
-        al.addLayout(ar)
-        self.apply_box.setVisible(False)
-        lay.addWidget(self.apply_box)
+        outer.addWidget(self._footer(c))
         # automatique
         box, bl = _section("Automatique")
+        box.setStyleSheet("QFrame#prepsec{border:0;}")
         b = QPushButton("Optimiser automatiquement")
         b.setStyleSheet(f"QPushButton{{background:{_acc()};color:white;border:0;border-radius:5px;padding:6px 10px;"
                         "font-weight:600;}")
         b.setToolTip("PartiScan choisit les réglages de chaque page (résolution, redressement, recadrage, "
                      "contraste, nettoyage, restauration des scans de faible qualité)")
-        b.clicked.connect(lambda: self.action.emit("auto"))
+        b.clicked.connect(lambda: self.hold_base("auto"))
         bl.addWidget(b)
         o = QPushButton("Rétablir l'image d'origine")
-        o.clicked.connect(lambda: self.action.emit("orig"))
+        o.clicked.connect(lambda: self.hold_base("orig"))
         bl.addWidget(o)
         lay.addWidget(box)
-        import os as _os
-        if not _os.environ.get("PS_OLDBAR"):
-            fine_lbl = QLabel("RÉGLAGES FINS")
-            fine_lbl.setStyleSheet(f"color:{c['dim']};font-size:11px;font-weight:600;padding-top:6px;")
-            lay.addWidget(fine_lbl)
+        fine_lbl = QLabel("RÉGLAGES FINS")
+        fine_lbl.setStyleSheet(f"color:{c['dim']};font-size:11px;font-weight:600;padding-top:6px;")
+        lay.addWidget(fine_lbl)
         # resolution
         box, bl = _section("Résolution", fold=True)
         self._heads["Résolution"] = getattr(box, "_head", None)
@@ -324,7 +357,7 @@ class PrepPanel(QScrollArea):
                               "16 pixels")
         r.addWidget(self.scale, 1)
         ab = QPushButton("Auto")
-        ab.clicked.connect(lambda: self.action.emit("scale_auto"))
+        ab.clicked.connect(lambda: self.hold("scale", AUTO, True))
         r.addWidget(ab)
         bl.addLayout(r)
         self.space_lbl = QLabel("")
@@ -343,7 +376,7 @@ class PrepPanel(QScrollArea):
         self.angle.setSuffix(" °")
         r.addWidget(self.angle, 1)
         ab = QPushButton("Auto")
-        ab.clicked.connect(lambda: self.action.emit("deskew_auto"))
+        ab.clicked.connect(lambda: self.hold("deskew", AUTO, True))
         r.addWidget(ab)
         bl.addLayout(r)
         h = QLabel("Outil Redresser : tracer un trait le long d'une ligne de portée.")
@@ -355,9 +388,9 @@ class PrepPanel(QScrollArea):
         box, bl = _section("Recadrage", fold=True)
         self._heads["Recadrage"] = getattr(box, "_head", None)
         r = QHBoxLayout()
-        for txt, key in (("Auto", "crop_auto"), ("Page entière", "crop_none")):
+        for txt, key in (("Auto", AUTO), ("Page entière", None)):
             pb = QPushButton(txt)
-            pb.clicked.connect(lambda _=False, k=key: self.action.emit(k))
+            pb.clicked.connect(lambda _=False, k=key: self.hold("crop", k, True))
             r.addWidget(pb)
         bl.addLayout(r)
         h = QLabel("Outil Recadrer : tracer le cadre à garder.")
@@ -365,8 +398,8 @@ class PrepPanel(QScrollArea):
         bl.addWidget(h)
         lay.addWidget(box)
         # couleurs
-        box, bl = _section("Couleurs et contraste", fold=True)
-        self._heads["Couleurs et contraste"] = getattr(box, "_head", None)
+        box, bl = _section("Contraste", fold=True)
+        self._heads["Contraste"] = getattr(box, "_head", None)
         self.levels = QComboBox()
         self.levels.addItem("Inchangés", "")
         self.levels.addItem("Automatiques", "auto")
@@ -437,9 +470,7 @@ class PrepPanel(QScrollArea):
         r.addWidget(self.pen)
         bl.addLayout(r)
         lay.addWidget(box)
-        import os as _os4
-        if not _os4.environ.get("PS_OLDBAR"):
-            box.hide()   # (eraser and line size: right-click on the tool)
+        box.hide()   # (eraser and line size: right-click on the tool)
         lay.addStretch(1)
         self._quiet = False
         self._timer = QTimer(self)
@@ -454,12 +485,10 @@ class PrepPanel(QScrollArea):
         self.brightness.valueChanged.connect(lambda _v: self._levels_changed(slow=True))
         self.clean.valueChanged.connect(lambda v: (self._clean_text(), self._emit("clean", int(v), slow=True)))
         self.restore.currentIndexChanged.connect(lambda _i: self._emit("restore", self.restore.currentData() or ""))
-        for w_ in (self.scale, self.angle, self.eraser, self.pen):
+        for w_ in (self.eraser, self.pen):
             w_.valueChanged.connect(lambda _v: self.update_heads())
-        for w_ in (self.levels, self.restore):
-            w_.currentIndexChanged.connect(lambda _i: self.update_heads())
-        self.clean.valueChanged.connect(lambda _v: self.update_heads())
         self.update_heads()
+        self.update_footer()
 
     # -------------------------------------------------- valeurs
     def _clean_text(self):
@@ -487,114 +516,240 @@ class PrepPanel(QScrollArea):
         self._pending[op] = val
         if slow:
             self._timer.start()
+            self.apply_b.setEnabled(True)   # (a click before the preview is not lost)
         else:
             self._flush()
 
     def _flush(self):
         self._timer.stop()
         pend, self._pending = self._pending, {}
-        if not pend:
-            return
-        held = bool(self._held)
-        if not held:
-            try:
-                held = bool(self.hold_check is not None and self.hold_check())
-            except Exception:  # noqa: BLE001
-                held = False
-        if held:
-            self._held.update(pend)
-            self._show_held()
-            return
         for op, val in pend.items():
-            self.changed.emit(op, val)
+            self._put(op, val)
+        if pend:
+            self._changed(False)
 
-    # -------------------------------------------------- held changes ("Appliquer" button)
-    def _show_held(self):
-        if not self._held:
-            self.apply_box.setVisible(False)
-            return
-        self.apply_lbl.setText("Réglages modifiés, pas encore appliqués. Les pages déjà lues seront à relire.")
-        self.apply_box.setVisible(True)
+    # -------------------------------------------------- held changes
+    def _put(self, op, val):
+        self._held.pop(op, None)
+        if val == AUTO or "base" in self._held or norm(op, val) != norm(op, self._page_prep.get(op)):
+            self._held[op] = val
+
+    def hold(self, op, val, sync=False):
+        """Change of a setting, held until it is applied. sync: made by a button, the widgets have to follow."""
+        self._flush()
+        self._put(op, val)
+        self._changed(sync)
+
+    def hold_base(self, base):
+        """All settings replaced: "auto" (automatic optimisation) or "orig" (original image)."""
+        self._timer.stop()
+        self._pending = {}
+        self._held = {"base": base}
+        self._changed(True)
+
+    def _changed(self, sync):
+        self.held_changed.emit(sync)
 
     def has_held(self) -> bool:
         return bool(self._held)
 
-    def _apply_held(self):
-        self._flush()
-        held, self._held = dict(self._held), {}
-        self.apply_box.setVisible(False)
-        if held:
-            self.applied.emit(held)
+    def held(self) -> dict:
+        return dict(self._held)
 
-    def _drop_held(self):
+    def forget(self):
+        """Held changes dropped or applied; the caller shows the page again."""
         self._timer.stop()
         self._pending = {}
         self._held = {}
-        self.apply_box.setVisible(False)
-        self.action.emit("revert")
 
-    def _set_widgets(self, op, val):
-        """Widget of a setting set to this value (quietly)."""
-        if op == "scale":
-            self.scale.setValue(float(val))
-        elif op == "deskew":
-            self.angle.setValue(float(val))
-        elif op == "clean":
-            self.clean.setValue(int(val))
-        elif op == "restore":
-            self.restore.setCurrentIndex(max(0, self.restore.findData(val or "")))
-        elif op == "levels":
-            lv = val or {}
-            self.levels.setCurrentIndex(0 if not lv else (1 if lv.get("auto") else 2))
-            if lv and not lv.get("auto"):
-                self.contrast.setValue(int(round(float(lv.get("contrast", 1.0)) * 100)))
-                self.brightness.setValue(int(lv.get("brightness", 0)))
+    def drop(self):
+        self.forget()
+        self._changed(True)
 
-    def show_prep(self, prep: dict, summary: str = "", space: float = 0.0):
-        """Values of the displayed page, without triggering a change."""
-        p = prep or {}
-        self._quiet = True
-        try:
-            self.scale.setValue(float(p.get("scale", 1.0) or 1.0))
-            self.angle.setValue(float(p.get("deskew", 0) or 0))
-            lv = p.get("levels") or {}
-            self.levels.setCurrentIndex(0 if not lv else (1 if lv.get("auto") else 2))
-            self.contrast.setValue(int(round(float(lv.get("contrast", 1.0)) * 100)) if lv and not lv.get("auto")
-                                   else 100)
-            self.brightness.setValue(int(lv.get("brightness", 0)) if lv and not lv.get("auto") else 0)
-            self.clean.setValue(int(p.get("clean", 0) or 0))
-            self.restore.setCurrentIndex(max(0, self.restore.findData(p.get("restore") or "")))
-            for op_, val_ in self._held.items():   # changes not yet applied stay shown
-                self._set_widgets(op_, val_)
-            self._clean_text()
-            man = self.levels.currentData() == "manual"
-            self.contrast.setEnabled(man)
-            self.brightness.setEnabled(man)
-            self.c_lbl.setText(f"{self.contrast.value() / 100:.2f}")
-            self.b_lbl.setText(f"{self.brightness.value():+d}")
-        finally:
-            self._quiet = False
+    def changes(self) -> list:
+        """[(section, value of the page, held value)] of the settings that change on the displayed page."""
+        return [(SECTION[op], value_text(op, self._page_prep), self._new_text(op)) for op in OPS
+                if norm(op, self._page_prep.get(op)) != norm(op, self._shown.get(op))]
+
+    def _new_text(self, op) -> str:
+        new = value_text(op, self._shown)
+        return "autre cadre" if op == "crop" and new == value_text(op, self._page_prep) else new
+
+    # -------------------------------------------------- footer
+    def _footer(self, c):
+        foot = QFrame()
+        foot.setObjectName("prepfoot")
+        foot.setStyleSheet(f"QFrame#prepfoot{{background:{c['alt']};border-top:1px solid {c['border']};}}"
+                           f"QFrame#prepfoot QLabel{{color:{c['text']};}}"
+                           "QWidget#prepseg{background:rgba(128,128,128,40);border-radius:7px;}"
+                           f"QWidget#prepseg QToolButton{{border:0;border-radius:5px;font-size:12px;color:{c['text']};}}"
+                           "QWidget#prepseg QToolButton:hover{background:rgba(128,128,128,50);}"
+                           "QWidget#prepseg QToolButton:checked{background:rgba(128,128,128,110);font-weight:600;}"
+                           f"QWidget#prepseg QToolButton:disabled{{color:{c['dim']};}}")
+        fl = QVBoxLayout(foot)
+        fl.setContentsMargins(14, 12, 14, 14)
+        fl.setSpacing(3)
+        self.foot_title = QLabel("")
+        self.foot_title.setStyleSheet("font-size:13px;font-weight:700;")
+        fl.addWidget(self.foot_title)
+        self.foot_what = QLabel("")
+        self.foot_what.setWordWrap(True)
+        self.foot_what.setStyleSheet(f"color:{c['dim']};font-size:12px;")
+        fl.addWidget(self.foot_what)
+        fl.addSpacing(5)
+        self.scope_lbl = QLabel("Appliquer à :")
+        fl.addWidget(self.scope_lbl)
+        seg = QWidget()
+        seg.setObjectName("prepseg")
+        seg.setAttribute(Qt.WA_StyledBackground, True)
+        sl = QHBoxLayout(seg)
+        sl.setContentsMargins(3, 3, 3, 3)
+        sl.setSpacing(2)
+        grp = QButtonGroup(seg)
+        grp.setExclusive(True)
+        self.scope_b = {}
+        for key, tip in (("page", "La page affichée"),
+                         ("sel", "Les pages sélectionnées dans le volet Partition (Ctrl+clic ou Maj+clic)"),
+                         ("all", "Toutes les pages du projet")):
+            b = QToolButton()
+            b.setCheckable(True)
+            b.setFixedHeight(26)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            b.setToolTip(tip)
+            grp.addButton(b)
+            sl.addWidget(b, 1)
+            b.clicked.connect(self.update_footer)
+            self.scope_b[key] = b
+        self.scope_b["page"].setChecked(True)
+        fl.addWidget(seg)
+        fl.addSpacing(3)
+        from ..theme import status
+        self.note = QLabel("")
+        self.note.setWordWrap(True)
+        self.note.setMinimumHeight(32)
+        self.note.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.note.setStyleSheet(f"QLabel{{color:{status('warn')['fg']};font-size:12px;}}")
+        fl.addWidget(self.note)
+        fl.addSpacing(3)
+        r = QHBoxLayout()
+        r.setSpacing(8)
+        from ..i18n import LANG
+        # ("Annuler" alone is translated by the word of Ctrl+Z)
+        self.cancel_b = QPushButton({"en": "Cancel", "de": "Abbrechen", "es": "Cancelar"}.get(LANG[0], "Annuler"))
+        self.cancel_b.setToolTip("Abandonne les réglages modifiés : retour aux réglages de la page")
+        self.cancel_b.setMinimumHeight(32)
+        self.cancel_b.clicked.connect(self.drop)
+        r.addWidget(self.cancel_b)
+        self.apply_b = QPushButton("Appliquer")
+        self.apply_b.setMinimumHeight(32)
+        self.apply_b.setStyleSheet(f"QPushButton{{background:{_acc()};color:white;border:0;border-radius:6px;"
+                                   "padding:5px 8px;font-weight:600;}"
+                                   "QPushButton:disabled{background:rgba(128,128,128,60);color:rgba(128,128,128,200);}")
+        self.apply_b.clicked.connect(lambda: (self._flush(), self.apply_asked.emit()))
+        r.addWidget(self.apply_b, 1)
+        fl.addLayout(r)
+        return foot
+
+    def scope(self) -> str:
+        """Pages the held changes will be applied to: "page", "sel" or "all"."""
+        return next((k for k, b in self.scope_b.items() if b.isChecked()), "page")
+
+    def set_scope(self, key):
+        self.scope_b[key].setChecked(True)
+        self.update_footer()
+
+    def set_counts(self, **reads):
+        """scope=(pages, pages already read)."""
+        self._reads.update(reads)
+        if self.scope() == "sel" and self._reads["sel"][0] < 2:
+            self.scope_b["page"].setChecked(True)
+        self.update_footer()
+
+    def apply_text(self) -> str:
+        n = self._reads[self.scope()][0]
+        return "Appliquer à cette page" if self.scope() == "page" or n < 2 else f"Appliquer aux {n} pages"
+
+    def note_text(self) -> str:
+        n, read = self._reads[self.scope()]
+        out = []
+        if self.scope() == "page" and not self.changes():
+            return ""
+        if read:
+            out.append("Page déjà lue : elle sera à relire." if n < 2 else f"{read} page(s) déjà lue(s) : à relire.")
+        if n > 1 and (AUTO in self._held.values()):
+            out.append("Réglages automatiques recalculés pour chaque page.")
+        from ..i18n import LANG
+        from ..plurals import plurals
+        return plurals(" ".join(_tr(x) for x in out), LANG[0])
+
+    def update_footer(self, *_):
+        on = self.has_held()
+        what = [s for s, _a, _b in self.changes()]
+        if self._held.get("base") == "auto":
+            title, sub = "Optimisation automatique à valider", ""
+        elif self._held.get("base") == "orig":
+            title, sub = "Image d'origine à valider", ""
+        elif on:
+            title, sub = f"{max(1, len(what))} réglage(s) à valider", ", ".join(_tr(s) for s in what)
+        else:
+            title, sub = "Aucun réglage à valider", _tr("L'image montrée est celle qui est lue.")
+        if self._held.get("base") and on:
+            sub = ", ".join(_tr(s) for s in what) or _tr("Rien ne change sur cette page.")
+        self.foot_title.setText(title)
+        self.foot_what.setText(sub)
+        n_sel, n_all = self._reads["sel"][0], self._reads["all"][0]
+        self.scope_b["page"].setText("Cette page")
+        self.scope_b["sel"].setText(f"Sélection ({n_sel})" if n_sel > 1 else "Sélection")
+        self.scope_b["sel"].setEnabled(n_sel > 1)
+        self.scope_b["all"].setText(f"Toutes ({n_all})")
+        self.note.setText(self.note_text() if on else "")
+        self.apply_b.setText(self.apply_text() if on else "Appliquer")
+        self.apply_b.setEnabled(on)
+        self.cancel_b.setEnabled(on)
+
+    def show_prep(self, page_prep: dict, shown: dict | None = None, summary: str = "", tip: str = "",
+                  space: float = 0.0, widgets: bool = True):
+        """Values of the displayed page. shown: with the held changes; widgets: False when the change comes from
+        them (a "manual setting" without effect yet must stay chosen)."""
+        self._page_prep = dict(page_prep or {})
+        self._shown = p = dict(page_prep if shown is None else shown)
+        if widgets:
+            self._quiet = True
+            try:
+                self.scale.setValue(float(p.get("scale", 1.0) or 1.0))
+                self.angle.setValue(float(p.get("deskew", 0) or 0))
+                lv = p.get("levels") or {}
+                man = bool(lv) and not lv.get("auto")
+                self.levels.setCurrentIndex(0 if not lv else (2 if man else 1))
+                self.contrast.setValue(int(round(float(lv.get("contrast", 1.0)) * 100)) if man else 100)
+                self.brightness.setValue(int(lv.get("brightness", 0)) if man else 0)
+                self.clean.setValue(int(p.get("clean", 0) or 0))
+                self.restore.setCurrentIndex(max(0, self.restore.findData(p.get("restore") or "")))
+                self._clean_text()
+                self.contrast.setEnabled(man)
+                self.brightness.setEnabled(man)
+                self.c_lbl.setText(f"{self.contrast.value() / 100:.2f}")
+                self.b_lbl.setText(f"{self.brightness.value():+d}")
+            finally:
+                self._quiet = False
         self.summary.setText(summary)
+        self.summary.setToolTip(tip)
         sc = float(p.get("scale", 1.0) or 1.0)
         self.space_lbl.setText(f"Interligne : {space * sc:.0f} px (visé : 16 px)" if space else "")
-        self._crop_val = "recadrée" if p.get("crop") else "page entière"
         self.update_heads()
+        self.update_footer()
 
     def update_heads(self):
-        """Value of each collapsed section, next to its title."""
-        h = getattr(self, "_heads", {}) or {}
-        vals = {"Résolution": f"× {self.scale.value():.2f}".replace(".", ","),
-                "Redressement": f"{self.angle.value():.2f}°".replace(".", ","),
-                "Recadrage": getattr(self, "_crop_val", ""),
-                "Couleurs et contraste": self.levels.currentText().lower(),
-                "Nettoyage": self.clean_lbl.text(),
-                "Restauration par réseau": (self.restore.currentText().split(" (")[0].lower()
-                                            if self.restore.currentData() else "aucune"),
-                "Outils": f"gomme {self.eraser.value()} px, trait {self.pen.value()} px"}
-        for k, v in vals.items():
-            hd = h.get(k)
-            if hd is not None and hasattr(hd, "set_value"):
-                hd.set_value(v)
+        """Value of each section on the right of its title; old → new when a change waits to be applied."""
+        for op, title in SECTION.items():
+            h = self._heads.get(title)
+            if h is not None:
+                same = norm(op, self._page_prep.get(op)) == norm(op, self._shown.get(op))
+                h.set_value(value_text(op, self._shown) if same else self._new_text(op),
+                            None if same else value_text(op, self._page_prep))
+        h = self._heads.get("Outils")
+        if h is not None:
+            h.set_value(f"gomme {self.eraser.value()} px, trait {self.pen.value()} px")
 
 
 class CanvasTools(QObject):
@@ -610,7 +765,6 @@ class CanvasTools(QObject):
         self._start = None
         self._pts = []
         self._item = None
-        self.crop_rect = None   # cadre actuel (outil Recadrer)
         self._crop_items = []
         viewer.view.viewport().installEventFilter(self)
 
@@ -644,7 +798,6 @@ class CanvasTools(QObject):
             except RuntimeError:
                 pass
         self._crop_items = []
-        self.crop_rect = rect
         if rect is None:
             return
         sc = self._scene()

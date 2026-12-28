@@ -29,3 +29,12 @@ docs/plan_allegement_interface.md
 *.dmp
 build_portable/
 build_ci/
+
+# Audio playback: SoundFont downloaded by tools/get_soundfont.py (36 MB); TinySoundFont libraries built
+# locally by tools/build_tsf.py (the Windows DLL is kept)
+partiscan/sound/*.sf2
+partiscan/sound/*.sf3
+partiscan/sound/*.part
+partiscan/sound/MuseScore_General_*.md
+partiscan/native/linux_*/
+partiscan/native/macos/

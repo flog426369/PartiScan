@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import tempfile
 
-ACCENT = "#2093fe"   # main colour (adjustable: Preferences ▸ Display)
+ACCENT = "#2093fe"   # main colour (adjustable: Preferences ▸ Appearance)
 ACCENTS = [("Bleu", "#2093fe"), ("Turquoise", "#14a3a3"), ("Vert", "#2e9d55"), ("Violet", "#7b5cd6"),
            ("Rose", "#d6489a"), ("Rouge", "#d64545"), ("Orange", "#e07a1f"), ("Graphite", "#5f6b7a")]
 _ACC = [ACCENT]
@@ -43,6 +43,39 @@ COLORS = {
               "bar_sep": "#c3c8d0", "label_bg": "#dde1e7", "label_fg": "#1f2430"},
 }
 CURRENT = ["dark"]
+
+# Status colours (same meaning everywhere, readable in both themes):
+#   solid: dots, badges, filled buttons (white text on it); bg / fg / border: pills and banners
+# type scale of the interface, in px (Qt's px are logical pixels: they follow the Windows / macOS
+# display scaling). Every "font-size" of the windows takes one of these sizes (tests/test_theme_fonts.py).
+FONT_SIZES = {"small": 11, "caption": 12, "text": 13, "subtitle": 15, "title": 17, "heading": 20}
+
+
+STATUS = {
+    "light": {
+        "ok": {"solid": "#1a7f37", "bg": "#e3f4e8", "fg": "#1a6b32", "border": "#9fd8b0"},
+        "warn": {"solid": "#d9730d", "bg": "#fff1dc", "fg": "#7a4100", "border": "#f0c48a"},
+        "error": {"solid": "#e5484d", "bg": "#fdeaea", "fg": "#a3262a", "border": "#f3b0b2"},
+        "info": {"solid": "#2093fe", "bg": "#e8f1ff", "fg": "#0b3a75", "border": "#9cc0f5"},
+    },
+    "dark": {
+        "ok": {"solid": "#2e9d55", "bg": "#1d3326", "fg": "#86d9a2", "border": "#2f5a3d"},
+        "warn": {"solid": "#e0841f", "bg": "#3a2a17", "fg": "#f5b971", "border": "#6b4a22"},
+        "error": {"solid": "#e5484d", "bg": "#3d1f21", "fg": "#f19a9d", "border": "#6e2f33"},
+        "info": {"solid": "#2093fe", "bg": "#1d2b40", "fg": "#9cc5ff", "border": "#2f4d78"},
+    },
+}
+
+
+def status(kind: str) -> dict:
+    """Colours of a status ("ok", "warn", "error", "info") in the current theme."""
+    return STATUS[CURRENT[0]][kind]
+
+
+def pill_css(kind: str) -> str:
+    """Style sheet of a status pill (rounded label)."""
+    s = status(kind)
+    return f"background:{s['bg']};color:{s['fg']};"
 
 
 def colors() -> dict:
@@ -85,6 +118,14 @@ def _icons_dir(c: dict) -> str:
     """Small SVG images of the checked boxes, radio buttons and arrows (Qt style sheets can only
     draw them from files)."""
     d = os.path.join(tempfile.gettempdir(), "partiscan_theme_" + CURRENT[0])
+    # outside the temporary folder: a cleaner emptying it during the session took the arrows and boxes
+    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    d2 = os.path.join(base, "PartiScan", "theme_" + CURRENT[0])
+    try:
+        os.makedirs(d2, exist_ok=True)
+        d = d2
+    except OSError:
+        pass
     os.makedirs(d, exist_ok=True)
     fg = c["text"]
     files = {

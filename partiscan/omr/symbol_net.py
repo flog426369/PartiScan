@@ -36,7 +36,7 @@ def model_path() -> str:
 
 
 def available() -> bool:
-    if not ENABLED[0] or os.environ.get("PS_NONET"):
+    if not ENABLED[0]:
         return False
     if _session[0] is None and _session[1] is None:
         try:

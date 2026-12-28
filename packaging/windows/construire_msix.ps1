@@ -43,6 +43,9 @@ if (-not $SansExe) {
     $ErrorActionPreference = "Continue"
     & $Py -m pip show pyinstaller *> $null
     if ($LASTEXITCODE -ne 0) { & $Py -m pip install pyinstaller; if ($LASTEXITCODE -ne 0) { throw "Installation de PyInstaller impossible" } }
+    # audio playback: the SoundFont (36 MB, not in Git) downloaded once into partiscan\sound
+    & $Py (Join-Path $Root "tools\get_soundfont.py")
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Banque de sons non téléchargée : la lecture utilisera le synthétiseur MIDI du système" }
     & $Py -m PyInstaller (Join-Path $Here "PartiScan.spec") --noconfirm --distpath (Join-Path $Build "dist") --workpath (Join-Path $Build "work")
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller a échoué (voir les messages ci-dessus)" }
     $ErrorActionPreference = "Stop"

@@ -1,16 +1,18 @@
-"""Home screen ("Home" tab): new quick or full project, opening, recent projects as
-thumbnails (first page of each project)."""
+"""Home screen ("Home" tab): a new project of each type (card with a diagram of what the type
+does), opening, recent projects as large thumbnails (first page and type of each project)."""
 from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import zipfile
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QListView, QListWidget, QListWidgetItem, QMenu,
-                               QPushButton, QStyle, QStyledItemDelegate, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QStyle, QStyledItemDelegate, QVBoxLayout,
+                               QWidget)
 
 THUMB_W, THUMB_H = 150, 200
 
@@ -31,12 +33,27 @@ def _svg_icon(body: str, color: str, size: int = 48) -> QIcon:
                     f'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{body}</svg>', size)
 
 
-ICON_QUICK = '<path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12L13 2z"/>'
-ICON_FULL = ('<path d="M12 3l9 4.5-9 4.5-9-4.5z"/><path d="M3 12l9 4.5 9-4.5"/>'
-             '<path d="M3 16.5L12 21l9-4.5"/>')
 ICON_OPEN = '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
 ICON_XML = ('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'
             '<path d="M9.5 13l-2 2 2 2M14.5 13l2 2-2 2"/>')
+
+
+def project_type_of(path: str) -> str:
+    """Project type stored in a .psproj ("part", "score", "parts", "score_parts" or "")."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            with z.open("score.json") as f:
+                tail = b""
+                while True:
+                    chunk = f.read(1 << 20)
+                    if not chunk:
+                        return ""
+                    m = re.search(rb'"project_type":\s*"(\w*)"', tail + chunk)
+                    if m:
+                        return m.group(1).decode("ascii", "ignore")
+                    tail = chunk[-64:]
+    except (OSError, zipfile.BadZipFile, KeyError):
+        return ""
 
 
 def project_thumbnail(path: str) -> QPixmap | None:
@@ -134,69 +151,339 @@ class _Banner(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.TextAntialiasing)
         paint_banner(p, self.width(), self.height(), __version__)
-        # engines (HOMR network under AGPL): kept on the banner
-        f = QFont(self.font())
-        f.setPixelSize(12)
-        p.setFont(f)
-        p.setPen(QColor(255, 255, 255, 170))
-        p.drawText(QRectF(36, self.height() - 26, self.width() * 0.6, 20), Qt.AlignLeft | Qt.AlignVCenter,
-                   __import__("partiscan.i18n", fromlist=["tr"]).tr(
-                       "Reconnaissance : moteur PartiScan et réseau HOMR (lecteur de portées, licence AGPL)"))
         p.end()
 
 
-class _Card(QFrame):
-    """"New project" card: icon, title, description, buttons."""
+def _tr(text: str) -> str:
+    from ..i18n import tr
+    return tr(text)
 
-    def __init__(self, icon_svg, title, text, buttons, parent=None):
+
+def _tint_bg(c: dict) -> str:
+    """Background of the diagrams and previews: a little apart from the card."""
+    base = QColor(c["base"])
+    return (base.darker(104) if base.lightness() > 128 else base.lighter(125)).name()
+
+
+# colour of each project type (card band, diagram background, hover)
+TYPE_COLORS = {"part": "#e5484d", "score": "#6e56cf", "capture": "#0b9fa8", "parts": "#2f9e44",
+               "score_parts": "#e8790c"}
+
+
+def _rgba(color: str, alpha: int) -> str:
+    q = QColor(color)
+    return f"rgba({q.red()},{q.green()},{q.blue()},{alpha})"
+
+
+# colours of the instruments in the diagrams (flute, clarinet, trumpet, violin) and of the corrections
+_INSTR = ("#ef6b6b", "#33b38a", "#f2a531", "#8b6cf0")
+_FIX = "#f08a24"
+
+
+class TypeDiagram(QWidget):
+    """Simple diagram of what a project type contains (pages drawn with coloured staves)."""
+
+    W, H = 120, 84
+
+    def __init__(self, kind: str, parent=None):
         super().__init__(parent)
+        self.kind = kind
+        self.active = False
+        self.setFixedSize(self.W, self.H)
+
+    def set_active(self, on: bool):
+        self.active = bool(on)
+        self.update()
+
+    # drawing helpers (coordinates of a 112×80 drawing, centred in the widget)
+    @staticmethod
+    def _lines(p, x, y, w, col, n=3, gap=2.4, h=1.3):
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(col))
+        for i in range(n):
+            p.drawRoundedRect(QRectF(x, y + i * gap, w, h), h / 2, h / 2)
+
+    @staticmethod
+    def _page(p, x, y, w, h, stroke=None):
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 20))
+        p.drawRoundedRect(QRectF(x + 1.5, y + 2, w, h), 4, 4)
+        p.setBrush(QColor("white"))
+        p.setPen(QPen(QColor(stroke), 1.6) if stroke else QPen(QColor("#dbe1ea"), 1))
+        p.drawRoundedRect(QRectF(x, y, w, h), 4, 4)
+
+    def _score(self, p, x, y, w, h, cols, stroke=None):
+        self._page(p, x, y, w, h, stroke)
+        for k in range(2):
+            y0 = y + 6 + k * (h - 8) / 2
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#9aa4b4"))
+            p.drawRect(QRectF(x + 4, y0, 1.6, len(cols) * 6 - 3))
+            for i, col in enumerate(cols):
+                self._lines(p, x + 8, y0 + i * 6, w - 12, col, 2, 2.4)
+
+    def _part(self, p, x, y, w, h, col, rows):
+        self._page(p, x, y, w, h)
+        for r in range(rows):
+            self._lines(p, x + 5, y + 6 + r * ((h - 8) / rows), w - 10, col, 3, 2.2, 1.2)
+
+    @staticmethod
+    def _arrow(p, x1, x2, y, col, dashed=False, back=False):
+        pen = QPen(QColor(col), 1.8)
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        if dashed:
+            pen.setDashPattern([2.0, 1.6])
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawLine(QPointF(x1, y), QPointF(x2, y))
+        p.setPen(QPen(QColor(col), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        tip, d = (x1, 1) if back else (x2, -1)
+        path = QPainterPath(QPointF(tip + d * 6, y - 4))
+        path.lineTo(QPointF(tip, y))
+        path.lineTo(QPointF(tip + d * 6, y + 4))
+        p.drawPath(path)
+
+    def paintEvent(self, _ev):  # noqa: N802
         c = _c()
-        self.setObjectName("homecard")
-        self.setStyleSheet(f"QFrame#homecard{{background:{c['panel']};border:1px solid {c['border']};"
-                           "border-radius:10px;}"
-                           f"QFrame#homecard QLabel{{color:{c['text']};background:transparent;border:0;}}")
+        acc = _acc()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        tint = QColor(TYPE_COLORS.get(self.kind, acc))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(_tint_bg(c)))
+        p.drawRoundedRect(QRectF(self.rect()), 10, 10)
+        tint.setAlpha(38)
+        p.setBrush(tint)
+        p.drawRoundedRect(QRectF(self.rect()), 10, 10)
+        p.translate((self.W - 112) / 2, (self.H - 80) / 2 + 1)
+        fl, cl, tp, vn = _INSTR
+        k = self.kind
+        if k == "part":
+            self._part(p, 36, 9, 40, 62, fl, 6)
+        elif k == "score":
+            self._score(p, 33, 8, 46, 64, [fl, cl, tp, vn])
+        elif k == "capture":
+            p.setPen(QPen(QColor("#dbe1ea"), 1))
+            p.setBrush(QColor("white"))
+            p.drawRoundedRect(QRectF(14, 8, 84, 62), 6, 6)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#e9edf3"))
+            p.drawRoundedRect(QRectF(14.5, 8.5, 83, 10), 5, 5)
+            for i, col in enumerate(("#ef6b6b", "#f2a531", "#33b38a")):
+                p.setBrush(QColor(col))
+                p.drawEllipse(QPointF(21 + i * 6, 13.5), 1.8, 1.8)
+            self._lines(p, 20, 26, 72, "#cfd6e1", 5, 2.4, 1.2)
+            self._lines(p, 20, 48, 72, "#cfd6e1", 5, 2.4, 1.2)
+            sel = QColor(acc)
+            sel.setAlpha(26)
+            p.setBrush(sel)
+            pen = QPen(QColor(acc), 1.5)
+            pen.setDashPattern([2.6, 2])
+            p.setPen(pen)
+            p.drawRoundedRect(QRectF(18, 22, 66, 18), 3, 3)
+            self._lines(p, 22, 26, 58, acc, 5, 2.4, 1.2)
+        elif k == "parts":
+            for i, col in enumerate((fl, cl, tp)):
+                self._part(p, 4 + i * 12, 14 + i * 6, 26, 40, col, 4)
+            self._arrow(p, 60, 75, 40, acc)
+            self._score(p, 80, 14, 28, 48, [fl, cl, tp], acc)
+        elif k == "score_parts":
+            self._score(p, 6, 8, 46, 64, [fl, cl, tp], acc)
+            for i, col in enumerate((fl, cl, tp)):
+                self._part(p, 74 + i * 9, 18 + i * 5, 22, 32, col, 3)
+            self._arrow(p, 56, 71, 32, _FIX, dashed=True, back=True)
+        p.end()
+
+
+class _Pill(QWidget):
+    """Small rounded label: "Rapide", "(beta)"."""
+
+    STYLES = {"fast": ("#e1f5ec", "#177a56"), "beta": ("#fff1e0", "#b45f05")}
+
+    def __init__(self, text, kind, parent=None):
+        super().__init__(parent)
+        self.text = _tr(text)
+        from ..theme import status
+        st_ = status({"fast": "ok", "beta": "warn"}[kind])
+        self.bg, self.fg = st_["bg"], st_["fg"]
+        f = QFont(self.font())
+        f.setPixelSize(11)
+        f.setBold(True)
+        self.setFont(f)
+        self.setFixedSize(self.fontMetrics().horizontalAdvance(self.text) + 18, 18)
+
+    def paintEvent(self, _ev):  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(self.bg))
+        p.drawRoundedRect(QRectF(self.rect()), 9, 9)
+        p.setPen(QColor(self.fg))
+        p.drawText(QRectF(self.rect()), Qt.AlignCenter, self.text)
+        p.end()
+
+
+class _Keys(QWidget):
+    """Keys of a shortcut drawn as keycaps ([Win] + [Maj] + [S])."""
+
+    def __init__(self, keys, parent=None):
+        super().__init__(parent)
+        self.keys = [_tr(k) for k in keys]
+        f = QFont(self.font())
+        f.setPixelSize(12)
+        f.setBold(True)
+        self.setFont(f)
+        fm = self.fontMetrics()
+        self._w = [max(22, fm.horizontalAdvance(k) + 14) for k in self.keys]
+        self._plus = fm.horizontalAdvance("+") + 8
+        self.setFixedSize(int(sum(self._w) + self._plus * (len(self.keys) - 1)) + 2, 24)
+
+    def paintEvent(self, _ev):  # noqa: N802
+        c = _c()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        x = 1.0
+        for i, (k, w) in enumerate(zip(self.keys, self._w)):
+            r = QRectF(x, 1, w, 20)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(c["border"]))
+            p.drawRoundedRect(r.translated(0, 2), 5, 5)
+            p.setBrush(QColor(c["alt"]))
+            p.setPen(QPen(QColor(c["border"]), 1))
+            p.drawRoundedRect(r, 5, 5)
+            p.setPen(QColor(c["text"]))
+            p.drawText(r, Qt.AlignCenter, k)
+            x += w
+            if i < len(self.keys) - 1:
+                p.setPen(QColor(c["dim"]))
+                p.drawText(QRectF(x, 0, self._plus, 22), Qt.AlignCenter, "+")
+                x += self._plus
+        p.end()
+
+
+class _TypeCard(QFrame):
+    """"New project" card of a type: diagram, title (+ pill), description, button. The whole card is
+    clickable; when hovered it takes the accent colour."""
+
+    def __init__(self, kind, title, text, button, fn, pill=None, parent=None):
+        super().__init__(parent)
+        self.kind = kind
+        self._fn = fn
+        c = _c()
+        self.setObjectName("typecard")
+        self.setAttribute(Qt.WA_Hover, True)
+        self.setCursor(Qt.PointingHandCursor)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(18, 16, 18, 16)
+        lay.setContentsMargins(10, 9, 14, 9)
         lay.setSpacing(16)
-        ic = QLabel()
-        ic.setPixmap(_svg_icon(icon_svg, _acc(), 96).pixmap(QSize(44, 44)))
-        ic.setFixedSize(52, 52)
-        ic.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
-        lay.addWidget(ic, 0, Qt.AlignTop)
+        self.diagram = TypeDiagram(kind)
+        lay.addWidget(self.diagram, 0, Qt.AlignVCenter)
         col = QVBoxLayout()
-        col.setSpacing(6)
+        col.setSpacing(3)
+        col.addStretch(1)
+        head = QHBoxLayout()
+        head.setSpacing(8)
         t = QLabel(title)
-        t.setStyleSheet("font-size:17px;font-weight:700;")
-        col.addWidget(t)
+        t.setObjectName("typetitle")
+        head.addWidget(t, 0)
+        if pill:
+            head.addWidget(_Pill(*pill), 0, Qt.AlignVCenter)
+        head.addStretch(1)
+        col.addLayout(head)
         d = QLabel(text)
+        d.setObjectName("typetext")
         d.setWordWrap(True)
-        d.setStyleSheet(f"font-size:13px;color:{c['dim']};")
         col.addWidget(d)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        for k, (label, fn) in enumerate(buttons):
-            b = QPushButton(label)
-            b.setCursor(Qt.PointingHandCursor)
-            if k == 0:
-                b.setStyleSheet(f"QPushButton{{background:{_acc()};color:white;border:0;border-radius:5px;"
-                                "padding:7px 16px;font-weight:600;}"
-                                f"QPushButton:hover{{background:{QColor(_acc()).lighter(112).name()};}}")
-            else:
-                b.setStyleSheet(f"QPushButton{{background:transparent;color:{c['text']};border:1px solid "
-                                f"{c['border']};border-radius:5px;padding:6px 14px;}}"
-                                "QPushButton:hover{background:rgba(128,128,128,40);}")
-            b.clicked.connect(fn)
-            row.addWidget(b)
-        row.addStretch(1)
-        col.addSpacing(4)
-        col.addLayout(row)
+        if kind == "capture":
+            from ..platform_keys import screenshot_keys
+            kr = QHBoxLayout()
+            kr.setSpacing(6)
+            kl = QLabel("Copie d'écran :")
+            kl.setObjectName("typetext")
+            kr.addWidget(kl)
+            kr.addWidget(_Keys(screenshot_keys()))
+            kr.addStretch(1)
+            col.addSpacing(2)
+            col.addLayout(kr)
+        col.addStretch(1)
         lay.addLayout(col, 1)
+        self.button = QPushButton(button)
+        self.button.setCursor(Qt.PointingHandCursor)
+        self.button.clicked.connect(lambda _checked=False: fn())   # clicked(bool) must not reach fn
+        lay.addWidget(self.button, 0, Qt.AlignVCenter)
+        self._c = c
+        self._style(False)
+
+    def _style(self, hot: bool):
+        c = self._c
+        col = TYPE_COLORS.get(self.kind, _acc())
+        acc = _acc()   # hover / selection: main colour of the Preferences
+        # same border width and margins in both states: hovering must not move or rewrap anything
+        rest = QColor(c["border"])
+        base = QColor(c["base"])
+        rest = QColor((rest.red() + base.red()) // 2, (rest.green() + base.green()) // 2,
+                      (rest.blue() + base.blue()) // 2).name()
+        border = acc if hot else rest
+        w = 2
+        self.setStyleSheet(
+            f"QFrame#typecard{{background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {_rgba(col, 18)},"
+            f"stop:0.55 {c['base']},stop:1 {c['base']});border:{w}px solid {border};"
+            f"border-left:5px solid {acc if hot else col};border-radius:12px;}}"
+            f"QFrame#typecard QLabel{{background:transparent;border:0;}}"
+            f"QLabel#typetitle{{color:{c['text']};font-size:17px;font-weight:650;}}"
+            f"QLabel#typetext{{color:{c['dim']};font-size:13px;}}")
+        if hot:
+            self.button.setStyleSheet(
+                f"QPushButton{{background:{acc};color:white;border:1px solid {acc};border-radius:8px;"
+                "padding:8px 16px;font-weight:600;font-size:13px;}"
+                f"QPushButton:hover{{background:{QColor(acc).lighter(112).name()};}}")
+        else:
+            self.button.setStyleSheet(
+                f"QPushButton{{background:{c['base']};color:{c['text']};border:1px solid {c['border']};"
+                "border-radius:8px;padding:8px 16px;font-weight:600;font-size:13px;}")
+        self.diagram.set_active(hot)
+
+    def enterEvent(self, ev):  # noqa: N802
+        self._style(True)
+        super().enterEvent(ev)
+
+    def leaveEvent(self, ev):  # noqa: N802
+        self._style(False)
+        super().leaveEvent(ev)
+
+    def mouseReleaseEvent(self, ev):  # noqa: N802
+        if ev.button() == Qt.LeftButton and self.rect().contains(ev.position().toPoint()):
+            self._fn()
+        super().mouseReleaseEvent(ev)
+
+
+# the types offered on the home screen, in this order (key, title, description, button, pill)
+HOME_TYPES = (
+    ("part", "Une partie", "Un seul instrument, sur une ou plusieurs portées (flûte, piano…).",
+     "Choisir le PDF…", None),
+    ("score", "Un conducteur ou une partition multi-instruments", "Tous les instruments sur chaque système.",
+     "Choisir le PDF…", None),
+    ("capture", "Une partition depuis une copie d'écran",
+     "Faites une copie d'écran de la partition, puis collez-la : PartiScan lit tout et ouvre directement les "
+     "corrections.", "Coller la capture", None),
+    ("parts", "Un conducteur reconstitué depuis des parties",
+     "Les parties séparées sont réunies, mesure par mesure, en un conducteur.", "Choisir les parties…",
+     ("(beta)", "beta")),
+    ("score_parts", "Un conducteur amélioré avec des parties",
+     "Les parties séparées corrigent la lecture du conducteur. Choisissez le conducteur, puis ses parties.",
+     "Choisir le conducteur…", ("(beta)", "beta")),
+)
+
+
+# type of a recent project, shown on its thumbnail
+SHORT_TYPES = {"part": "Une partie", "score": "Conducteur", "parts": "Conducteur reconstitué",
+               "score_parts": "Conducteur amélioré"}
 
 
 class HomePane(QWidget):
-    """Home: create a project (quick or full), open, recent projects."""
+    """Home: create a project of a given type, open, recent projects."""
 
-    open_recent = Signal(str)
 
     def __init__(self, win, parent=None):
         super().__init__(parent)
@@ -210,15 +497,17 @@ class HomePane(QWidget):
         outer.setSpacing(0)
         outer.addWidget(_Banner())
         body = QHBoxLayout()
-        body.setContentsMargins(36, 26, 36, 26)
-        body.setSpacing(32)
+        body.setContentsMargins(36, 24, 36, 24)
+        body.setSpacing(64)
         outer.addLayout(body, 1)
-        # left column: new project
+        # left column: new project, one card per type
         left = QVBoxLayout()
-        left.setSpacing(14)
+        left.setContentsMargins(0, 0, 8, 0)
+        left.setSpacing(10)
         h = QLabel("Nouveau projet")
         h.setStyleSheet(f"font-size:20px;font-weight:700;color:{c['text']};")
         left.addWidget(h)
+        left.addSpacing(6)
         # recognition engine of the new project (default: the one in the Preferences)
         from PySide6.QtWidgets import QComboBox
         from .main_window import ENGINE_CHOICES
@@ -245,20 +534,11 @@ class HomePane(QWidget):
             el.hide()
             self.engine.hide()
         self._sync_engine()
-        left.addWidget(_Card(
-            ICON_QUICK, "Projet rapide",
-            "Partitions simples et de bonne qualité. Choisissez le fichier (ou collez une capture d'écran) : "
-            "PartiScan prépare les pages, reconnaît la partition et vous amène directement aux corrections. "
-            "Les modes Source et Reconnaissance restent accessibles pour reprendre la main.",
-            [("Choisir des fichiers…", lambda: win.new_project_flow("quick")),
-             ("Coller une capture", lambda: win.new_project_flow("quick", capture=True))]))
-        left.addWidget(_Card(
-            ICON_FULL, "Projet complet",
-            "Partitions complexes, conducteurs, parties à la suite. Vous préparez les images en mode Source, "
-            "confirmez les informations et le type de projet, vérifiez les portées et les instruments, puis "
-            "lancez la reconnaissance.",
-            [("Choisir des fichiers…", lambda: win.new_project_flow("full")),
-             ("Coller une capture", lambda: win.new_project_flow("full", capture=True))]))
+        self.cards = []
+        for kind, title, text, button, pill in HOME_TYPES:
+            card = _TypeCard(kind, title, text, button, lambda k=kind: win.new_project_flow(k), pill)
+            self.cards.append(card)
+            left.addWidget(card)
         links = QHBoxLayout()
         links.setSpacing(10)
         for svg, label, fn in ((ICON_OPEN, "Ouvrir un projet…", win.open_project),
@@ -268,25 +548,39 @@ class HomePane(QWidget):
             b.setIconSize(QSize(18, 18))
             b.setCursor(Qt.PointingHandCursor)
             b.setStyleSheet(f"QPushButton{{background:transparent;color:{c['text']};border:1px solid {c['border']};"
-                            "border-radius:5px;padding:7px 14px;text-align:left;}"
-                            "QPushButton:hover{background:rgba(128,128,128,40);}")
+                            "border-radius:8px;padding:8px 14px;text-align:left;font-weight:600;}"
+                            f"QPushButton:hover{{background:{_acc()};border-color:{_acc()};color:white;}}")
             b.clicked.connect(fn)
             links.addWidget(b)
         links.addStretch(1)
-        left.addLayout(links)
         left.addStretch(1)
         lw = QWidget()
+        lw.setObjectName("homeleft")
+        lw.setStyleSheet("QWidget#homeleft{background:transparent;}")
         lw.setLayout(left)
-        lw.setMaximumWidth(560)
-        lw.setMinimumWidth(380)
-        body.addWidget(lw, 4)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea{background:transparent;border:0;}"
+                             "QScrollArea > QWidget > QWidget{background:transparent;}")
+        scroll.setWidget(lw)
+        # never narrower than its cards (titles on one line): no card cut on the right
+        scroll.setMinimumWidth(max(520, lw.minimumSizeHint().width() + scroll.verticalScrollBar().sizeHint().width()
+                                   + 4))
+        scroll.setMaximumWidth(max(860, scroll.minimumWidth()))
+        body.addWidget(scroll, 6)
         # right column: recent projects
         right = QVBoxLayout()
-        right.setSpacing(10)
+        right.setSpacing(12)
         h2 = QLabel("Projets récents")
         h2.setStyleSheet(f"font-size:20px;font-weight:700;color:{c['text']};")
         right.addWidget(h2)
+        # "Open a project / a MusicXML file": at the top of the recent projects (always visible, not under the
+        # five type cards)
+        right.addLayout(links)
         self.empty = QLabel("Aucun projet récent : les projets enregistrés apparaîtront ici.")
+        self.empty.setWordWrap(True)
         self.empty.setStyleSheet(f"color:{c['dim']};font-size:13px;")
         right.addWidget(self.empty)
         self.recent = QListWidget()
@@ -304,7 +598,8 @@ class HomePane(QWidget):
         self.recent.customContextMenuRequested.connect(self._menu)
         self.recent.itemClicked.connect(self._open)
         right.addWidget(self.recent, 1)
-        body.addLayout(right, 6)
+        right.addStretch(0)   # no recent project: the title and the message stay at the top
+        body.addLayout(right, 5)
         self._thumbs: dict = {}
 
     def _sync_engine(self):
@@ -332,14 +627,16 @@ class HomePane(QWidget):
             exists = os.path.exists(path)
             key = (path, os.path.getmtime(path) if exists else 0)
             if key not in self._thumbs:
-                self._thumbs[key] = project_thumbnail(path) if exists else None
-            pm = self._thumbs[key]
+                self._thumbs[key] = ((project_thumbnail(path), project_type_of(path)) if exists else (None, ""))
+            pm, ptype = self._thumbs[key]
             it = QListWidgetItem()
             it.setData(Qt.DecorationRole, pm if pm is not None else QPixmap())
             date = time.strftime("%d/%m/%Y %H:%M", time.localtime(key[1])) if exists else ""
+
             it.setData(Qt.UserRole, path)
             it.setData(Qt.UserRole + 1, {"name": os.path.splitext(os.path.basename(path))[0],
-                                         "date": date, "exists": exists})
+                                         "date": date, "exists": exists,
+                                         "type": _tr(SHORT_TYPES.get(ptype, "")) if ptype else ""})
             it.setToolTip(path)
             self.recent.addItem(it)
         self.empty.setVisible(not paths)

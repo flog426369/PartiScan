@@ -16,6 +16,10 @@ rm -rf "$OUT/PartiScan.iconset"
 "$PY" packaging/macos/make_iconset.py "$OUT/PartiScan.iconset"
 iconutil -c icns "$OUT/PartiScan.iconset" -o "$OUT/PartiScan.icns"
 
+echo "== Audio playback: TinySoundFont library and SoundFont"
+"$PY" tools/build_tsf.py || echo "ATTENTION : bibliothèque TinySoundFont non compilée (outils Xcode absents ?) : lecture par MIDI système"
+"$PY" tools/get_soundfont.py || echo "ATTENTION : banque de sons non téléchargée"
+
 echo "== PyInstaller"
 rm -rf dist/PartiScan dist/PartiScan.app
 "$PY" -m PyInstaller packaging/macos/PartiScan.spec --noconfirm --distpath dist --workpath "$OUT/work"

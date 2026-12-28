@@ -66,6 +66,11 @@ jobs:
         if: matrix.os == 'windows'
         run: python packaging/windows/make_version_info.py . build_msix/version_info.txt Flog426369
 
+      - name: Audio playback (TinySoundFont library, SoundFont)
+        run: |
+          if [ "${{ matrix.os }}" != windows ]; then python tools/build_tsf.py; fi
+          python tools/get_soundfont.py
+
       - name: PyInstaller
         run: python -m PyInstaller ${{ matrix.spec }} --noconfirm --distpath dist --workpath build_ci
 

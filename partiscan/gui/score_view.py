@@ -3,13 +3,15 @@ highlighting of the selection and of the wrong measures."""
 from __future__ import annotations
 
 import json
-import os
+from collections import OrderedDict
 
 from PySide6.QtCore import QTimer, QUrl, Qt, Signal
 from PySide6.QtWebEngineCore import QWebEnginePage
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from ..verovio_worker import load as _vrv_load
+from ..verovio_worker import engrave as _vrv_pages
+from ..verovio_worker import svg_page
 from ..model import Score
 from ..musicxml_export import to_musicxml
 
@@ -17,6 +19,7 @@ HTML = r"""<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;padding:0;background:#dcdcd8;font-family:Segoe UI,Arial,sans-serif;user-select:none}
 #pages{padding:14px 0 40px 0}
 .page{background:#fff;margin:0 auto 16px auto;box-shadow:0 1px 5px rgba(0,0,0,.28);width:fit-content;position:relative}
+body.overview .page{margin-bottom:0;box-shadow:none}
 .page svg{display:block;shape-rendering:geometricPrecision;text-rendering:geometricPrecision}
 #strip{display:flex;align-items:flex-start;width:max-content;margin:0 auto 16px auto;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.28)}
 #strip > .page{margin:0;box-shadow:none;flex:none}
@@ -36,6 +39,14 @@ rect.bhit{fill:transparent;stroke:none;pointer-events:all;cursor:pointer}
 g.bsel, g.bsel *{fill:#f07c00 !important;stroke:#f07c00 !important}
 rect.bselr{fill:rgba(240,124,0,.18);stroke:none;pointer-events:none}
 rect.caret{fill:#1976d2;stroke:none;pointer-events:none}
+g.okbtn{cursor:pointer;pointer-events:all}
+g.okbtn rect{fill:#fff;stroke:#2e7d32 !important;stroke-width:14}
+g.okbtn:hover rect{fill:#2e7d32}
+g.okbtn path{fill:none;stroke:#2e7d32 !important;stroke-linecap:round;stroke-linejoin:round}
+g.okbtn:hover path{stroke:#fff !important}
+g.acclink{pointer-events:none}
+g.acclink path{fill:none;stroke:#1e64dc !important;stroke-opacity:.6;stroke-linejoin:round;stroke-linecap:round}
+g.acclink.hot path{stroke-opacity:1}
 rect.handle{fill:#fff;stroke:#f07c00;stroke-width:14;cursor:ew-resize;pointer-events:all}
 rect.caret.blink{animation:blink 1s steps(2,start) infinite}
 g.ghost *{pointer-events:none}
@@ -49,10 +60,11 @@ g.pgHead > text:first-of-type tspan tspan tspan{font-size:560px;font-weight:bold
 g.lsel, g.lsel *{fill:#f07c00 !important}
 g.note, g.rest, g.mRest, g.chord, g.tuplet, g.keySig, g.meterSig, g.clef, g.dir, g.reh, g.dynam, g.hairpin, g.tempo,
 g.trill, g.mordent, g.breath, g.caesura, g.ending{cursor:pointer}
+g.ending.systemMilestone > g.voltaBracket{pointer-events:bounding-box}
 </style></head><body><div id="pages"><div id="empty">Aucune partition.<br>Ouvrez un PDF puis lancez la lecture des pages.</div></div>
 <script>
 let PROG_SCROLL = 0, SCROLL_T = null;
-let BAD=[], VOICES={}, SELS=[], MSEL=null, BSEL=null, TSEL=null, ASEL=null, DSEL=null, DSELS=null, CARET=null;
+let BAD=[], VOICES={}, SELS=[], MSEL=null, BSEL=null, TSEL=null, ASEL=null, ESEL=null, DSEL=null, DSELS=null, CARET=null;
 let INSERT=false, GHOST_REST=false, SPSEL=null, LSEL=null, KSEL=null;
 function send(cmd, arg){ console.log('PS:'+cmd+':'+arg); }
 const NS='http://www.w3.org/2000/svg';
@@ -130,6 +142,7 @@ function setChunk(k, svg){
   }
   barHits(ch.el);
   decorateChunk(ch.el);
+  drawLinks();
 }
 function decorateChunk(el){
   // highlights (wrong measures, selection, voices) of the chunk that just arrived only
@@ -246,12 +259,40 @@ function shiftPaths(g, tops, d){
 }
 let PMAP = null;  // parts engraved alone (one part of a parts project): staff no. → part
 function setPartMap(m){ PMAP = m; }
+// instruments grouped on one staff: {measure id: {to: {part: part that has the staff}, names: {part: [names]}}}
+let SHARED = {};
+function setShared(s){ SHARED = s || {}; }
+function partOf(n, m){
+  const i = (PMAP && PMAP[n - 1] !== undefined) ? PMAP[n - 1] : n - 1;
+  const s = m && SHARED[m.id];
+  return s && s.to[i] !== undefined ? s.to[i] : i;
+}
+function nameShared(root){
+  // names of all the instruments of the group, one under the other, in front of their staff
+  if (!Object.keys(SHARED).length) return;
+  root.querySelectorAll('g.system').forEach(sys => {
+    const m = sys.querySelector('g.measure'), s = m && SHARED[m.id]; if (!s) return;
+    sys.querySelectorAll('g.label, g.labelAbbr').forEach(g => {
+      const names = s.names[labelStaff(g)], t = g.querySelector('text'); if (!names || !t) return;
+      const inner = Array.from(t.querySelectorAll('tspan')).pop(); if (!inner) return;
+      const fs = parseFloat(inner.getAttribute('font-size')) || 405, x = t.getAttribute('x');
+      inner.textContent = '';
+      names.forEach((nm, k) => {
+        const l = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
+        l.setAttribute('x', x);
+        l.setAttribute('dy', k ? fs * 1.05 : -fs * 1.05 * (names.length - 1) / 2);
+        l.textContent = nm + (k < names.length - 1 ? ' /' : '');
+        inner.appendChild(l);
+      });
+    });
+  });
+}
 function stavesOf(m){
   // staves of the measure, ordered by number (data-n): a full score whose empty staves
   // are hidden keeps the index of each part (sparse array)
   const a = [];
   m.querySelectorAll(':scope > g.staff').forEach(s => { const n = parseInt(s.getAttribute('data-n'));
-    if (n > 0) a[(PMAP && PMAP[n - 1] !== undefined) ? PMAP[n - 1] : n - 1] = s; else a.push(s); });
+    if (n > 0) a[partOf(n, m)] = s; else a.push(s); });
   return a;
 }
 // ---- aligning the measures on the original: each measure takes the width of the
@@ -445,6 +486,7 @@ function setScore(pages, mids, warp){
   MIDS = mids || []; MCACHE = null;
   PROG_SCROLL = Date.now();
   c.innerHTML = pages.map(p => '<div class="page">'+p+'</div>').join('');
+  try { nameShared(c); } catch (e) { console.log('names: ' + e); }
   try { warpScore(warp); } catch (e) { console.log('warp: ' + e); }
   window.scrollTo(x, y);
   barHits();
@@ -512,13 +554,21 @@ function scrollToMeasure(mi, frac, vert, si, fy){
     const st = stavesOf(m)[si];
     if (st) { const rr = st.getBoundingClientRect(); y = window.scrollY + rr.top + (fy || 0) * rr.height - 24; }
   } else if (vert) y = window.scrollY + rs.top - 24;
-  window.scrollTo(Math.max(0, window.scrollX + r.left + (frac||0) * r.width - 24), Math.max(0, y));
+  // start of the system (or of the engraved chunk) close by: shown too, so that the instrument names
+  // at the left of the staves are not cut ("te 1" instead of "Flûte 1")
+  let left = r.left + (frac||0) * r.width - 24;
+  const c0 = chunkOf(mi);
+  const starts = [rs.left].concat(c0 && c0.el ? [c0.el.getBoundingClientRect().left] : []);
+  for (const s0 of starts) {
+    if (s0 - 8 < left && left - s0 < window.innerWidth * 0.5) left = Math.min(left, s0 - 8);
+  }
+  window.scrollTo(Math.max(0, window.scrollX + left), Math.max(0, y));
 }
 document.addEventListener('wheel', ev => {
   // Ctrl+wheel: PartiScan zoom (linked to the original), not the browser's
   if (ev.ctrlKey) { ev.preventDefault(); send('wheelzoom', ev.deltaY < 0 ? '1' : '-1'); }
 }, {passive: false});
-function setEmpty(msg){ CHUNKS = null; MIDS = []; MCACHE = null; document.getElementById('pages').innerHTML='<div id="empty">'+msg+'</div>'; send('rendered', ''); }
+function setEmpty(msg){ PROG_SCROLL = Date.now(); CHUNKS = null; MIDS = []; MCACHE = null; document.getElementById('pages').innerHTML='<div id="empty">'+msg+'</div>'; send('rendered', ''); }
 function barHits(root){
   // enlarged click zones on the barlines (the stroke is very thin)
   const scope = root || document;
@@ -571,7 +621,7 @@ function frameRect(st, b){
 }
 const LBL_COL = {1: '#c62828', 2: '#2e7d32', 3: '#ad1457', 4: '#6a1b9a'};
 function applyDecorations(){
-  document.querySelectorAll('rect.bad, rect.mhl, rect.bselr, rect.caret, rect.handle, text.badlbl, rect.badlbl').forEach(r => r.remove());
+  document.querySelectorAll('rect.bad, rect.mhl, rect.bselr, rect.caret, rect.handle, text.badlbl, rect.badlbl, g.okbtn').forEach(r => r.remove());
   document.querySelectorAll('g.badnote').forEach(g => g.classList.remove('badnote'));
   document.querySelectorAll('g.bsel').forEach(g => g.classList.remove('bsel'));
   document.querySelectorAll('g.sel').forEach(g => g.classList.remove('sel'));
@@ -615,6 +665,7 @@ function applyDecorations(){
     });
   }
   for (const id of SELS) { const g=document.getElementById(id); if(g) g.classList.add('sel'); }
+  drawLinks();
   if (TSEL) {  // tuplet: only the number and the bracket (not the notes of the group)
     const tg = document.getElementById(TSEL.tid);
     if (tg) tg.querySelectorAll('g.tupletBracket, g.tupletNum').forEach(x => {
@@ -627,9 +678,12 @@ function applyDecorations(){
     if (st && !g) g = st.querySelector(':scope > g.' + ASEL.cls);
     if (g) g.classList.add('sel');
   }
+  if (ESEL) { const g = clefBefore(document.getElementById(ESEL)); if (g) g.classList.add('sel'); }
+  if (KSEL) for (const k of KSEL) if (k.kind === 'volta')
+    document.querySelectorAll('g.voltaBracket').forEach(g => { if (voltaMeasure(g) === k.mi) g.classList.add('sel'); });
   if (KSEL && KSEL.length) {  // selected breath marks, caesuras, trills: the sign itself
     const want = {};
-    for (const k of KSEL) { (want[k.kind] = want[k.kind] || new Set()); for (const i of k.ids) want[k.kind].add(i); }
+    for (const k of KSEL) if (k.ids) { (want[k.kind] = want[k.kind] || new Set()); for (const i of k.ids) want[k.kind].add(i); }
     for (const kind of Object.keys(want)) document.querySelectorAll('g.' + kind).forEach(g => {
       const mi = markInfo(g); if (mi && want[kind].has(mi.id)) g.classList.add('sel'); });
   }
@@ -654,6 +708,131 @@ function applyDecorations(){
   }
   drawCaret();
 }
+let OKTIP = '';
+function chosenCell(ms){
+  // [measure, staff] of the selection
+  if (MSEL && MSEL.length === 1) return MSEL[0];
+  if (!SELS.length) return null;
+  const g = document.getElementById(SELS[SELS.length-1]);
+  const st = g && g.closest('g.staff'), m = st && st.closest('g.measure');
+  return m ? [ms.indexOf(m), stavesOf(m).indexOf(st)] : null;
+}
+function okPlace(st){
+  // row of the ✓ buttons, just under the frame of the staff: its height, size of a button, x of the last one
+  const r = frameRect(st, st.getBBox()), gap = r.f ? r.f.gap : 180, s = gap * 2.6;
+  return {gap, s, y: r.y + r.height + gap * 0.3, right: r.x + r.width - s};
+}
+function okButton(st, place, x, tip){
+  const {gap, s} = place;
+  let y = place.y;   // lower under a low note
+  st.querySelectorAll('g.notehead').forEach(n => { const b = n.getBBox();
+    if (b.x < x + s && b.x + b.width > x) y = Math.max(y, b.y + b.height + gap * 0.3); });
+  const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'okbtn');
+  const tt = document.createElementNS(NS, 'title'); tt.textContent = tip; g.appendChild(tt);
+  const q = document.createElementNS(NS, 'rect');
+  q.setAttribute('x', x); q.setAttribute('y', y); q.setAttribute('width', s); q.setAttribute('height', s);
+  q.setAttribute('rx', gap * 0.6); g.appendChild(q);
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('d', `M${x + s*.24} ${y + s*.53}L${x + s*.43} ${y + s*.72}L${x + s*.77} ${y + s*.3}`);
+  p.setAttribute('stroke-width', gap * 0.34); g.appendChild(p);
+  // over the lyrics and the staves below, with the coordinates of its own staff
+  const root = st.closest('g.page-margin') || st, m = root.getScreenCTM().inverse().multiply(st.getScreenCTM());
+  g.setAttribute('transform', `matrix(${m.a} ${m.b} ${m.c} ${m.d} ${m.e} ${m.f})`);
+  g._st = st;
+  root.appendChild(g);
+  return g;
+}
+// ---- accidentals that differ between parts: a line joins the notes concerned. Errors that can be accepted: ✓ on the
+// measure under the mouse and on the chosen one
+let LINKS = [], LINKTIP = '', LSTAVES = new Map(), OKSTAVES = new Map(), HOT = null;
+// LSTAVES: staff → [{key, note, line}]; OKSTAVES: staff with an error that can be declared correct → [measure, staff]
+function drawLinks(){
+  document.querySelectorAll('g.acclink').forEach(g => g.remove());
+  LSTAVES = new Map(); OKSTAVES = new Map();
+  const ms = measures();
+  for (const [mi, si, c, lbls, ids, ok] of BAD) { const st = ok && ms[mi] && stavesOf(ms[mi])[si];
+    if (st) OKSTAVES.set(st, [mi, si]); }
+  // reads first, writes afterwards (see applyDecorations)
+  const lines = [];
+  for (const l of LINKS) {
+    const notes = l.ids.map(id => document.getElementById(id)).filter(Boolean);
+    if (!notes.length) continue;
+    const root = notes[0].closest('g.page-margin'), ctm = root && root.getScreenCTM(); if (!ctm) continue;
+    const inv = ctm.inverse();
+    const pts = notes.map(n => { const r = (n.querySelector('g.notehead') || n).getBoundingClientRect();
+      return new DOMPoint(r.left + r.width / 2, r.top + r.height / 2).matrixTransform(inv); }).sort((a, b) => a.y - b.y);
+    lines.push([l.key, notes, root, pts]);
+  }
+  for (const [key, notes, root, pts] of lines) {
+    // behind the notes; outside the measures, whose children follow their staff (alignChunk)
+    const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'acclink');
+    if (pts.length > 1) {
+      const p = document.createElementNS(NS, 'path');
+      p.setAttribute('d', 'M' + pts.map(q => q.x.toFixed(0) + ' ' + q.y.toFixed(0)).join('L'));
+      p.setAttribute('stroke-width', 50); g.appendChild(p);
+    }
+    root.insertBefore(g, root.firstChild);
+    for (const n of notes) {
+      const st = n.closest('g.staff'), a = LSTAVES.get(st) || [];
+      if (!a.some(x => x.key === key)) a.push({key, note: n, line: g});
+      LSTAVES.set(st, a);
+    }
+  }
+  drawOkButtons();
+}
+function drawOkButtons(){
+  // small ✓ under the staff (no note hidden): "measure correct" at the lower right corner, and one under each note
+  // joined by a line
+  document.querySelectorAll('g.okbtn').forEach(g => g.remove());
+  document.querySelectorAll('g.acclink.hot').forEach(g => g.classList.remove('hot'));
+  if (!LSTAVES.size && !OKSTAVES.size) return;
+  const ms = measures(), c = chosenCell(ms), m = c && ms[c[0]];
+  for (const st of new Set([HOT, m && stavesOf(m)[c[1]]])) {
+    const cell = OKSTAVES.get(st), links = LSTAVES.get(st) || [];
+    if (!cell && !links.length) continue;
+    const place = okPlace(st);
+    let free = Infinity;   // from right to left, side by side
+    if (cell) {
+      const g = okButton(st, place, place.right, OKTIP);
+      g.dataset.mi = cell[0]; g.dataset.si = cell[1];
+      free = place.right - place.s * 1.2;
+    }
+    const todo = links.map(l => { const b = (l.note.querySelector('g.notehead') || l.note).getBBox();
+      return [b.x + b.width / 2 - place.s / 2, l]; }).sort((a, b) => b[0] - a[0]);
+    for (const [x, l] of todo) {
+      const at = Math.min(x, free); free = at - place.s * 1.2;
+      okButton(st, place, at, LINKTIP).dataset.key = l.key;
+      l.line.classList.add('hot');
+    }
+  }
+}
+function okStaffAt(ev){
+  // staff with an error to accept under the mouse
+  for (const g of document.querySelectorAll('g.okbtn')) {   // (on the way to its ✓ or on it)
+    const r = g.getBoundingClientRect();
+    if (g._st === HOT && ev.clientX > r.left - 6 && ev.clientX < r.right + 6 && ev.clientY > r.top - 14 &&
+        ev.clientY < r.bottom + 4) return HOT;
+  }
+  const all = new Set([...LSTAVES.keys(), ...OKSTAVES.keys()]);
+  const own = ev.target.closest && ev.target.closest('g.staff');
+  if (own) return all.has(own) ? own : null;
+  let best = null, bd = Infinity;
+  for (const st of all) {
+    // (as far as its highest and lowest notes)
+    const r = st.getBoundingClientRect();
+    if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) continue;
+    const f = staffFrame(st); if (!f) continue;
+    const d = Math.abs(svgPoint(st, ev).y - (f.top + f.bot) / 2);
+    if (d < bd) { bd = d; best = st; }
+  }
+  return best;
+}
+document.addEventListener('mousemove', ev => {
+  if (ev.buttons || (!LSTAVES.size && !OKSTAVES.size && !HOT)) return;
+  const st = okStaffAt(ev);
+  if (st !== HOT) { HOT = st; drawOkButtons(); }
+});
+document.documentElement.addEventListener('mouseleave', () => { if (HOT) { HOT = null; drawOkButtons(); } });
 function markStaff(m, si, cls){
   if(!m) return;
   const st = stavesOf(m)[si]; if(!st) return;
@@ -682,7 +861,7 @@ function drawCaret(){
   const top = lines[0], bot = lines[lines.length-1];
   addRect(st, {x: x, y: top - 180, width: 34, height: bot - top + 360}, 'caret blink', false);
 }
-function setBad(bad){ BAD = bad; applyDecorations(); }
+function setBad(bad, links){ BAD = bad; LINKS = links || []; applyDecorations(); }
 function setVoices(v){ VOICES = v; applyDecorations(); }
 function setMeasureSel(ms){ MSEL = ms; applyDecorations(); }
 function setBarSel(mi){ BSEL = mi; applyDecorations(); }
@@ -729,7 +908,7 @@ function setSelection(s){
   // s: {ids:[...], tuplet:{tid, ids}, attr:{cls, mi, si}, dir:{...}}
   SELS = s.ids || []; TSEL = s.tuplet || null; ASEL = s.attr || null; DSEL = s.dir || null; DSELS = s.dirs || null;
   SPSEL = s.spanner || null; LSEL = (s.part === undefined) ? null : s.part;
-  KSEL = s.marks || null;
+  KSEL = s.marks || null; ESEL = s.eclef || null;
   applyDecorations();
   if (s.scroll && SELS.length) {
     const g = document.getElementById(SELS[SELS.length-1]);
@@ -740,12 +919,48 @@ function setSelection(s){
   }
 }
 function select(id, scroll){ setSelection({ids: id ? [id] : [], scroll: scroll}); }
+// playback followed on the score. PLAYSYS: system being played; PLAYFRAC: height of the view in a system taller
+// than it (0: its top, 1: its bottom); PLAYED: elements already heard
+let PLAYSYS = null, PLAYFRAC = null, PLAYED = new Set();
+function playStart(){ PLAYSYS = null; PLAYFRAC = null; PLAYED = new Set(); }
 function play(ids){
   document.querySelectorAll('g.play').forEach(g => g.classList.remove('play'));
-  for (const id of ids){ const g=document.getElementById(id); if(g) g.classList.add('play'); }
-  if (ids.length){ const g=document.getElementById(ids[0]); if(g){ const r=g.getBoundingClientRect();
-    if (r.top < 40 || r.bottom > window.innerHeight-40 || r.left < 40 || r.right > window.innerWidth-40)
-      g.scrollIntoView({block:'center', inline:'center'}); } }
+  const W=window.innerWidth, H=window.innerHeight, m=40;
+  // height of the view in the system being played, noted at each call: a page turn replaces the system
+  const room = r => r.height - (H - 2*m);
+  const old = PLAYSYS && PLAYSYS.isConnected ? PLAYSYS.getBoundingClientRect() : null;
+  if (old && room(old) > 0) PLAYFRAC = Math.max(0, Math.min(1, (m - old.top) / room(old)));
+  const fresh = [], now = new Set();
+  for (const id of ids){ const g=document.getElementById(id); if(!g) continue;
+    g.classList.add('play'); now.add(g); if (!PLAYED.has(g)) fresh.push(g); }
+  PLAYED = now;
+  // only the notes that start move the view: a long note begun further to the left would bring it back
+  const first = fresh.find(g => g.closest('g.system'));
+  if (!first) return;
+  const sys = first.closest('g.system'), sr = sys.getBoundingClientRect();
+  let L=1e9, R=0, T=1e9, B=-1e9;
+  for (const g of fresh){ if (g.closest('g.system') !== sys) continue; const r=g.getBoundingClientRect();
+    if (!r.width && !r.height) continue;
+    if (r.left < L) { L=r.left; R=r.right; }
+    T=Math.min(T,r.top); B=Math.max(B,r.bottom); }
+  if (L > W*1e4) return;
+  let dx=0, dy=0;
+  if (L < m || R > W-m) dx = L - W*0.2;
+  // vertically: nothing moves within a system, even if the instruments heard are out of view (a full score
+  // taller than the view went up and down at each reply between instruments). The next system is shown at the
+  // same height as the one that ends: the staves being watched stay in view
+  const turned = sys !== PLAYSYS;
+  if (turned) {
+    const beside = old && Math.abs(old.top - sr.top) < Math.min(old.height, sr.height) / 2;   // single line
+    if (beside) dy = 0;
+    else if (room(sr) <= 0) { if (sr.top < m || sr.bottom > H - m) dy = sr.top - (H - sr.height) / 2; }
+    else if (PLAYFRAC !== null) dy = sr.top - m + PLAYFRAC * room(sr);
+    else if (B < m || T > H - m) dy = T - m*2;     // start of the playback: the notes heard are shown
+    PLAYSYS = sys;
+  }
+  if (dx || dy) window.scrollBy(dx, dy);
+  if (turned && PROG_SCROLL !== Infinity) {        // the original follows, even just after an engraving
+    PROG_SCROLL = 0; window.dispatchEvent(new Event('scroll')); }
 }
 function svgPoint(el, ev){
   const svg = el.ownerSVGElement; const pt = svg.createSVGPoint();
@@ -806,6 +1021,23 @@ function noteTarget(ev){
   if(!g){ const ch = ev.target.closest('g.chord'); if (ch) g = ch.querySelector('g.note'); }
   return g;
 }
+function voltaMeasure(g){
+  // measure (index) of a volta bracket: Verovio puts the bracket in an empty group just before
+  // the first measure of the volta, not around its measures; on the following systems, the
+  // continuation refers to that group (class "id-…")
+  let en = g.closest('g.ending'); if (!en) return -1;
+  const ref = Array.from(en.classList).find(c => c.startsWith('id-'));
+  if (ref) en = document.getElementById(ref.slice(3)) || en;
+  let m = en.nextElementSibling;
+  while (m && !m.matches('g.measure')) m = m.nextElementSibling;
+  // start not engraved: first measure of the system (the editor goes back to the start)
+  if (!m) { const sys = en.closest('g.system'); m = sys && sys.querySelector('g.measure'); }
+  return m ? measures().indexOf(m) : -1;
+}
+function voltaHit(g){
+  const mi = g ? voltaMeasure(g) : -1;
+  return mi < 0 ? null : {type: 'mark', info: {kind: 'volta', mi: mi}};
+}
 function markInfo(mk){
   // trill, mordent: starting note; breath mark, caesura: note just before, same staff
   const kind = ['trill','mordent','breath','caesura','fermata'].find(c => mk.classList.contains(c));
@@ -853,7 +1085,7 @@ const DIR_CLS = ['dir','dynam','hairpin','tempo','octave','reh'];
 function dirStaff(g, staves){
   // part of a marking: its staff (data-staff), otherwise the closest staff
   const n = parseInt(g.getAttribute('data-staff'));
-  if (n > 0) return (PMAP && PMAP[n - 1] !== undefined) ? PMAP[n - 1] : n - 1;
+  if (n > 0) return partOf(n, g.closest('g.measure'));
   const b = g.getBBox(); const cy = b.y + b.height/2; let bi = 0, bd = 1e12;
   staves.forEach((s, i) => { const sb = s.getBBox(); const d = Math.abs(sb.y + sb.height/2 - cy); if (d < bd) { bd = d; bi = i; } });
   return bi;
@@ -934,9 +1166,33 @@ function labelMeasure(t){
   const sys = lg && lg.closest('g.system'); if (!sys) return -1;
   const m = sys.querySelector('g.measure'); return m ? measures().indexOf(m) : -1;
 }
+function clefBefore(el){
+  // clef change drawn in the layer just before a note / chord / rest (middle of the measure)
+  const ly = el && el.closest('g.layer'); if (!ly) return null;
+  let best = null;
+  ly.querySelectorAll('g.clef').forEach(c => {
+    if (c.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) best = c; });
+  return best;
+}
+function clefNext(ag){
+  // note / chord / rest that follows a clef drawn in a layer (its id), or null
+  let s = ag.nextElementSibling;
+  while (s) {
+    // (the notes and rests carry the identifiers of the model, not the chords)
+    if (s.matches && s.matches('g.note, g.rest, g.mRest')) return s.id || null;
+    const q = s.querySelector && s.querySelector('g.note, g.rest');
+    if (q) return q.id || null;
+    if (s.matches && s.matches('g.clef')) return null;
+    s = s.nextElementSibling;
+  }
+  return null;
+}
 function classify(ev){
   // object under the click
   let t = ev.target;
+  // line or number of a volta: nothing else is as close to the click
+  const vb = t.closest && t.closest('g.voltaBracket');
+  if (vb && vb !== t) { const v = voltaHit(vb); if (v) return v; }
   if (!(t.closest && (t.closest('g.note, g.rest, g.mRest, g.chord') || (t.classList && t.classList.contains('bhit'))))) {
     const h = hitBox(ev, 'g.grpSym, g.keySig, g.meterSig, g.clef, g.tupletNum, g.tupletBracket, g.dir, g.reh, g.dynam, g.hairpin, g.tempo, g.octave, g.multiRest, g.mRpt, g.mRpt2, g.multiRpt, g.syl, g.trill, g.mordent, g.breath, g.caesura, g.fermata', 3);
     if (h) t = h.firstElementChild || h;
@@ -962,12 +1218,9 @@ function classify(ev){
     // a clef drawn in a layer is a clef change, placed before the barline:
     // it belongs to the next measure
     return {type: 'attr', info: {kind: {keySig:'key', meterSig:'time', clef:'clef'}[cls], cls: cls, mi: ms.mi, si: ms.si,
-            inlayer: !!ag.closest('g.layer')}}; }
+            inlayer: !!ag.closest('g.layer'), next: ag.closest('g.layer') ? clefNext(ag) : null}}; }
   const mk = t.closest && t.closest('g.trill, g.mordent, g.breath, g.caesura, g.fermata');
   if (mk) return {type: 'mark', info: markInfo(mk)};
-  const en = t.closest && t.closest('g.ending');
-  if (en && !t.closest('g.measure')) { const m0 = en.querySelector('g.measure');
-    if (m0) return {type: 'mark', info: {kind: 'volta', mi: measures().indexOf(m0)}}; }
   const dg = t.closest(DIR_CLS.map(c => 'g.' + c).join(', '));
   if (dg) return {type: 'dir', info: dirInfo(dg)};
   const g = noteTarget(ev); if (g) return {type: 'note', id: g.id};
@@ -975,6 +1228,8 @@ function classify(ev){
   if (sg && sg.dataset.startid && sg.dataset.endid)
     return {type: 'spanner', info: {kind: sg.classList.contains('tie') ? 'tie' : 'slur',
             start: sg.dataset.startid.slice(1), end: sg.dataset.endid.slice(1)}};
+  // inside a volta bracket, or very close to its line
+  const vh = voltaHit(hitBox(ev, 'g.voltaBracket', 3)); if (vh) return vh;
   const st = staffAt(ev);
   if (st) { const nid = nearestElement(st, ev); if (nid) return {type: 'note', id: nid};
     const m = st.closest('g.measure'); return {type: 'blank', mi: measures().indexOf(m), si: stavesOf(m).indexOf(st), st: st}; }
@@ -1031,6 +1286,10 @@ document.addEventListener('mouseup', ev => {
 });
 document.addEventListener('mousedown', ev => {
   if (ev.button !== 0) return;
+  const okb = ev.target.closest && ev.target.closest('g.okbtn');
+  if (okb) { if (okb.dataset.key) send('accidentalsok', okb.dataset.key);
+             else send('measureok', okb.dataset.mi + ',' + okb.dataset.si);
+             ev.preventDefault(); ev.stopPropagation(); return; }
   if (ev.target.classList && ev.target.classList.contains('handle')) {
     let hg = null;
     if (DSEL && DSEL.cls === 'hairpin') hg = findDir(DSEL);
@@ -1181,7 +1440,7 @@ SPACING = {"system": DEFAULT_SYSTEM_SPACING, "staff": DEFAULT_STAFF_SPACING}
 
 def _condense_conductor(score) -> bool:
     """Read full score (boxes on the original): staves hidden on a system are not engraved."""
-    if os.environ.get("PS_NOCONDENSE") or getattr(score, "kind", "") != "score" or len(score.parts) < 2:
+    if getattr(score, "kind", "") != "score" or len(score.parts) < 2:
         return False
     return any(m.bbox is not None for p in score.parts for m in p.measures[:200])
 
@@ -1194,7 +1453,6 @@ def _keep_read_staves(score, xml: str, window=None) -> str:
     """Measures read on the original (box) but without notes: an invisible note, so that Verovio
     does not hide the staff (it hides all empty staves)."""
     import re as _re
-    from fractions import Fraction  # noqa: F401
     from ..model import attributes_memo
     keep = {}
     rng = window if window is not None else None
@@ -1231,10 +1489,6 @@ def verovio_options(score: Score, width_px: int, zoom: int, original_layout: boo
         # window is narrower), as on the page being compared
         one_line = True
     if one_line:
-        if getattr(score, "kind", "") == "score" and os.environ.get("PS_CONDUCTOR_ONE_LINE"):
-            # old behaviour: the whole full score on a single line
-            return dict(verovio_options(score, width_px, zoom, False), breaks="none", pageWidth=100000,
-                        adjustPageWidth=True)
         # part like a full score: the systems of the original, each on its own line, the systems of the same
         # page one under the other as on the original (horizontal scrolling if a line is wider than the
         # window)
@@ -1245,6 +1499,8 @@ def verovio_options(score: Score, width_px: int, zoom: int, original_layout: boo
         "adjustPageHeight": True, "breaks": "encoded" if encoded else "auto",
         "pageMarginLeft": 60, "pageMarginRight": 60, "pageMarginTop": 60, "pageMarginBottom": 60,
         "footer": "none", "header": "auto", "svgViewBox": False, "mnumInterval": 1,
+        # rests of several measures: always the bar with the number (by default, old block signs up to 4 measures)
+        "multiRestStyle": "block",
         # lines of the original: the last one full width too (as on the page)
         "minLastJustification": 0.0 if encoded else 0.8,
         "font": FONTS["music"] if FONTS["music"] in MUSIC_FONTS else "Bravura",
@@ -1299,6 +1555,7 @@ class _Page(QWebEnginePage):
 
 
 class ScoreView(QWebEngineView):
+    resized = Signal()     # (other width)
     command = Signal(str, str)  # (command, argument) coming from the page
 
     def __init__(self, parent=None):
@@ -1312,6 +1569,11 @@ class ScoreView(QWebEngineView):
         self.zoom = 40
         self.original_layout = True
         self._tk = None
+        self._justify_width = None
+        self._rendered: OrderedDict = OrderedDict()   # {key: (pages, justified width)}
+        self._ahead: dict = {}                        # {key: engraving under way in the other process}
+        self._ahead_off = False
+        self.continuous, self.part_map = False, None
         self.window_start = 0
 
     def _install_alt_arrows(self):
@@ -1370,20 +1632,29 @@ class ScoreView(QWebEngineView):
         return self._tk
 
     def render(self, score: Score, window: range | None = None, parts=None, continuous: bool = False,
-               quick: bool = False):
+               quick: bool = False, overview: bool = False):
         """window: excerpt of measures to engrave (large scores); None: everything. parts: indices
         of the engraved parts (the others are absent; clicks always return the index of the part
         in the score). continuous: full score on a single line, without pages (parts in sequence
-        merged)."""
+        merged). overview: one part alone, every measure of the piece, on lines as wide as the view."""
         self.window_start = window.start if window is not None else 0
         self._quick = bool(quick)   # edit: justified width of the previous engraving reused
         self.part_map = list(parts) if parts is not None else None
+        shared = {}
         self.continuous = bool(continuous)
         if parts is not None and score.parts:
             import copy as _copy
-            full = score
+            from ..shared_staves import expanded, spans
+            # an instrument shown without the one whose staff it shares: the notes of that staff
+            away = [s for s in spans(score) if s.host not in parts and any(g in parts for g in s.guests)]
+            full = expanded(score, fresh_ids=False, only=away) if away else score
+            shown = [i for i in parts if 0 <= i < len(full.parts)]
+            for s in away:
+                for m in full.parts[shown[0]].measures[s.first:s.last + 1]:
+                    shared.setdefault(m.id, {"to": {}, "names": {}})["to"].update({g: s.host for g in s.guests})
             score = _copy.copy(full)
             score.parts = [full.parts[i] for i in parts if 0 <= i < len(full.parts)]
+            score.freeze_free(full)
             ids = {q.id for q in score.parts}
             score.staff_groups = [g for g in full.staff_groups if g.first in ids and g.last in ids]
             if len({getattr(q, "group", "") for q in score.parts}) == 1:
@@ -1392,6 +1663,12 @@ class ScoreView(QWebEngineView):
             import copy as _copy
             score = _copy.copy(score)
             score.kind = "score"
+        if parts is None and score.parts:
+            shared = self._shared_names(score)
+        # (measures sent back while the new excerpt is being engraved would be those of the former one)
+        self.js("PROG_SCROLL = Infinity; clearTimeout(SCROLL_T)")
+        self.js(f"setShared({json.dumps(shared)})")
+        self.js(f"document.body.classList.toggle('overview', {json.dumps(bool(overview))})")
         self.js(f"setPartMap({json.dumps(self.part_map)})")
         if not score.parts or not any(p.measures for p in score.parts):
             self.js("setEmpty('Aucune partition reconnue pour l\\'instant.<br>"
@@ -1400,7 +1677,7 @@ class ScoreView(QWebEngineView):
         if window is not None and not len(window):
             # page of the original without recognised measures
             self.js("setEmpty('Aucune mesure reconnue sur cette page.<br>"
-                    "Sélectionnez-la et relisez-la (Reconnaissance ▸ Lire les pages sélectionnées).')")
+                    "Sélectionnez-la et relisez-la (clic droit sur sa miniature ▸ Relire la page).')")
             return
         tk = self.toolkit()
         width_px = max(400, self.width() - 40)
@@ -1409,34 +1686,26 @@ class ScoreView(QWebEngineView):
             # rebuilt full score: a single line, no pages (horizontal scrolling)
             opts = dict(verovio_options(score, width_px, self.zoom, False), breaks="none", pageWidth=100000,
                         adjustPageWidth=True)
-        if self.continuous and opts.get("breaks") == "none" and (window is None or window.start == 0) \
-                and not os.environ.get("PS_NOCHUNKS"):
+        if overview:
+            # (Verovio keeps the options of the previous engraving that are not given again)
+            opts = dict(verovio_options(score, width_px, self.zoom, False), breaks="auto",
+                        adjustPageWidth=False, condense="none", condenseFirstPage=False)
+        if self.continuous and opts.get("breaks") == "none" and (window is None or window.start == 0):
             n_ = len(window) if window is not None else max(len(p.measures) for p in score.parts)
             if len(score.parts) * n_ > self.CHUNK_MIN:
                 self._render_chunks(score, opts, range(n_))
                 return
         self._chunks = None
-        if window is not None and window.start > 0:
-            opts = dict(opts, header="none")  # title and composer: first page only
-        # staff number in addition to the attributes already requested (start and end notes of the slurs:
-        # without them, slurs can no longer be selected)
-        opts = dict(opts, svgAdditionalAttribute=list(opts.get("svgAdditionalAttribute", [])) + ["staff@n"])
-        tk.setOptions(opts)
-        xml = to_musicxml(score, with_ids=True, layout=opts["breaks"] == "encoded", measures=window)
+        xml, opts, condense, key = self._excerpt(score, window, opts)
         self._last_one_line = opts["breaks"] == "none"
         self._last_score_kind_is_conductor = getattr(score, "kind", "") == "score"
-        condense = _condense_conductor(score) and not self.continuous
-        if condense:
-            xml = _keep_read_staves(score, xml, window)
-        # same excerpt, same settings as in the previous engraving (refresh without changes to these
-        # measures): the already engraved pages are used as they are
-        rkey = (xml, json.dumps(opts, sort_keys=True, default=str), condense, self.zoom)
-        cached = getattr(self, "_last_render", None)
-        if cached is not None and cached[0] == rkey and not os.environ.get("PS_NORENDERCACHE"):
-            pages = list(cached[1])
-        else:
+        # same excerpt, same settings as in a previous engraving (page seen before, or engraved ahead): the
+        # engraved pages are used as they are
+        pages = self._pages_of(key)
+        if pages is None:
+            tk.setOptions(opts)
             pages = self._engrave(tk, xml, opts, condense)
-            self._last_render = (rkey, list(pages))
+            self._keep_rendered(key, list(pages), self._justify_width)
         rng = window if window is not None else range(len(score.parts[0].measures))
         mids = [score.parts[0].measures[mi].id for mi in rng if mi < len(score.parts[0].measures)]
         try:
@@ -1445,65 +1714,103 @@ class ScoreView(QWebEngineView):
                                 f"{sum(len(p) for p in pages) // 1000} ko")
         except Exception:  # noqa: BLE001
             pass
-        self.js(f"setScore({json.dumps(pages)}, {json.dumps(mids)}, {json.dumps(self._warp_data(score, rng))})")
+        self.js(f"setScore({json.dumps(pages)}, {json.dumps(mids)}, {json.dumps(None if overview else self._warp_data(score, rng))})")
         self._sharpen()
+
+    @staticmethod
+    def _shared_names(score) -> dict:
+        """Full score: names shown in front of the staves shared by several instruments."""
+        from ..i18n import tr
+        from ..shared_staves import spans
+        out = {}
+        for s in spans(score):
+            names = [(p.display_label or "").strip() or tr(p.full_name()) for p in (score.parts[k] for k in s.members)]
+            for m in score.parts[0].measures[s.first:s.last + 1]:
+                out.setdefault(m.id, {"to": {}, "names": {}})["names"][s.host] = names
+        return out
 
     def _engrave(self, tk, xml: str, opts: dict, condense: bool) -> list:
         """Verovio engraving of an excerpt: SVG pages."""
-        justify = bool(opts.get("adjustPageWidth") and opts["breaks"] == "encoded") and not condense
-        jkey = (json.dumps(opts, sort_keys=True, default=str), xml.count("<measure"), self.zoom)
-        known = getattr(self, "_justify_width", None)
-        if justify and getattr(self, "_quick", False) and known is not None and known[0] == jkey \
-                and not os.environ.get("PS_NOJUSTIFYCACHE"):
-            # same layout as the previous engraving (an edit inside the measures): directly at the width
-            # found then, a single engraving instead of two
-            pw, n_sys = known[1], known[2]
-            tk.setOptions(dict(opts, pageWidth=pw, adjustPageWidth=False))
-            _vrv_load(tk, xml)
-            if tk.getPageCount() == 1:
-                p2 = tk.renderToSVG(1)
-                if p2.count('class="system"') == n_sys:
-                    return [p2]
-            tk.setOptions(opts)
-        _vrv_load(tk, xml)
-        if condense:
-            # full score: staves absent from the system of the original (hidden) are not engraved; a read but
-            # empty staff keeps an invisible note
-            import re as _re
-            xml = _re.sub(r"<scoreDef ", '<scoreDef optimize="true" ', tk.getMEI(), count=1)
-            opts = dict(opts, condense="encoded", condenseFirstPage=True)
-            tk.setOptions(opts)
-            _vrv_load(tk, xml)
-        pages = [tk.renderToSVG(i + 1) for i in range(tk.getPageCount())]
-        if opts.get("adjustPageWidth") and opts["breaks"] == "encoded" and len(pages) == 1:
-            # part on its original lines: 2nd engraving at the width of the longest line, so that all staves
-            # have the same width (justified)
-            import re as _re
-            mw = _re.search(r'width="(\d+)px"', pages[0][:600])
-            if mw:
-                wpx = int(mw.group(1))
-                n_sys = pages[0].count('class="system"')
-                # small margin: at the exact width, rounding sometimes pushes the last measure of a line onto
-                # a new system
-                pw = int(wpx * 100 / self.zoom) + int(opts.get("pageMarginLeft", 60)) \
-                    + int(opts.get("pageMarginRight", 60)) + 10
-                tk.setOptions(dict(opts, pageWidth=pw, adjustPageWidth=False))
-                _vrv_load(tk, xml)
-                if tk.getPageCount() == 1:
-                    p2 = tk.renderToSVG(1)
-                    if p2.count('class="system"') == n_sys:
-                        pages = [p2]
-                        if justify:
-                            self._justify_width = (jkey, pw, n_sys)
-                    else:
-                        # lines distributed differently: 1st engraving (not justified) kept
-                        tk.setOptions(opts)
-                        _vrv_load(tk, xml)
+        pages, self._justify_width = _vrv_pages(tk, xml, opts, condense, self.zoom,
+                                                getattr(self, "_justify_width", None), getattr(self, "_quick", False))
         return pages
+
+    # ------------------------------------------------------------------ pages engraved ahead
+    RENDERED = 8          # engraved excerpts kept
+
+    def _excerpt(self, score: Score, window, opts: dict):
+        """(MusicXML, options, condensed?, key) of an excerpt: same key, same engraving."""
+        import hashlib
+        if window is not None and window.start > 0:
+            opts = dict(opts, header="none")  # title and composer: first page only
+        # staff number in addition to the attributes already requested (start and end notes of the slurs:
+        # without them, slurs can no longer be selected)
+        opts = dict(opts, svgAdditionalAttribute=list(opts.get("svgAdditionalAttribute", [])) + ["staff@n"])
+        xml = to_musicxml(score, with_ids=True, layout=opts["breaks"] == "encoded", measures=window)
+        condense = _condense_conductor(score) and not self.continuous
+        if condense:
+            xml = _keep_read_staves(score, xml, window)
+        oj = json.dumps(opts, sort_keys=True, default=str)
+        key = hashlib.sha1(f"{oj}|{condense}|{self.zoom}|{xml}".encode("utf-8")).hexdigest()
+        return xml, opts, condense, key
+
+    def _keep_rendered(self, key: str, pages: list, justify):
+        self._rendered[key] = (pages, justify)
+        self._rendered.move_to_end(key)
+        while len(self._rendered) > self.RENDERED:
+            self._rendered.popitem(last=False)
+
+    def _pages_of(self, key: str):
+        """Pages already engraved with these settings (shown before, or engraved ahead), or None."""
+        job = self._ahead.pop(key, None)
+        if job is not None and not job.cancel():
+            try:
+                self._keep_rendered(key, *job.result(timeout=15))
+            except Exception:  # noqa: BLE001 — process lost: engraved here, nothing ahead any more
+                self._ahead_off = True
+        got = self._rendered.get(key)
+        if got is None:
+            return None
+        self._rendered.move_to_end(key)
+        if got[1] is not None:
+            self._justify_width = got[1]
+        return list(got[0])
+
+    def ahead(self, score: Score, window: range):
+        """Engraves the measures of another page in the engraving process, to show it at once when the user
+        goes there. A measure changed in the meantime gives another key: the page is engraved again."""
+        if self._ahead_off or self.continuous or self.part_map is not None or not len(window):
+            return
+        for k, job in list(self._ahead.items()):
+            if job.done():
+                del self._ahead[k]
+                try:
+                    self._keep_rendered(k, *job.result())
+                except Exception:  # noqa: BLE001
+                    self._ahead_off = True
+                    return
+        opts = verovio_options(score, max(400, self.width() - 40), self.zoom, self.original_layout,
+                               getattr(self, "one_line", False))
+        xml, opts, condense, key = self._excerpt(score, window, opts)
+        if key in self._rendered or key in self._ahead:
+            return
+        pool = self._chunk_pool()
+        if pool is None:
+            return
+        from ..verovio_worker import render_pages
+        try:
+            self._ahead[key] = pool.submit(render_pages, xml, json.dumps(opts), condense, self.zoom)
+        except Exception:  # noqa: BLE001
+            self._pool, self._ahead_off = None, True
 
     # ------------------------------------------------------------------ chunked engraving
     CHUNK_MIN = 1600      # beyond this (staves × measures): chunked engraving
     CHUNK_CELLS = 600     # size of a chunk (staves × measures)
+
+    def resizeEvent(self, ev):  # noqa: N802
+        super().resizeEvent(ev)
+        if ev.size().width() != ev.oldSize().width():
+            self.resized.emit()
 
     def note_view(self, mi: int):
         """Measure (absolute index) at the left edge of the view: the chunk containing it is engraved
@@ -1514,7 +1821,7 @@ class ScoreView(QWebEngineView):
 
     def _chunk_pool(self):
         pool = getattr(self, "_pool", None)
-        if pool is None and not os.environ.get("PS_NOCHUNKPROC"):
+        if pool is None:
             try:
                 import multiprocessing as mp
                 from concurrent.futures import ProcessPoolExecutor
@@ -1527,7 +1834,7 @@ class ScoreView(QWebEngineView):
         tk = self.toolkit()
         tk.setOptions(json.loads(opts_json))
         _vrv_load(tk, xml)
-        return tk.renderToSVG(1) if tk.getPageCount() else ""
+        return svg_page(tk) if tk.getPageCount() else ""
 
     def _render_chunks(self, score: Score, opts: dict, rng: range):
         """Single-line score (parts in sequence) engraved in chunks: the whole length of the piece is
@@ -1535,7 +1842,6 @@ class ScoreView(QWebEngineView):
         engraved right away, the others in the background, from the nearest to the farthest. The
         staves of the chunks are aligned (web page)."""
         import hashlib
-        from collections import OrderedDict
         self._last_one_line = True
         self._last_score_kind_is_conductor = getattr(score, "kind", "") == "score"
         self.window_start = 0
@@ -1735,13 +2041,15 @@ class ScoreView(QWebEngineView):
         self.js(f"select({json.dumps(element_id)}, {json.dumps(scroll)})")
 
     def set_selection_info(self, info: dict):
-        """info: {ids, tuplet, attr, dir, scroll} (absolute measure indices)."""
+        """info: {ids, tuplet, attr, dir, marks, scroll} (absolute measure indices)."""
         off = getattr(self, "window_start", 0)
         info = dict(info)
         if info.get("attr"):
             info["attr"] = dict(info["attr"], mi=info["attr"]["mi"] - off)
         if info.get("dir"):
             info["dir"] = dict(info["dir"], mi=info["dir"]["mi"] - off)
+        if info.get("marks"):
+            info["marks"] = [dict(k, mi=k["mi"] - off) if "mi" in k else k for k in info["marks"]]
         self.js(f"setSelection({json.dumps(info)})")
 
     def set_insert_mode(self, on: bool, rest: bool = False):
@@ -1773,11 +2081,15 @@ class ScoreView(QWebEngineView):
             sis = "null" if si is None else str(int(si))
             self.js(f"scrollToMeasure({int(mi)}, {float(frac):.3f}, {vert}, {sis}, {float(fy):.3f})")
 
-    def set_bad(self, bad: list):
+    def set_bad(self, bad: list, links: list = ()):
         """bad: (measure, staff) or (measure, staff, category) — category "alt" (accidentals, blue),
-        "oth" (other, orange); no category: rhythm (red)."""
+        "oth" (other, orange); no category: rhythm (red). links: conflicts of accidentals, {key, ids of the
+        notes to join by a line}."""
+        from ..i18n import tr
+        self.js(f"OKTIP = {json.dumps(tr('Mesure correcte : ne plus la signaler (Ctrl+Z pour annuler)'))}")
+        self.js(f"LINKTIP = {json.dumps(tr('Garder ces notes : ne plus signaler leur différence (Ctrl+Z pour annuler)'))}")
         off = getattr(self, "window_start", 0)
-        self.js(f"setBad({json.dumps([(b[0] - off, b[1], b[2] if len(b) > 2 else '', b[3] if len(b) > 3 else [], b[4] if len(b) > 4 else []) for b in bad if b[0] >= off])})")
+        self.js(f"setBad({json.dumps([(b[0] - off, b[1], b[2] if len(b) > 2 else '', b[3] if len(b) > 3 else [], b[4] if len(b) > 4 else [], bool(b[5]) if len(b) > 5 else False) for b in bad if b[0] >= off])}, {json.dumps(list(links))})")
 
     def set_voices(self, voices: dict):
         self.js(f"setVoices({json.dumps(voices)})")
@@ -1795,6 +2107,10 @@ class ScoreView(QWebEngineView):
         if mi is not None:
             mi = mi - getattr(self, "window_start", 0)
         self.js(f"setBarSel({json.dumps(mi)})")
+
+    def play_start(self):
+        """Playback starts: the view is where the user put it."""
+        self.js("playStart()")
 
     def set_playing(self, ids):
         self.js(f"play({json.dumps(ids)})")

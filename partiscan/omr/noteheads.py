@@ -202,6 +202,8 @@ def find_x_heads(img: np.ndarray, sx: float, sy0: int, sy1: int, sw: int, d: flo
             xx = int(np.argmax(r[yy]))
             best.append((xa + xx, ya + yy, xa + xx + w, ya + yy + h, up, float(col[yy])))
     if not best:
+        return _x_by_structure(img, sx, sy0, sy1, sw, d)
+    if not best:
         return []
     # a single side: the one whose crosses are at the end of the stem
     ups = [b for b in best if b[4]]
@@ -215,3 +217,61 @@ def find_x_heads(img: np.ndarray, sx: float, sy0: int, sy1: int, sw: int, d: flo
     if cand_dn:
         return [b[:5] for b in downs]
     return []
+
+
+@lru_cache(maxsize=64)
+def _thirds(n: int):
+    """Limits of three equal parts of n pixels."""
+    return np.linspace(0, n, 4).round().astype(int)
+
+
+def _x_cells(img: np.ndarray, xc: np.ndarray, yc: np.ndarray, d: float):
+    """Ink of the 3 x 3 cells of head-sized squares centred on (xc, yc): (squares inside the image, cells of
+    these squares). Counted with an integral image, all the squares at once."""
+    H, W = img.shape
+    hw, hh = 0.5 * d, 0.47 * d
+    x0, x1 = np.rint(xc - hw).astype(int), np.rint(xc + hw).astype(int)
+    y0, y1 = np.rint(yc - hh).astype(int), np.rint(yc + hh).astype(int)
+    keep = np.flatnonzero((x0 >= 0) & (y0 >= 0) & (x1 <= W) & (y1 <= H) & (x1 - x0 >= 6) & (y1 - y0 >= 6))
+    if not len(keep):
+        return keep, None
+    x0, x1, y0, y1 = x0[keep], x1[keep], y0[keep], y1[keep]
+    ox, oy = int(x0.min()), int(y0.min())
+    ink = cv2.integral((img[oy:int(y1.max()), ox:int(x1.max())] > 0).astype(np.uint8))
+    xs = np.stack([_thirds(int(n)) for n in x1 - x0]) + (x0 - ox)[:, None]
+    ys = np.stack([_thirds(int(n)) for n in y1 - y0]) + (y0 - oy)[:, None]
+    at = ink[ys[:, :, None], xs[:, None, :]]
+    count = at[:, 1:, 1:] - at[:, :-1, 1:] - at[:, 1:, :-1] + at[:, :-1, :-1]
+    area = np.diff(ys, axis=1)[:, :, None] * np.diff(xs, axis=1)[:, None, :]
+    return keep, count.astype(np.float32) / area.astype(np.float32)
+
+
+def _x_by_structure(img: np.ndarray, sx: float, sy0: int, sy1: int, sw: int, d: float):
+    """Bold cross heads (thick arms, the stem on the tip of an arm) that the thin-cross template
+    misses: inked centre and corners, white middle of the left and right sides. Looked for at the
+    end of the stem, on the side of an up stem (left) or a down stem (right)."""
+    out = []
+    for up in (True, False):
+        y_end = sy1 if up else sy0
+        dy = np.arange(-1.0, 1.01, 0.1)
+        dx = np.arange(0.2, 0.81, 0.1)
+        yc = y_end + (-0.45 + 0.5 * dy) * d if up else y_end + (0.45 + 0.5 * dy) * d
+        xc = sx - dx * d if up else sx + dx * d
+        yc, xc = np.repeat(yc, len(dx)), np.tile(xc, len(dy))
+        keep, c = _x_cells(img, xc, yc, d)
+        if not len(keep):
+            continue
+        left, right, mid = c[:, 1, 0], c[:, 1, 2], c[:, 1, 1]
+        corners = np.minimum(np.minimum(c[:, 0, 0], c[:, 0, 2]), np.minimum(c[:, 2, 0], c[:, 2, 2]))
+        edges = (left + right + c[:, 0, 1] + c[:, 2, 1]) / 4.0
+        # (the side carrying the stem can hold some of it: the other side is white)
+        ok = np.flatnonzero((mid >= 0.5) & (corners >= 0.5) & (np.minimum(left, right) <= 0.3)
+                            & (np.maximum(left, right) <= 0.5) & (edges <= 0.45))
+        if len(ok):
+            k = ok[int(np.argmax((mid + corners - edges)[ok]))]
+            x, y = xc[keep[k]], yc[keep[k]]
+            out.append((int(round(x - 0.5 * d)), int(round(y - 0.47 * d)), int(round(x + 0.5 * d)),
+                        int(round(y + 0.47 * d)), up))
+    if len(out) != 1:
+        return []   # (both sides, or none: not a clear cross)
+    return out

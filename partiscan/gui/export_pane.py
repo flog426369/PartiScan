@@ -5,6 +5,8 @@ always checked.
 """
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QCheckBox, QFrame, QGridLayout, QHBoxLayout,
@@ -12,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QCheckBox, QF
                                QTableWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ..i18n import tr
+from ..theme import pill_css as _pill
 from .modes import CheckNav, ExportPane, _accent, _colors, mode_bar_frame, segmented
 
 DESTS = (
@@ -19,7 +22,7 @@ DESTS = (
     ("musescore", "MuseScore", "Ouvre directement dans MuseScore", "M", "#2b74c8"),
     ("sibelius", "Sibelius", "Ouvre directement dans Sibelius", "S", "#3b8c4a"),
     ("xml", "Fichier MusicXML", ".musicxml ou .mxl compressé", "</>", "#5b6575"),
-    ("clip", "Coller dans MuseScore", "Presse-papiers, Ctrl+V sur la 1re mesure", "⎘", "#7b5bd6"),
+    ("clip", "Copier pour MuseScore", "Presse-papiers, Ctrl+V sur la 1re mesure", "⎘", "#7b5bd6"),
     ("midi", "Fichier MIDI", "Pour l'écoute ou un séquenceur", "♪", "#c77d1a"),
 )
 
@@ -51,7 +54,7 @@ class _Switch(QAbstractButton):
 
 
 class _Ring(QWidget):
-    """"% correct measures" ring."""
+    """Ring: share of measures with nothing to report."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -137,7 +140,6 @@ class ExportPane2(ExportPane):
     def __init__(self, win, parent=None):  # noqa: C901 — building the screen
         QWidget.__init__(self, parent)
         self.win = win
-        self._light = True
         c = _colors()
         s = win.settings
 
@@ -186,13 +188,14 @@ class ExportPane2(ExportPane):
         pills = QHBoxLayout()
         pills.setSpacing(8)
         self.ok_pill = QLabel("")
-        self.ok_pill.setStyleSheet("background:#e3f4e8;color:#1a7f37;border-radius:11px;padding:3px 10px;"
+        self.ok_pill.setStyleSheet(_pill("ok") + "border-radius:11px;padding:3px 10px;"
                                    "font-weight:600;")
+        # one count everywhere: pages left to deal with, as in the Score panel
         self.bad_pill = QLabel("")
         self.bad_pill.setTextFormat(Qt.RichText)
-        self.bad_pill.setStyleSheet("background:#fdecd9;color:#a24d00;border-radius:11px;padding:3px 10px;"
+        self.bad_pill.setStyleSheet(_pill("warn") + "border-radius:11px;padding:3px 10px;"
                                     "font-weight:600;")
-        self.bad_pill.linkActivated.connect(lambda _l: win.set_mode("edition"))
+        self.bad_pill.linkActivated.connect(win.show_state)
         pills.addWidget(self.ok_pill)
         pills.addWidget(self.bad_pill)
         pills.addStretch(1)
@@ -295,7 +298,7 @@ class ExportPane2(ExportPane):
         sl.setSpacing(10)
         ph = QHBoxLayout()
         ph.addWidget(_title("Parties"), 1)
-        for txt, on in (("Toutes", True), ("Aucune", False)):
+        for txt, on in (("Tout cocher", True), ("Tout décocher", False)):
             a = QLabel(f"<a href='#'>{txt}</a>")
             a.linkActivated.connect(lambda _l, on=on: self._check_all(on))
             ph.addWidget(a)
@@ -362,8 +365,6 @@ class ExportPane2(ExportPane):
                                                    sb2["files" if on else "single"].setChecked(True)))
         sb2["files" if self.sec_files.isChecked() else "single"].setChecked(True)
         sl.addWidget(seg2)
-        self.check_xml = QCheckBox()   # conformity check: always done
-        self.check_xml.setChecked(True)
         body.addWidget(side)
         outer.addLayout(body, 1)
         # ---- action bar: in the central column, under the options
@@ -374,7 +375,7 @@ class ExportPane2(ExportPane):
         tc = QVBoxLayout()
         tc.setSpacing(2)
         self.what = QLabel("")
-        self.what.setStyleSheet("font-weight:600;font-size:14px;")
+        self.what.setStyleSheet("font-weight:600;font-size:15px;")
         self.what.setWordWrap(True)
         self.what2 = QLabel("")
         self.what2.setStyleSheet("color:gray;")
@@ -470,6 +471,17 @@ class ExportPane2(ExportPane):
         self.go.setEnabled(n > 0)
 
     # ------------------------------------------------------------ data
+    def refresh_todo(self):
+        """Pages left to deal with, by state, each with "See"."""
+        from ..page_state import todo_counts
+        todo = todo_counts(self.win.page_states()) if self.win.project.score.parts else []
+        see = tr("Voir")
+        col = re.search(r"(?<!-)color:([^;]+)", _pill("warn"))   # (default blue of the links: unreadable here)
+        css = f" style='color:{col.group(1)}'" if col else ""
+        self.bad_pill.setText("&nbsp;&nbsp;·&nbsp;&nbsp;".join(f"{tr(t)} <a href='{k}'{css}>{see} ›</a>"
+                                                               for k, t in todo))
+        self.bad_pill.setVisible(bool(todo))
+
     def refresh(self):
         w = self.win
         pr = w.project
@@ -487,15 +499,16 @@ class ExportPane2(ExportPane):
         bits = [x for x in (sc.composer, f"{len(sc.parts)} partie(s)", f"{nm} mesure(s)",
                             f"{len(sc.sections)} mouvement(s)" if sc.sections else "") if x]
         self.sub_lbl.setText(" · ".join(bits))
-        issues = list(getattr(w, "all_issues", None) or getattr(w, "issues", None) or [])
+        issues = w._counted_issues()
         cells = {(i.part_index, i.measure_index) for i in issues}
-        total = sum(len(p.measures) for p in sc.parts) or 1
+        from ..stats import counted
+        total = sum(counted(sc, cells)) or 1
         pct = int(100 * max(0, total - len(cells)) // total)
         self.ring.pct = pct
         self.ring.update()
-        self.ok_pill.setText(f"{pct} % de mesures justes")
-        self.bad_pill.setText(f"{len(cells)} mesure(s) à vérifier · <a href='#'>les corriger ›</a>" if cells else "")
-        self.bad_pill.setVisible(bool(cells))
+        self.ok_pill.setText(f"{pct} % de mesures sans rien à signaler")
+        self.ok_pill.setToolTip("Les mesures de silence ne sont pas comptées.")
+        self.refresh_todo()
         self._bad_by_part = {}
         for pi, _mi in cells:
             self._bad_by_part[pi] = self._bad_by_part.get(pi, 0) + 1
@@ -554,9 +567,9 @@ class ExportPane2(ExportPane):
             nm.setStyleSheet("font-weight:600;")
             hl.addWidget(nm, 1)
             nb = self._bad_by_part.get(pi, 0) if hasattr(self, "_bad_by_part") else 0
-            st = QLabel("juste" if not nb else f"{nb} à vérifier")
+            st = QLabel("Rien à signaler" if not nb else f"{nb} erreur(s)")
             st.setStyleSheet("border-radius:9px;padding:1px 8px;font-size:12px;font-weight:600;"
-                             + ("background:#e3f4e8;color:#1a7f37;" if not nb else "background:#fdecd9;color:#a24d00;"))
+                             + _pill("warn" if nb else "ok"))
             hl.addWidget(st)
             self.parts_lay.addWidget(row)
         self.parts_lay.addStretch(1)

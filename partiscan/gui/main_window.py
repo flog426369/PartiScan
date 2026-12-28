@@ -1,6 +1,7 @@
 """PartiScan main window."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 from fractions import Fraction
@@ -9,24 +10,24 @@ import traceback
 
 import numpy as np
 
-from PySide6.QtCore import QItemSelectionModel, QSettings, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QIcon, QKeySequence, QPixmap
+from ..platform_keys import for_os
+from PySide6.QtCore import QItemSelectionModel, QSettings, QSize, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QListView, QApplication, QDialog, QDockWidget, QFileDialog, QHBoxLayout,
                                QComboBox, QDialogButtonBox, QFrame, QInputDialog, QToolButton,
-                               QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
-                               QProgressDialog, QSplitter, QVBoxLayout, QWidget)
+                               QLabel, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+                               QProgressDialog, QSplitter, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import __version__
-from .. import crashlog
+from .. import collection, crashlog
 from ..editing import Editor
 from ..midi_export import export_midi
-from ..model import TYPE_LABELS_FR, renumber
+from ..model import FREE_TIME, TYPE_LABELS_FR, renumber, time_text
 from ..musicxml_export import save_musicxml
 from ..musicxml_import import load_musicxml
 from ..omr.image import IMAGE_EXTS
 from ..project import PROJECT_EXT, Project
-from ..timing import bad_timing
-from . import dialogs
+from . import dialogs, project_start
 from .icons import icon
 from .toolbars import OBJECT_TOOLS as OBJECT_TOOLS_LABELS, NoteToolbar, ObjectToolbar, SelectionBar
 from .layout_dialogs import DictionariesDialog, InstrumentsDialog
@@ -35,10 +36,9 @@ from .player import Player
 from . import score_view as sv
 from .score_view import ScoreView
 from ..keymap import Keymap
+from .ask import ask
 
 ZOOM_MAX = 120  # Verovio scale of the recognised score displayed at "200%" (100% = 60)
-DURATION_KEYS = {"7": "whole", "6": "half", "5": "quarter", "4": "eighth", "3": "16th", "2": "32nd", "1": "64th"}
-ACC_KEYS = {"+": "sharp", "-": "flat", "=": "natural"}
 # operations applied to each element of a multiple selection
 MULTI_OPS = {"set_duration", "toggle_dot", "toggle_rest", "set_accidental", "move_pitch", "toggle_articulation",
              "set_tremolo", "set_voice", "delete", "set_dynamic", "toggle_tie", "move_chromatic", "set_grace",
@@ -48,45 +48,6 @@ NOTEHEAD_MENU = [("", "Normale"), ("x", "Croix"), ("diamond", "Losange"), ("squa
 ARTICULATIONS = ("accent", "staccato", "tenuto", "marcato", "staccatissimo")
 TUPLETS = [(3, 2, "Triolet (3:2)"), (2, 3, "Duolet (2:3)"), (4, 3, "Quartolet (4:3)"), (5, 4, "Quintolet (5:4)"),
            (6, 4, "Sextolet (6:4)"), (7, 4, "Septolet (7:4)"), (9, 8, "Nonolet (9:8)")]
-
-SHORTCUTS_HELP = """
-<h3>Raccourcis clavier (partition)</h3>
-<table cellspacing=4>
-<tr><td><b>Clic</b></td><td>sélectionner une note, un silence, un n-olet, une armure, un chiffrage, une clé, un texte, une barre</td></tr>
-<tr><td><b>Ctrl+clic</b></td><td>ajouter / retirer un élément de la sélection</td></tr>
-<tr><td><b>Maj+clic, Maj+← →</b></td><td>étendre la sélection : notes de la même voix ; vers une autre portée ou depuis une mesure : plage de mesures</td></tr>
-<tr><td><b>Double-clic</b></td><td>sélectionner la mesure ; sur un texte, une armure, un chiffrage : le modifier</td></tr>
-<tr><td><b>Entrée</b></td><td>modifier le texte, l'armure, le chiffrage ou le n-olet sélectionné</td></tr>
-<tr><td><b>N</b> (selon le modèle)</td><td>mode insertion : note fantôme, clic pour poser la note ; durée, « . » point,
-A-G note, silence (bouton ou touche) puis durée, Retour arrière supprimer, ← → déplacer le curseur, Échap quitter</td></tr>
-<tr><td><b>Ctrl+Maj+C</b></td><td>copier la partition pour MuseScore</td></tr>
-<tr><td><b>Ctrl+,</b></td><td>préférences : raccourcis (modèles Dorico, MuseScore, Sibelius), polices</td></tr>
-<tr><td><b>← →</b></td><td>élément précédent / suivant</td></tr>
-<tr><td><b>Alt+↑ ↓</b></td><td>monter / descendre la note d'un degré (comme Dorico)</td></tr>
-<tr><td><b>Alt+Maj+↑ ↓</b></td><td>monter / descendre d'un demi-ton</td></tr>
-<tr><td><b>Ctrl+Alt+↑ ↓, Ctrl+↑ ↓</b></td><td>monter / descendre d'une octave</td></tr>
-<tr><td><b>↑ ↓</b></td><td>note suivante / précédente de l'accord</td></tr>
-<tr><td><b>:</b> (modifiable)</td><td>petites notes : en mode insertion, les notes saisies sont des petites notes barrées jusqu'à une nouvelle pression ; sinon convertit la note sélectionnée</td></tr>
-<tr><td><b>Ctrl+L</b> (Maj+L avec Dorico)</td><td>paroles : syllabe, Espace note suivante, « - » trait d'union, « _ » prolongation, Entrée terminer</td></tr>
-<tr><td><b>S</b></td><td>liaison de phrasé vers la note suivante, ou sur la sélection</td></tr>
-<tr><td><b>Maj+↑ ↓</b></td><td>portée au-dessus / au-dessous</td></tr>
-<tr><td><b>Durées, point, silence, altérations,<br>liaisons, accent, staccato, n-olet</b></td><td>selon le modèle choisi (Édition ▸ Préférences ▸ Raccourcis clavier : MuseScore, Dorico ou Sibelius)</td></tr>
-<tr><td><b>A … G</b></td><td>insérer la note la, si, do, ré, mi, fa, sol après la sélection</td></tr>
-<tr><td><b>Maj+A … G</b></td><td>ajouter cette note à l'accord</td></tr>
-<tr><td><b>&lt; &gt;</b></td><td>soufflet crescendo / diminuendo : 1re pression sur la première note, 2e sur la dernière</td></tr>
-<tr><td><b>Alt+clic</b></td><td>copier l'élément sélectionné à l'endroit cliqué (hauteur selon la position verticale)</td></tr>
-<tr><td><b>Clic droit</b></td><td>menu de modification de l'élément (durée, altération, nuance, texte, voix…)</td></tr>
-<tr><td><b>Alt+1 2 3</b></td><td>voix 1, 2, 3</td></tr>
-<tr><td><b>Suppr</b></td><td>supprimer (une note devient un silence ; des mesures sélectionnées sont retirées)</td></tr>
-<tr><td><b>Ctrl+M</b></td><td>pause de plusieurs mesures</td></tr>
-<tr><td><b>Ctrl+B</b></td><td>barre de mesure après la sélection</td></tr>
-<tr><td><b>Ctrl+Maj+B</b></td><td>supprimer la barre de fin de mesure</td></tr>
-<tr><td><b>F8 / Maj+F8</b></td><td>élément « à vérifier » suivant / précédent du mode (en Corrections : erreur suivante / précédente)</td></tr>
-<tr><td><b>Ctrl+Maj+1 … 4</b></td><td>modes 1. Source, 2. Reconnaissance, 3. Corrections, 4. Export</td></tr>
-<tr><td><b>Ctrl+Entrée</b></td><td>étape suivante (bouton de droite de la barre du mode)</td></tr>
-<tr><td><b>Espace</b></td><td>écouter / arrêter</td></tr>
-<tr><td><b>Échap</b></td><td>désélectionner</td></tr>
-</table>"""
 
 
 def _tr(text: str) -> str:
@@ -103,29 +64,6 @@ def _tr_issue(text: str) -> str:
     return f"{_tr(head)}: {_tr(body)}"
 
 
-class ReadWorker(QThread):
-    progress = Signal(int, int, str)
-    page_progress = Signal(int, float, str)
-    done = Signal(list, str)
-
-    def __init__(self, project, pages):
-        super().__init__()
-        self.project = project
-        self.pages = pages
-        self.cancel = False
-
-    def run(self):
-        self.project.page_progress = lambda i, f, s: self.page_progress.emit(int(i), float(f), str(s))
-        try:
-            w = self.project.read_pages(self.pages, progress=lambda a, b, m: self.progress.emit(a, b, m),
-                                        cancelled=lambda: self.cancel)
-            self.project.page_progress = None
-            self.done.emit(w, "")
-        except Exception:  # noqa: BLE001
-            self.project.page_progress = None
-            self.done.emit([], traceback.format_exc())
-
-
 def qimage_to_gray(img):
     """QImage → greyscale numpy array (uint8)."""
     from PySide6.QtGui import QImage
@@ -135,12 +73,35 @@ def qimage_to_gray(img):
     return arr.copy()
 
 
-def _os_env_flag(name: str) -> bool:
-    return bool(os.environ.get(name))
-
-
 # (display order; "homr": HOMR reads everything, PartiScan takes the measures it does not read; "mixte":
 # PartiScan reads everything, HOMR re-reads the wrong measures)
+# entries of the menus moved in 0.60.1 (shortcuts chosen by right-click follow them): (former path, new path)
+MOVED_ENTRIES = tuple(
+    [(f"menu:Notation/{t}", f"menu:Notation/Mesures/{t}") for t in
+     ("Insérer une mesure vide après", "Supprimer la mesure (toutes les portées)", "Remplacer par une pause de mesure",
+      "Pause de plusieurs mesures…")]
+    + [(f"menu:Notation/{t}", f"menu:Notation/Clé, armure, chiffrage/{t}") for t in
+       ("Clé…", "Armure…", "Chiffrage…", "Chiffrage initial et anacrouse…")]
+    + [("menu:Notation/Barre de mesure/", "menu:Notation/Barres et reprises/"),
+       ("menu:Notation/Volta (", "menu:Notation/Barres et reprises/Volta (")]
+    + [(f"menu:Édition/{t}", f"menu:Édition/Portées/{t}") for t in
+       ("Réaligner les parties sur les systèmes", "Réaligner les parties sur les notes sélectionnées…",
+        "Aligner les parties sur les repères…", "Décaler les mesures…", "Séparer 2 instruments…")]
+    + [(f"menu:Affichage/{t}", f"menu:Affichage/Zoom/{t}") for t in
+       ("Agrandir la partition", "Réduire la partition", "Afficher toute la page reconnue",
+        "Ajuster l'original à la largeur", "Même zoom pour l'original et la partition reconnue")]
+    + [(f"menu:Affichage/{t}", f"menu:Affichage/Disposition/{t}") for t in
+       ("Conserver la mise en page d'origine", "Partition reconnue sur une seule ligne (défilement horizontal)",
+        "Mesures alignées sur l'original (même largeur)", "Partition reconnue agrandie")]
+    + [("menu:Édition/Parties/", "menu:Édition/Portées/"),
+       ("menu:Affichage/Volet Partition à droite", "menu:Affichage/Volet Partition/Volet Partition à droite"),
+       ("menu:Affichage/Afficher l'image restaurée par le réseau", "menu:Affichage/Image restaurée"),
+       ("menu:Affichage/Afficher la reconnaissance sur l'original", "menu:Affichage/Reconnaissance sur l'original"),
+       ("menu:Notes/Réplique (petites notes)", "menu:Notes/Petites notes de réplique"),
+       ("menu:Reconnaissance/Statistiques de reconnaissance…", "menu:Fichier/Statistiques…"),
+       ("menu:Export/Enregistrer le projet", "menu:Fichier/Enregistrer le projet"),
+       ("menu:Fichier/Coller une copie d'écran", "menu:Source/Coller une copie d'écran")])
+
 ENGINE_CHOICES = (("homr", "HOMR/PS — gravures anciennes ou de moindre qualité (par défaut)"),
                   ("mixte", "PS/HOMR — gravure moderne"),
                   ("partiscan", "PS seulement — rapide"),
@@ -172,13 +133,21 @@ def _atext(a) -> str:
     from ..i18n import action_text
     return action_text(a)
 
+class _ModeStack(QStackedWidget):
+    """Modes of the window: the smallest width is that of the displayed mode (a plain stack takes that of
+    the widest one, the home page, and leaves no room for the Score panel in a small window)."""
+
+    def minimumSizeHint(self):  # noqa: N802
+        w = self.currentWidget()
+        return w.minimumSizeHint() if w is not None else super().minimumSizeHint()
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.settings = QSettings("PartiScan", "PartiScan")
-        if not os.environ.get("PS_OLDBAR") and not os.environ.get("PS_NOTOAST"):
-            from .toasts import install as _toasts
-            _toasts(self)   # status bar messages: bubbles that fade away
+        from .toasts import install as _toasts
+        _toasts(self)   # status bar messages: bubbles that fade away
         try:
             from .. import parallel_read
             parallel_read.USER_MAX[0] = int(self.settings.value("parallel_pages", 0) or 0) or None
@@ -205,16 +174,28 @@ class MainWindow(QMainWindow):
         self.project = Project()
         self.editor = Editor(self.project.score)
         self.issues = []
+        self._all_suspects = []
+        from ..live_checks import LiveChecks
+        self._live_checks = LiveChecks()
         self.suspects = []
         self.all_issues = []
         self.current_page = None
-        self.worker = None
         self.bg = None  # background recognition
-        self.player = Player(self)
+        self.player = Player(self, str(self.settings.value("playback/soundfont", "") or ""))
         self.player.position.connect(self._on_play_position)
         self.player.finished.connect(lambda: self.statusBar().showMessage("Lecture terminée", 3000))
         self.player.error.connect(lambda m: QMessageBox.warning(self, "Écoute", m))
+        try:
+            self.player.master = max(0.0, min(1.5, int(self.settings.value("playback/master", 100)) / 100))
+        except (TypeError, ValueError):
+            pass
+        try:
+            from ..playback import set_dynamic_range
+            set_dynamic_range(int(self.settings.value("playback/dynamics", 100)) / 100)
+        except (TypeError, ValueError):
+            pass
         self.tempo = 100
+        self._mixer = None
 
         self.setWindowIcon(_app_icon())
         self.resize(1500, 950)
@@ -254,8 +235,7 @@ class MainWindow(QMainWindow):
         """Menus in the title bar, like MuseScore: frameless window (custom bar), unless Preferences ▸
         Display ▸ "Windows title bar"."""
         from .titlebar import TitleBar
-        custom = str(self.settings.value("native_titlebar", "false")).lower() not in ("true", "1") \
-            and not _os_env_flag("PS_NATIVETITLE")
+        custom = str(self.settings.value("native_titlebar", "false")).lower() not in ("true", "1")
         self.titlebar = TitleBar(self, self.menuBar(), custom)
         self.setMenuWidget(self.titlebar)
         if custom:
@@ -267,7 +247,8 @@ class MainWindow(QMainWindow):
         self.page_view = PageView()
         self.page_view.setToolTip("Original : Ctrl+molette pour zoomer, glisser pour déplacer, clic pour sélectionner")
         self.page_view.zoom_limit = self._page_zoom_limit
-        self.page_view.element_clicked.connect(lambda eid: self.select(eid, scroll_score=True, from_page=True))
+        self.page_view.element_clicked.connect(lambda eid: (self.select(eid, scroll_score=True, from_page=True),
+                                                            self._clicked_for_sound(eid)))
         self.page_view.context_requested.connect(self._page_context)
         self.page_view.alt_clicked.connect(self._page_alt_click)
         self.page_view.ctrl_clicked.connect(lambda eid: (self.editor.toggle_in_selection(eid),
@@ -278,6 +259,7 @@ class MainWindow(QMainWindow):
         # queue: processed after the web engine returns (a dialog or a menu opened during its internal call
         # crashed Qt)
         self.score_view.command.connect(self._on_score_command, Qt.QueuedConnection)
+        self.score_view.resized.connect(self._score_resized)
         top = QWidget()
         tl = QVBoxLayout(top)
         tl.setContentsMargins(0, 0, 0, 0)
@@ -289,20 +271,9 @@ class MainWindow(QMainWindow):
         hrow.setContentsMargins(0, 0, 0, 0)
         hrow.setSpacing(0)
         hrow.addWidget(self.page_label, 1)
-        self.restored_btn = QToolButton()
-        self.restored_btn.setText("Image restaurée")
-        self.restored_btn.setCheckable(True)
-        self.restored_btn.setToolTip("Basculer entre l'image d'origine et l'image restaurée par le réseau "
-                                     "(pages restaurées seulement)")
-        self.restored_btn.setStyleSheet(
-            f"QToolButton{{background:{_tc()['label_bg']};color:{_tc()['label_fg']};border:0;padding:3px 10px;}}"
-            f"QToolButton:checked{{background:{_tc_acc()};color:#ffffff;}}")
-        self.restored_btn.toggled.connect(lambda on: self.restored_act.setChecked(on))
-        self.restored_btn.hide()
-        hrow.addWidget(self.restored_btn)
         self._orig_header = QWidget()
         self._orig_header.setLayout(hrow)
-        self._orig_header.hide()   # page and help: mode bar and tooltip ("Restored image": mode bar)
+        self._orig_header.hide()   # page and help: mode bar and tooltip ("Restored image": Display panel)
         tl.addWidget(self._orig_header)
         tl.addWidget(self.page_view)
         bottom = QWidget()
@@ -310,13 +281,13 @@ class MainWindow(QMainWindow):
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(0)
         # [note tools | score | other objects], then the selection bar at the bottom
-        self.keypad = SelectionBar()
-        self.keypad.set_grid(str(self.settings.value("rhythm_grid", "eighth")))
-        self.keypad.grid_changed.connect(lambda g: self.settings.setValue("rhythm_grid", g))
-        self.keypad.zoom_changed.connect(self._zoom_slider)
-        self.keypad.zoom_button.connect(lambda k: {"in": self.zoom_in_act, "out": self.zoom_out_act,
+        self.selection_bar = SelectionBar()
+        self.selection_bar.set_grid(str(self.settings.value("rhythm_grid", "eighth")))
+        self.selection_bar.grid_changed.connect(lambda g: self.settings.setValue("rhythm_grid", g))
+        self.selection_bar.zoom_changed.connect(self._zoom_slider)
+        self.selection_bar.zoom_button.connect(lambda k: {"in": self.zoom_in_act, "out": self.zoom_out_act,
                                                    "fit": self.zoom_fit_act}[k].trigger())
-        self.keypad.zoom_button_right.connect(lambda k: self._menu_entry_shortcut(
+        self.selection_bar.zoom_button_right.connect(lambda k: self._menu_entry_shortcut(
             {"in": self.zoom_in_act, "out": self.zoom_out_act, "fit": self.zoom_fit_act}[k], self._view_menu))
         from .lyrics_bar import LyricsBar
         self.lyrics_bar = LyricsBar()
@@ -363,18 +334,49 @@ class MainWindow(QMainWindow):
                                                and self.read_command([self.current_page]))
         self.score_view.installEventFilter(self)
         bl.addWidget(row, 1)
-        bl.addWidget(self.keypad)
+        bl.addWidget(self.selection_bar)
+        # playback: play, stop, from the start, speed, mixer
+        from .transport import TransportBar
+        from ..theme import colors as _colors
+        self.transport = TransportBar(color=_colors()["text"])
+        # (Play does nothing during playback: a second click on it, made while the first one is being answered,
+        # must not stop it)
+        self.transport.play_clicked.connect(lambda: self.player.playing or self.play())
+        self.transport.stop_clicked.connect(self.player.stop)
+        self.player.stop_click.buttons.append(self.transport.stop_b)
+        self.transport.start_clicked.connect(lambda: self.play(from_start=True))
+        self.transport.mixer_clicked.connect(self.show_mixer)
+        try:
+            self.transport.speed.setValue(int(self.settings.value("playback/speed", 100)))
+        except (TypeError, ValueError):
+            pass
+        self.transport.speed_changed.connect(self._play_speed)
+        try:
+            fx_ = int(self.settings.value("playback/fixed", 0) or 0)
+        except (TypeError, ValueError):
+            fx_ = 0
+        if fx_:
+            self.transport.fixed.setValue(fx_)
+            self.transport.fixed_box.setChecked(True)
+            self.player.fixed_tempo = fx_
+        self.transport.fixed_changed.connect(self._play_fixed)
+        self.player.clock.connect(lambda t: self.player.playing and getattr(self.player, "perf", None) is not None
+                                  and self.transport.set_tempo(self.player.perf.bpm_at(t)))
+        # (placed in the bar of Corrections mode, at the top right before the search)
+        self.player.state.connect(self.transport.set_playing)
+        self.player.clock.connect(self.transport.set_time)
         self.splitter = QSplitter(Qt.Vertical)
         self.splitter.addWidget(top)
         self.splitter.addWidget(bottom)
         self.splitter.setSizes([380, 560])
         self.splitter.splitterMoved.connect(lambda *_: self._save_split())
         self.setCentralWidget(self.splitter)
-        self.keypad.layout_changed.connect(self.set_view_layout)
+        self.selection_bar.layout_changed.connect(self.set_view_layout)
         self.set_view_layout(str(self.settings.value("view_layout", "stacked")), init=True)
 
         # pages
-        self.pages_list = QListWidget()
+        from .page_list import PagesList
+        self.pages_list = PagesList()
         self.pages_list.setIconSize(QSize(110, 150))
         self.pages_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.pages_list.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -387,154 +389,105 @@ class MainWindow(QMainWindow):
         self.pages_list.setDefaultDropAction(Qt.MoveAction)
         self.pages_list.model().rowsMoved.connect(lambda *a: QTimer.singleShot(0, self._pages_dragged))
         from .pages_panel import NotificationButton, PageDelegate, read_button
+        from .score_panel import PagesSummary, PanelTitle
         self.page_delegate = PageDelegate(self.pages_list)
         self.pages_list.setItemDelegate(self.page_delegate)
-        # thumbnails as cards, on one or several columns depending on the panel width
-        self.pages_list.setFlow(QListView.LeftToRight)
-        self.pages_list.setWrapping(True)
+        # reduced list, or thumbnails as cards on one or several columns depending on the panel width
+        self.pages_list.set_rows(False)
         self.pages_list.setResizeMode(QListView.Adjust)
-        self.pages_list.setUniformItemSizes(True)
+        self.pages_list.preview_of = self._page_preview
+        self.pages_list.docked_right = self._panel_on_right
+        self.pages_list.group_clicked.connect(self._toggle_group)
+        self.pages_list.restore_clicked.connect(self._restore_aside)
+        self.pages_list.opened.connect(self._open_page_no)
+        self.pages_list.badge_clicked.connect(lambda i, key: self.open_state(key, i))
+        self.pages_list.badge_tip = self._badge_tip
         self.pages_list.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
         self.pages_list.setMouseTracking(True)
         self.pages_list.setFrameShape(QFrame.NoFrame)
         self.pages_list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         pw = QWidget()
         pl = QVBoxLayout(pw)
-        pl.setContentsMargins(4, 4, 4, 4)
-        hdr = QHBoxLayout()
-        hdr.setSpacing(4)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(0)
         self.read_button = read_button(pw, [
             ("Lire toutes les pages", self.reread_all),
-            ("Tout relire depuis le début (portées et instruments compris)…", self.restart_recognition),
             ("Lire à partir de la page sélectionnée", self.read_from_selected),
             ("Lire les pages sélectionnées", self.read_selected),
             ("Lire les pages non lues", self.read_unread)], self.read_unread)
-        hdr.addWidget(self.read_button, 1)
-        from .icons import flat_icon as _fi
-        self.info_button = QToolButton(pw)
-        self.info_button.setIcon(_fi("info", QApplication.palette().windowText().color().name()) or QIcon())
-        self.info_button.setIconSize(QSize(20, 20))
-        self.info_button.setText("Informations")
-        self.info_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.info_button.setAutoRaise(True)
-        self.info_button.setToolTip("Informations de la partition : titre, sous-titre, compositeur, parolier, "
-                                    "droits, noms des instruments")
-        self.info_button.clicked.connect(self.edit_info)
-        hdr.addWidget(self.info_button)
-        self.select_all_button = QToolButton(pw)
-        self.select_all_button.setText("Sélectionner tout")
-        self.select_all_button.setAutoRaise(True)
-        self.select_all_button.setToolTip("Sélectionner toutes les pages (Ctrl+clic, Maj+clic : sélection libre ; "
-                                          "un clic simple sur une page : cette page seule ; Suppr : supprimer "
-                                          "les pages sélectionnées)")
-        self.select_all_button.clicked.connect(lambda: self.pages_list.selectAll())
-        hdr.addWidget(self.select_all_button)
-        hdr.addStretch(1)
-        from .pages_panel import HELP_ICON
-        from .icons import svg_icon as _svg
-        _fg = QApplication.palette().windowText().color().name()
-        self.legend_button = QToolButton(pw)
-        self.legend_button.setIcon(_svg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
-                                        f'stroke="{_fg}" color="{_fg}" stroke-width="1.8" stroke-linecap="round" '
-                                        f'stroke-linejoin="round">{HELP_ICON}</svg>', 40))
-        self.legend_button.setIconSize(QSize(20, 20))
-        self.legend_button.setAutoRaise(True)
-        self.legend_button.setToolTip("Légende des miniatures (survolez une miniature pour le résumé de la page)")
-        self.legend_button.clicked.connect(self._show_legend)
-        hdr.addWidget(self.legend_button)
-        self.notif_button = NotificationButton(pw)
-        hdr.addWidget(self.notif_button)
-        pl.addLayout(hdr)
-        pl.addWidget(self.pages_list)
-        self.pages_dock = QDockWidget("Pages", self)
+        self.read_button.hide()
+        self.notif_button = NotificationButton(pw)   # (put in the top row by the mode bars)
+        self.notif_button.hide()
+        self.pages_summary = PagesSummary(self.page_delegate, pw)
+        self.pages_summary.step_clicked.connect(self.panel_step)
+        self.pages_summary.stop_clicked.connect(self.stop_background_read)
+        self.pages_summary.aside_clicked.connect(self._show_aside)
+        self.pages_summary.narrow_changed.connect(lambda: QTimer.singleShot(0, self._refresh_checks))
+        top = QWidget()      # first tab: progress and pages
+        tl_ = QVBoxLayout(top)
+        tl_.setContentsMargins(0, 0, 0, 0)
+        tl_.setSpacing(0)
+        tl_.addWidget(self.pages_summary)
+        tl_.addWidget(self.pages_list, 1)
+        self.panel_stack = QStackedWidget()
+        self.panel_stack.addWidget(top)
+        pl.addWidget(self.panel_stack, 1)
+        pl.addWidget(self.pages_summary.foot)       # (the same under both tabs)
+        # Score panel: at the left or at the right of the score (a column of pages would not fit elsewhere)
+        self.pages_dock = QDockWidget("Partition", self)
         self.pages_dock.setObjectName("pages")
+        self.pages_dock.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
+        self.pages_dock.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable)
+        self.pages_title = PanelTitle(self.pages_dock)
+        self.legend_button = self.pages_title.legend_b
+        self.pages_title.tab_clicked.connect(self.show_panel_tab)
+        self.pages_title.view_clicked.connect(self._toggle_pages_view)
+        self.pages_title.legend_clicked.connect(self._show_legend)
+        self.pages_title.info_clicked.connect(lambda: self.edit_info())
+        self.pages_title.menu_asked.connect(self._panel_menu)
+        self.pages_dock.setTitleBarWidget(self.pages_title)
         self.pages_dock.setWidget(pw)
+        self._pages_hidden = str(self.settings.value("pages_hidden", "false")).lower() in ("true", "1")
         self.addDockWidget(Qt.LeftDockWidgetArea, self.pages_dock)
+        self.pages_dock.dockLocationChanged.connect(lambda _a: self._panel_moved())
+        self.pages_dock.topLevelChanged.connect(self._panel_dragged)
+        self.pages_dock.visibilityChanged.connect(lambda _v: QTimer.singleShot(0, self._refresh_checks))
 
-
-        # rhythmic navigator: in the left panel, under the thumbnails
-
-        from .issues_panel import CorrectionGauge, IssueDelegate, KindChips
-        self.timing_list = QListWidget()
-        self.timing_list.setItemDelegate(IssueDelegate(self.timing_list))
-        self.timing_list.setMouseTracking(True)
-        self.timing_list.setUniformItemSizes(True)
-        self.timing_list.setFrameShape(QFrame.NoFrame)
+        # measures to correct: second tab of the Score panel in Corrections mode
+        from .issues_panel import IssueList
+        self.timing_list = IssueList()
         self.timing_list.itemActivated.connect(self._timing_activated)
         self.timing_list.itemClicked.connect(self._timing_activated)
+        self.timing_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.timing_list.customContextMenuRequested.connect(self._issue_list_menu)
         tw = QWidget()
         tlay = QVBoxLayout(tw)
-        tlay.setContentsMargins(6, 4, 6, 0)
-        tlay.setSpacing(4)
-        # correction gauge (ring, count, bar per type)
-        self.timing_gauge = CorrectionGauge(tw)
-        top_ = QHBoxLayout()
-        top_.setSpacing(4)
-        top_.addWidget(self.timing_gauge, 1)
-        nav_ = QVBoxLayout()   # previous / next error, one above the other
-        nav_.setSpacing(4)
-        nav_.setContentsMargins(0, 4, 0, 0)
-        top_.addLayout(nav_)
-        tlay.addLayout(top_)
-        # (filter chips replaced by the more compact "Show" drop-down list)
-        self.timing_chips = KindChips(tw)
-        self.timing_chips.hide()
-        # a single row: sort, filter, navigation
-        self.timing_sort = QComboBox()
-        self.timing_sort.setToolTip("Trier la liste des erreurs")
-        self.timing_sort.addItem("par mesure", "measure")
-        self.timing_sort.addItem("par instrument", "part")
-        self.timing_sort.addItem("par type", "kind")
-        self.timing_sort.setStyleSheet("font-size:13px;")
-        self.timing_sort.setCurrentIndex(0)   # list sorted by measure (sorting is no longer offered)
-        self.timing_sort.currentIndexChanged.connect(self._timing_sort_changed)
+        tlay.setContentsMargins(0, 0, 0, 0)
+        tlay.setSpacing(0)
+        # sort (hidden) and filter
         self.timing_filter = QComboBox()
         self.timing_filter.setToolTip("Types d'erreurs affichés (nombre de mesures)")
         self.timing_filter.setStyleSheet("font-size:13px;")
         self.timing_filter.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.timing_filter.setMinimumContentsLength(8)
-        for lbl, key in (("toutes", ""), ("rythme faux", "rhythm"), ("à vérifier (toutes)", "*"),
-                         ("altération répétée", "repeated_accidental"), ("altérations entre parties", "accidentals"),
-                         ("instrument monodique", "monophonic"),
-                         ("hors tessiture", "range"), ("longueur des parties", "length"),
-                         ("chiffrage oublié", "time_signature")):
-            self.timing_filter.addItem(lbl, key)
+        from ..score_checks import KIND_LABELS   # (texts written again with their numbers: _fill_issue_list)
+        for key in ("", "rhythm", "*", "repeated_accidental", "accidentals", "monophonic", "range", "length",
+                    "time_signature"):
+            self.timing_filter.addItem(KIND_LABELS.get(key, ""), key)
         self.timing_filter.setCurrentIndex(0)   # always "all" at launch (a kept filter hid errors)
         self.timing_filter.currentIndexChanged.connect(self._timing_filter_changed)
-        self.timing_sort.hide()   # list sorted by measure
-        tlay.addWidget(self.timing_filter)
-        # previous / next error: Corrections mode bar ("◀ Error", "Error ▶") and F8 / Shift+F8
-        nav_.addStretch(1)
+        fl_ = QHBoxLayout()
+        fl_.setContentsMargins(8, 7, 8, 7)
+        fl_.addWidget(self.timing_filter)
+        tlay.addLayout(fl_)
         tlay.addWidget(self.timing_list, 1)
         self.timing_dock = QDockWidget("Erreurs", self)
         self.timing_dock.setObjectName("timing_left")  # new location: the old layout does not apply
-        self.issues_popup = None
-        if not os.environ.get("PS_OLDBAR"):
-            # "N to check ▾" counter of the mode bar: the list opens below
-            self.issues_popup = QFrame(self, Qt.Popup)
-            self.issues_popup.setObjectName("issuespopup")
-            self.issues_popup.setStyleSheet("QFrame#issuespopup{border:1px solid rgba(128,128,128,140);}")
-            pl_ = QVBoxLayout(self.issues_popup)
-            pl_.setContentsMargins(0, 0, 0, 0)
-            pl_.setSpacing(0)
-            hd_ = QHBoxLayout()
-            hd_.setContentsMargins(10, 6, 6, 0)
-            t_ = QLabel("Mesures à vérifier")
-            t_.setStyleSheet("font-weight:600;")
-            hd_.addWidget(t_, 1)
-            det_ = QToolButton()
-            det_.setText("⧉ Détacher")
-            det_.setAutoRaise(True)
-            det_.setToolTip("Garder la liste ouverte dans une fenêtre à part (déplaçable, ancrable à gauche)")
-            det_.clicked.connect(self.detach_issues)
-            hd_.addWidget(det_)
-            pl_.addLayout(hd_)
-            pl_.addWidget(tw)
-            self._issues_tw = tw
-            self._issues_detached = False
-            self.issues_popup.resize(440, 600)
-            tw = QWidget()   # (empty Errors panel, never shown)
-        self.timing_dock.setWidget(tw)
+        self.timing_dock.installEventFilter(self)       # (closed: the list goes back to its tab)
+        self._issues_tw = tw
+        self._issues_detached = False
+        self.panel_stack.addWidget(tw)
+        self.timing_dock.setWidget(QWidget())       # (empty while the list is in the panel)
         self.addDockWidget(Qt.LeftDockWidgetArea, self.timing_dock)
         self.splitDockWidget(self.pages_dock, self.timing_dock, Qt.Vertical)
         self.resizeDocks([self.pages_dock, self.timing_dock], [520, 260], Qt.Vertical)
@@ -560,10 +513,15 @@ class MainWindow(QMainWindow):
         ShortcutsDialog(self).exec()
 
     def createPopupMenu(self):  # noqa: N802
-        """Right-click on a toolbar: no more "Errors" entry (old errors area, replaced by the "N to
-        check ▾" counter of Corrections mode)."""
+        """Right-click on a toolbar: no "Errors" entry (tab of the Score panel); the Score panel through its
+        own command."""
         m = super().createPopupMenu()
-        if m is not None and getattr(self, "issues_popup", None) is not None:
+        if m is not None:
+            for a in list(m.actions()):
+                if a is self.pages_dock.toggleViewAction():
+                    m.insertAction(a, self.pages_act)
+                    m.removeAction(a)
+        if m is not None:
             ta = self.timing_dock.toggleViewAction()
             for a in list(m.actions()):
                 if a is ta:
@@ -581,10 +539,36 @@ class MainWindow(QMainWindow):
         return a
 
     def _add_staff_button(self):
+        """Tool of the page shown that draws an undetected staff, or None (its button in the left bar of the
+        Page tab follows it)."""
         sp = getattr(self, "structure_pane", None)
-        b = sp.proxies.get("add_staff") if sp is not None else None
-        ok = b is not None and b.isVisible() and b.isEnabled() and "add_staff" in getattr(sp, "_bound", {})
-        return b if ok else None
+        b = getattr(getattr(sp, "dialog", None), "add_staff", None)
+        try:
+            return b if b is not None and sp.isVisible() and b.isEnabled() else None
+        except RuntimeError:   # page closed in the meantime
+            return None
+
+    def _sync_recognition_menu(self):
+        """Recognition menu about to open: tools of the page and commands of the whole score."""
+        self._sync_add_staff_act()
+        self._sync_page_sys_acts()
+        # separate parts: no systems to correct on the page, their tools would never be of use
+        systems = self._systems_layer() is not None or (self.project.score.kind or "") == "score" \
+            or self.project.is_score_parts()
+        for a in (self.add_staff_act, *self.page_sys_acts.values()):
+            a.setVisible(systems)
+        self.staves_header.setText("Portées et systèmes de la page" if systems else "Portées de la page")
+        self.add_staff_act.setEnabled(self._add_staff_button() is not None)
+        self.detect_act.setEnabled(bool(self._target_pages()))
+        self.rules_now_act.setEnabled(bool(self.project.score.parts) and self.bg is None)
+        self.parts_merge_act.setVisible(self.project.is_score_parts())
+
+    def _release_recognition_menu(self):
+        """Menu closed: the shortcuts answer again (with a message if there is nothing to do)."""
+        if self.mode == "structure":
+            for a in (self.add_staff_act, self.detect_act, self.rules_now_act):
+                a.setEnabled(True)
+            self.add_staff_act.setVisible(True)
 
     def _sync_add_staff_act(self):
         b = self._add_staff_button()
@@ -593,6 +577,39 @@ class MainWindow(QMainWindow):
         a.setChecked(bool(b is not None and b.isChecked()))
         a.blockSignals(False)
 
+    def _systems_layer(self):
+        """Systems of the page drawn on the Page tab (left bar tools), or None."""
+        sp = getattr(self, "structure_pane", None)
+        dlg = getattr(sp, "dialog", None) if sp is not None else None
+        return getattr(dlg, "systems_layer", None) if dlg is not None else None
+
+    def _sync_page_sys_acts(self):
+        """Recognition menu: the systems tools greyed as the buttons of the left bar."""
+        lay = self._systems_layer()
+        for k, a in getattr(self, "page_sys_acts", {}).items():
+            b = lay.buttons.get(k) if lay is not None else None
+            try:
+                ok = b is not None and b.isEnabled()
+            except RuntimeError:   # bar rebuilt in the meantime
+                ok = False
+            a.setEnabled(ok)
+            if a.isCheckable():
+                a.blockSignals(True)
+                a.setChecked(bool(ok and lay.drawing))
+                a.blockSignals(False)
+
+    def _page_systems_tool(self, key: str):
+        """Recognition menu: a systems tool of the Page tab (like its button)."""
+        lay = self._systems_layer()
+        if lay is None:
+            self.statusBar().showMessage("Systèmes de la page : ouvrir d'abord l'onglet Page du mode Reconnaissance.",
+                                         6000)
+            return
+        if key == "draw_system":
+            lay.set_drawing(not lay.drawing)
+        else:
+            lay.action(key)
+
     def _toggle_add_staff(self, on=None):
         """Recognition menu: draw an undetected staff (like the bar button)."""
         b = self._add_staff_button()
@@ -600,8 +617,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Ajouter une portée : ouvrir d'abord les instruments d'une page (mode "
                                          "Reconnaissance, conducteur).", 6000)
             return
-        b.setChecked(not b.isChecked() if on is None else bool(on))
-        self.structure_pane._proxy_click("add_staff")
+        b.setChecked(not b.isChecked())
 
     def _toggle_fullscreen(self, on=None):
         if self.isFullScreen():
@@ -616,15 +632,15 @@ class MainWindow(QMainWindow):
 
         def pages():
             return sp().pages()
-        self._act(m, "Ouvrir des PDF ou des images…\tCtrl+O", self.open_files)
-        self._act(m, "Coller une capture d'écran (ajouter les pages)\tCtrl+Maj+V",
-                  lambda: self.paste_capture(replace=False))
-        self._act(m, "Coller une capture d'écran (remplacer la partition)", lambda: self.paste_capture(replace=True))
+        # same actions as the window shortcuts (shortcut shown by Qt, active in every mode)
+        m.addAction(self.open_act)
+        m.addAction(self.capture_act)
+        self._act(m, "Coller une copie d'écran (remplacer la partition)", lambda: self.paste_capture(replace=True))
         m.addSeparator()
         rot = m.addMenu("Pivoter")
-        self._act(rot, "90° à gauche", lambda: self._rotate_pages(pages(), 1, ask=False), "Ctrl+Alt+Left")
-        self._act(rot, "90° à droite", lambda: self._rotate_pages(pages(), -1, ask=False), "Ctrl+Alt+Right")
-        self._act(rot, "Retourner (180°)", lambda: self._rotate_pages(pages(), 2, ask=False))
+        self._act(rot, "90° à gauche", lambda: self._rotate_pages(pages(), 1), "Ctrl+Alt+Left")
+        self._act(rot, "90° à droite", lambda: self._rotate_pages(pages(), -1), "Ctrl+Alt+Right")
+        self._act(rot, "Retourner (180°)", lambda: self._rotate_pages(pages(), 2))
         cut = m.addMenu("Découper (feuille à plusieurs pages)")
         fill_split_menu(cut, lambda how: self._split_pages(pages(), how),
                         QApplication.palette().windowText().color().name())
@@ -659,28 +675,23 @@ class MainWindow(QMainWindow):
     def _build_export_menu(self, m):
         """Export mode menu: the commands of the Export page."""
         ep = lambda: self.export_pane   # noqa: E731
-        self._act(m, "Exporter en MusicXML…\tCtrl+E", self.export_musicxml)
+        # same actions as the window shortcuts (shortcut shown by Qt, active in every mode)
+        m.addAction(self.xml_act)
         self._act(m, "Exporter en MIDI…", self.export_midi)
         m.addSeparator()
-        self._act(m, "Vers Dorico\tCtrl+Alt+D", lambda: self.export_to("dorico"))
-        self._act(m, "Vers MuseScore\tCtrl+Maj+M", lambda: self.export_to("musescore"))
-        self._act(m, "Vers Sibelius\tCtrl+Maj+L", lambda: self.export_to("sibelius"))
-        self._act(m, "Copier la partition pour MuseScore\tCtrl+Maj+C", self.copy_for_musescore)
+        for a_ in (self.dorico_act, self.mscore_act, self.sibelius_act, self.ms_act):
+            m.addAction(a_)
         m.addSeparator()
-        self.exp_per_part_act = self._act(m, "Un fichier par instrument", lambda on: ep().per_part.setChecked(on),
+        self.exp_per_part_act = self._act(m, "Un fichier par partie", lambda on: ep().per_part.setChecked(on),
                                           checkable=True)
-        self.exp_check_act = self._act(m, "Contrôler la conformité MusicXML", lambda on: ep().check_xml.setChecked(on),
-                                       checkable=True)
-        self.exp_check_act.setVisible(False)   # (check done at each export)
-        self._act(m, "Ajouter une section (mouvement)", lambda: ep()._add_section())
+        self._act(m, "Ajouter un mouvement", lambda: ep()._add_section())
         parts = m.addMenu("Parties exportées")
-        self._act(parts, "Toutes", lambda: ep()._check_all(True))
-        self._act(parts, "Aucune", lambda: ep()._check_all(False))
+        self._act(parts, "Tout cocher", lambda: ep()._check_all(True))
+        self._act(parts, "Tout décocher", lambda: ep()._check_all(False))
         m.addSeparator()
-        self._act(m, "Enregistrer le projet\tCtrl+S", self.save_project)
 
         def sync():
-            for a, cb in ((self.exp_per_part_act, ep().per_part), (self.exp_check_act, ep().check_xml)):
+            for a, cb in ((self.exp_per_part_act, ep().per_part),):
                 a.blockSignals(True)
                 a.setChecked(cb.isChecked())
                 a.blockSignals(False)
@@ -695,6 +706,8 @@ class MainWindow(QMainWindow):
         else:
             self.undo_act = self._act(e, "Annuler", self.undo, "Ctrl+Z")
             self.redo_act = self._act(e, "Rétablir", self.redo, "Ctrl+Y")
+            # also Ctrl+Shift+Z (Cmd+Shift+Z on macOS), as in the Systems window and most applications
+            self.redo_act.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
             self.undo_act.setProperty("modes", "*")
             self.redo_act.setProperty("modes", "*")
             e.addSeparator()
@@ -706,40 +719,29 @@ class MainWindow(QMainWindow):
                                     self.current_page is not None and self.show_page(self.current_page)))
             a_.setProperty("modes", "source,structure")
         e.addSeparator()
-        k(e, "copy", "Copier", self.copy_passage)
         k(e, "cut", "Couper", self.cut_passage)
+        k(e, "copy", "Copier", self.copy_passage)
         k(e, "paste", "Coller", self.paste_passage)
         k(e, "repeat", "Répéter après", lambda: self.run(self.editor.repeat_event))
-        e.addSeparator()
         k(e, "delete", "Supprimer", self.delete_selection)
         k(e, "delete_rest", "Supprimer en gardant un silence", lambda: self.delete_selection(True))
+        e.addSeparator()
         self._act(e, "Désélectionner\tÉchap", lambda: self.select(None))
         self._act(e, "Filtre de sélection…", self.edit_filter)
-        e.addSeparator()
-        nb = e.addMenu("Vers un autre instrument")
-        k(nb, "dup_next", "Dupliquer sur l'instrument suivant", lambda: self.to_neighbour(1))
-        k(nb, "dup_prev", "Dupliquer sur l'instrument précédent", lambda: self.to_neighbour(-1))
-        k(nb, "move_next", "Déplacer sur l'instrument suivant", lambda: self.to_neighbour(1, True))
-        k(nb, "move_prev", "Déplacer sur l'instrument précédent", lambda: self.to_neighbour(-1, True))
         self._act(e, "Transposer…", self.transpose_any)
-        self._act(e, "Décaler les mesures…", self.shift_measures)
-        self._act(e, "Réaligner les parties sur les systèmes", self.realign_on_systems)
-        self._act(e, "Réaligner les parties sur les notes sélectionnées…", self.align_parts_on_selection)
-        self._act(e, "Aligner les parties sur les repères…", self.align_on_rehearsals)
         e.addSeparator()
-        ev_ = e.addMenu("Voix")
-        k(ev_, "swap_voices", "Inverser les voix 1 et 2", self.swap_voices)
-        k(ev_, "input_voice2", "Saisie dans la voix 2 (mode saisie)", self.toggle_input_voice)
-        k(ev_, "align_voices", "Aligner deux notes de voix différentes", self.align_voices)
-        k(e, "flip", "Inverser (hampe, position d'une indication)", lambda: self._edit_op(self.editor.flip))
-        k(e, "note_left", "Déplacer la note vers la gauche", lambda: self.move_note(-1))
-        k(e, "note_right", "Déplacer la note vers la droite", lambda: self.move_note(1))
-        k(e, "rebeam", "Recalculer les ligatures", self.rebeam)
-        self._act(e, "Séparer 2 instruments…", self.split_staff)
-        if not ctx:
+        if ctx:   # (menu bar: Notes menu)
+            from . import menus as M
+            M.fill_neighbour(self, e.addMenu("Vers un autre instrument"), True)
+            M.fill_move(self, e, True)
             e.addSeparator()
-            # (mode Corrections seulement)
-            self.ms_act = self._act(e, "Copier la partition pour MuseScore", self.copy_for_musescore, "Ctrl+Shift+C")
+        pm = e.addMenu("Portées")
+        self._act(pm, "Réaligner les parties sur les systèmes", self.realign_on_systems)
+        self._act(pm, "Réaligner les parties sur les notes sélectionnées…", self.align_parts_on_selection)
+        self._act(pm, "Aligner les parties sur les repères…", self.align_on_rehearsals)
+        pm.addSeparator()
+        self._act(pm, "Décaler les mesures…", self.shift_measures)
+        self._act(pm, "Séparer 2 instruments…", self.split_staff)
 
     def _lact(self, menu, action, text, slot):
         """Entry of an ephemeral menu, with the model's shortcut (not stored)."""
@@ -749,10 +751,11 @@ class MainWindow(QMainWindow):
         return a
 
     def _refresh_key_labels(self, only=None):
+        from .shortcuts_help import display_key
         for act, (a, text) in self._key_actions.items():
             if only and act != only:
                 continue
-            sc = self.keymap.shortcut(act).replace(", ", " puis ")
+            sc = display_key(self.keymap.shortcut(act))
             try:
                 a.setText(f"{text}\t{sc}" if sc else text)
             except RuntimeError:
@@ -802,15 +805,14 @@ class MainWindow(QMainWindow):
         c_ = _tc()
         acts = ((self.undo_act, "undo"), (self.redo_act, "redo"),
                 (self.prev_page_act, "page_prev"), (self.next_page_act, "page_next"))
-        if not os.environ.get("PS_OLDBAR"):
-            acts = acts[2:]   # undo / redo: Edit menu and keyboard (lighter single row)
-            bl.addSpacing(10)   # page navigation: a little air on both sides
+        acts = acts[2:]   # undo / redo: Edit menu and keyboard (lighter single row)
+        bl.addSpacing(10)   # page navigation: a little air on both sides
         for act, ic in acts:
             b = QToolButton()
             b.setIcon(flat_icon(ic, c_["text"]) or QIcon())
             b.setIconSize(QSize(22, 22) if ic.startswith("page") else QSize(20, 20))
             b.setAutoRaise(True)
-            b.setStyleSheet("QToolButton{border:0;border-radius:5px;padding:3px;}"
+            b.setStyleSheet("QToolButton{border:0;border-radius:5px;padding:2px;}"
                             "QToolButton:hover{background:rgba(128,128,128,45);}")
             sc = act.shortcut().toString(QKeySequence.NativeText)
             b.setToolTip(act.text().split(chr(9))[0] + (f" ({sc})" if sc else ""))
@@ -827,8 +829,7 @@ class MainWindow(QMainWindow):
                 self._page_num_labels.append(lab)
                 bl.addWidget(lab)
         from .modes import vsep
-        if not os.environ.get("PS_OLDBAR"):
-            bl.addSpacing(10)
+        bl.addSpacing(10)
         bl.addWidget(vsep())
         # "Applies to: 3 pages (2, 5, 7) ✕" chip: selection of several pages
         chip = QToolButton()
@@ -852,6 +853,8 @@ class MainWindow(QMainWindow):
         for c in getattr(self, "_sel_chips", []):
             c.setText(txt)
             c.setVisible(multi)
+        if getattr(self, "mode", "") == "source" and hasattr(self, "source_pane"):
+            self.source_pane.update_scope()   # (choice of the pages at the bottom of the settings panel)
 
     def _clear_page_selection(self):
         cur = self.current_page
@@ -872,7 +875,7 @@ class MainWindow(QMainWindow):
         pages = self._target_pages() if pages is None else pages
         if not pages:
             return "Lire"
-        verb = "Relire" if all(p.read for p in pages) else "Lire"
+        verb = "Relire" if all(p.read or getattr(p, "source_dirty", False) for p in pages) else "Lire"
         if len(pages) == 1:
             return f"{verb} la page {pages[0].index + 1}"
         return f"{verb} les {len(pages)} pages"
@@ -883,77 +886,162 @@ class MainWindow(QMainWindow):
         if pages:
             self.show_page(pages[0])
 
-    def read_command(self, pages=None):
+    def read_command(self, pages=None, stay: bool = False, confirmed: bool = False):
         """Only reading command (bar, menus, right-click): reads the targeted pages; a single
-        confirmation, and only if corrections will be lost (with their number)."""
+        confirmation, and only if corrections will be lost (with their number). stay: the displayed mode is kept
+        (re-read asked from the thumbnails in Corrections mode). confirmed: what is lost was already announced."""
+        if not self.leave_settings():
+            return
+        chosen = pages is not None or len(self._selected_pages()) > 1
         pages = self._target_pages() if pages is None else list(pages)
         if not pages:
             return
-        if getattr(self, "mode", "structure") in ("edition", "export"):
+        stay = stay and bool(self.project.score.parts)
+        if getattr(self, "mode", "structure") in ("edition", "export") and not stay:
             # reading is done in Recognition mode (Corrections mode only corrects)
             self._goto_structure_for(pages)
         if self.bg is not None:
-            self.bg.add([p for p in pages if not p.read]) if any(not p.read for p in pages) else None
-            self.statusBar().showMessage("Lecture en cours : les pages non lues rejoignent la file.", 5000)
+            # "Read" stays active during a reading: the unread pages join the queue
+            todo_ = [p for p in pages if not p.read]
+            if todo_:
+                self.bg.add(todo_)
+                self.statusBar().showMessage("Lecture en cours : les pages non lues rejoignent la file.", 5000)
+            else:
+                self.statusBar().showMessage("Lecture en cours : ces pages sont déjà lues ; relisez-les à la fin "
+                                             "de la lecture.", 6000)
             return
         if not self.project.score.parts:
-            self._route_first_read()
+            if self.mode == "structure" and self.structure_pane.dialog is not None:
+                # first reading, instruments already on the screen: it starts, for these pages (going through the
+                # opening of the pages again only displayed the same panel: nothing happened)
+                self.structure_launch(pages if chosen else None)
+            else:
+                self._route_first_read()
             return
-        n = self._corrected_count([p for p in pages if p.read])
+        pages = self._ask_not_ready(pages)
+        if not pages:
+            return
+        n = self._corrected_count([p for p in pages if p.read or p.source_dirty])   # (turned page: no longer "read")
+        n_v = self._verified_count(pages)
         from .. import debug_mode as _DBG
-        if any(p.read for p in pages) and _DBG.on() and not os.environ.get("PS_NOREREADENGINE"):
-            # re-read: recognition engine of choice (becomes the project's)
-            key = self._ask_reread(pages, n)
-            if key is None:
+        if confirmed:
+            pass
+        elif any(p.read for p in pages) and _DBG.on():
+            # re-read: the engine of the project is only shown (it is a setting of the Recognition menu, the
+            # re-read no longer changes it)
+            if not self._ask_reread(pages, n, n_v):
                 return
-            cur = str(getattr(self.project.score, "engine", "") or "") or self._engine_setting()
-            if key != cur:
-                self._set_engine(key, announce=True)
-        elif n and QMessageBox.warning(
-                self, "Relire", f"{self.read_label(pages)} ? {n} mesure(s) corrigée(s) seront remplacées par la "
-                "nouvelle lecture (Ctrl+Z pour revenir en arrière).",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+        elif n or n_v:
+            # what the re-read replaces: corrected measures, checks of the staff assignment
+            lines_ = [f"{self.read_label(pages)} ?"]
+            if n:
+                lines_.append(f"{n} mesure(s) corrigée(s) seront remplacées par la nouvelle lecture (Ctrl+Z pour "
+                              "revenir en arrière).")
+            if n_v:
+                lines_.append(self._verified_text(n_v))
+            if QMessageBox.warning(self, "Relire", "\n\n".join(lines_), QMessageBox.Yes | QMessageBox.No,
+                                   QMessageBox.No) != QMessageBox.Yes:
+                return
+        if not stay:
+            self.read_pages(pages)
             return
+        self._part_objects = self._objects_without_panel()
         self.read_pages(pages)
+        self.__dict__.pop("_part_objects", None)   # (reading refused)
 
-    def _ask_reread(self, pages, n_corrected: int):
-        """"Re-read" window: recognition engine (the project's ticked), corrected measures lost.
-        Returns the key of the chosen engine, or None (cancelled)."""
-        from PySide6.QtWidgets import QButtonGroup, QRadioButton
-        from ..omr import homr_reader as _HR
+    def _objects_without_panel(self):
+        """Separate part read again without the panel of Recognition mode: what this panel would give for the
+        instrument of the part (objects to recognise, percussion staff with a single line)."""
+        pr = self.project
+        if (pr.score.kind or "part") != "part" or pr.is_parts() or not pr.score.parts:
+            return None
+        from .. import dictionaries as dic
+        instruments, name = dic.load().get("instruments", []), pr.score.parts[0].name
+        entry = next((i for i in instruments if i["name"] == name), None) or \
+            (dic.match_instrument(name, instruments)[0] if name else None)
+        rules = self.instrument_rules
+        return (rules.allowed(entry), entry, False, False, bool(rules.one_line_default(entry)), None)
+
+    def _ask_not_ready(self, pages) -> list:
+        """Pages about to be read, some of which wait for the user (instruments to confirm, image not
+        accepted): a single message says so. Returns the pages to read ([]: cancelled). A page asked for alone
+        is read without a question."""
+        from ..page_state import not_ready
+        pages = list(pages)
+        if len(pages) < 2:
+            return pages
+        conf, img = not_ready(self.page_states(), [p.index for p in pages])
+        if (self.project.score.kind or self.source_pane.chosen_kind() or "") == "part":
+            img = []   # one part: read anyway, the state stays on the thumbnail
+        if not conf and not img:
+            return pages
+
+        def nums(ii):
+            return ", ".join(str(i + 1) for i in ii[:12]) + ("…" if len(ii) > 12 else "")
+        ready = [p for p in pages if p.index not in conf and p.index not in img]
+        lines = [_tr(f"{len(pages)} pages à lire, dont :")]
+        if conf:
+            lines.append("• " + _tr(f"{len(conf)} aux portées à vérifier") + f" ({nums(conf)})")
+        if img:
+            lines.append("• " + _tr(f"{len(img)} dont l'image est à vérifier") + f" ({nums(img)})")
+        box = QMessageBox(QMessageBox.Question, "Lire", "\n".join(lines), parent=self)
+        every = box.addButton("Tout lire", QMessageBox.AcceptRole)
+        only = box.addButton(f"Lire seulement les pages prêtes ({len(ready)})", QMessageBox.AcceptRole) if ready else None
+        stop = box.addButton("Annuler", QMessageBox.RejectRole)
+        box.setDefaultButton(only or every)
+        box.setEscapeButton(stop)
+        box.exec()
+        b = box.clickedButton()
+        return pages if b is every else ready if only is not None and b is only else []
+
+    @staticmethod
+    def _verified_count(pages) -> int:
+        """Read pages whose staff assignment was checked ("Page checked", cells checked in the overview):
+        a re-read of the whole page sets these checks back to zero."""
+        return sum(1 for p in pages or () if getattr(p, "read", False) and getattr(p, "checked_cells", None))
+
+    @staticmethod
+    def _verified_text(n_v: int) -> str:
+        return (f"Les vérifications de {n_v} page(s) (« Page vérifiée », cases vérifiées) seront remises à zéro : "
+                "la relecture refait l'attribution des portées.")
+
+    def _ask_reread(self, pages, n_corrected: int, n_verified: int = 0) -> bool:
+        """"Re-read" confirmation (debug mode): the recognition engine of the project, shown only (it is
+        chosen in the Recognition menu), and the corrected measures lost. False: cancelled."""
         dlg = QDialog(self)
         dlg.setWindowTitle("Relire")
         lay = QVBoxLayout(dlg)
         t = QLabel(f"<b>{self.read_label(pages)}</b>")
         lay.addWidget(t)
-        lay.addWidget(QLabel("Moteur de reconnaissance :"))
         cur = str(getattr(self.project.score, "engine", "") or "") or self._engine_setting()
-        grp = QButtonGroup(dlg)
-        for key, label in ENGINE_CHOICES:
-            rb = QRadioButton(label)
-            rb.setProperty("key", key)
-            rb.setEnabled(key == "partiscan" or _HR.models_present())
-            rb.setChecked(key == cur)
-            grp.addButton(rb)
-            lay.addWidget(rb)
-        note = QLabel("Le moteur choisi devient celui du projet (menu Reconnaissance).")
+        lab_ = dict(ENGINE_CHOICES).get(cur, ENGINE_SHORT.get(cur, cur))
+        from ..i18n import tr as _tr
+        eng_ = QLabel(f"{_tr('Moteur de reconnaissance :')} <b>{_tr(lab_)}</b>")
+        eng_.setWordWrap(True)
+        lay.addWidget(eng_)
+        note = QLabel("Le moteur se change dans le menu Reconnaissance ▸ Moteur de reconnaissance des notes.")
+        note.setWordWrap(True)
         note.setStyleSheet("color:gray;")
         lay.addWidget(note)
         if n_corrected:
             w_ = QLabel(f"⚠ {n_corrected} mesure(s) corrigée(s) seront remplacées par la nouvelle lecture "
                         "(Ctrl+Z pour revenir en arrière).")
             w_.setWordWrap(True)
-            w_.setStyleSheet("color:#a24d00;")
+            from ..theme import status as _theme_status
+            w_.setStyleSheet(f"color:{_theme_status('warn')['fg']};")
             lay.addWidget(w_)
+        if n_verified:
+            v_ = QLabel("⚠ " + self._verified_text(n_verified))
+            v_.setWordWrap(True)
+            from ..theme import status as _theme_status
+            v_.setStyleSheet(f"color:{_theme_status('warn')['fg']};")
+            lay.addWidget(v_)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText(self.read_label(pages))
         bb.accepted.connect(dlg.accept)
         bb.rejected.connect(dlg.reject)
         lay.addWidget(bb)
-        if dlg.exec() != QDialog.Accepted:
-            return None
-        b = grp.checkedButton()
-        return str(b.property("key")) if b is not None else cur
+        return dlg.exec() == QDialog.Accepted
 
     def _right_click_filter(self):
         """Filter (a single object) set on each menu receiving entries: right-click on an entry →
@@ -1005,9 +1093,12 @@ class MainWindow(QMainWindow):
         self._act(f, "Ouvrir un projet…", self.open_project, "Ctrl+Shift+O")
         self._act(f, "Ouvrir un fichier MusicXML…", self.open_musicxml)
         self.recent_menu = f.addMenu("Projets récents")
-        self.capture_act = self._act(f, "Coller une capture d'écran (Win+Maj+S)", self.paste_capture,
-                                     "Ctrl+Shift+V")
-        f.addSeparator()
+        # in the Source menu; here only while no page is open (the shortcut is active everywhere)
+        self.capture_act = self._win_act(for_os("Coller une copie d'écran (Win+Maj+S)"), self.paste_capture,
+                                         "Ctrl+Shift+V")
+        after_capture = f.addSeparator()
+        f.aboutToShow.connect(lambda: f.removeAction(self.capture_act) if self.project.pages
+                              else f.insertAction(after_capture, self.capture_act))
         self.save_act = self._act(f, "Enregistrer le projet", self.save_project, "Ctrl+S")
         self._act(f, "Enregistrer le projet sous…", self.save_project_as, "Ctrl+Shift+S")
         f.addSeparator()
@@ -1017,7 +1108,13 @@ class MainWindow(QMainWindow):
         self.dorico_act = self._win_act("Vers Dorico", lambda: self.export_to("dorico"), "Ctrl+Alt+D")
         self.mscore_act = self._win_act("Vers MuseScore", lambda: self.export_to("musescore"), "Ctrl+Shift+M")
         self.sibelius_act = self._win_act("Vers Sibelius", lambda: self.export_to("sibelius"), "Ctrl+Shift+L")
+        self.ms_act = self._win_act("Copier pour MuseScore", self.copy_for_musescore, "Ctrl+Shift+C")
+        # actions shared by a mode menu and the window: never disabled when their menu is hidden
+        self._always_actions = {self.open_act, self.capture_act, self.save_act, self.xml_act, self.dorico_act,
+                                self.mscore_act, self.sibelius_act, self.ms_act}
         self._act(f, "Informations sur la partition…", self.edit_info, "Ctrl+I")
+        # (dashboard: no more button in the Corrections bar)
+        self._act(f, "Statistiques…", self.show_stats)
         self._act(f, "Préférences…", self.edit_preferences, "Ctrl+,")
         f.addSeparator()
         self._act(f, "Quitter", self.close, "Ctrl+Q")
@@ -1028,28 +1125,38 @@ class MainWindow(QMainWindow):
         self._build_export_menu(mb.addMenu("E&xport"))
 
         r = mb.addMenu("&Reconnaissance")
-        # general commands only: read, re-read, rotate, crop… are in the bar of each mode and the right-click
-        # on the thumbnails
-        M.header(r, "Partition")
-        self.read_act = self._act(r, "Lire les pages non lues", self.read_unread, "Ctrl+R")
-        self.add_staff_act = self._act(r, "Ajouter une portée non détectée", self._toggle_add_staff, "Ctrl+Alt+P",
-                                       checkable=True)
+        # reading and checking: the same actions in the button of the bar and the right-click on the thumbnails
+        from .reading_commands import ReadingCommands, keep_name
+        self.reading = ReadingCommands(self)
+        self.reading.fill(r)
+        # tools of the left bar of the Page tab (systems corrected on the page itself), same state
+        self.staves_header = M.header(r, "Portées et systèmes de la page")
+        self.add_staff_act = keep_name(self._act(r, "Ajouter une portée", self._toggle_add_staff, "Ctrl+Alt+P",
+                                                 checkable=True), "Ajouter une portée non détectée")
         self.add_staff_act.setToolTip("Tracer sur la page une portée que la détection a manquée")
-        r.aboutToShow.connect(self._sync_add_staff_act)
-        self.systems_act = self._act(r, "Systèmes de la page…", self.edit_page_systems)
-        self.systems_act.setToolTip("Ajouter, supprimer ou redimensionner les systèmes de la page affichée")
-        self.reread_all_act = QAction("Relire toutes les pages", self)   # (Recognition mode bar)
-        self.reread_all_act.triggered.connect(self.reread_all)
-        self.rules_now_act = self._act(r, "Appliquer les règles de cohérence à la partition", self.apply_rules_now)
-        self.stats_act = self._act(r, "Statistiques de reconnaissance…", self.show_stats)
+        self.detect_act = keep_name(self._act(r, "Détecter les portées (sans lire les notes)",
+                                              lambda: self.detect_staves()),
+                                    "Détecter les portées des pages sélectionnées (sans lire les notes)")
+        self.page_sys_acts = {}
+        for key_, txt_, name_ in (("draw_system", "Créer un système\tD", ""),
+                                  ("assign", "Affecter les portées choisies\tA",
+                                   "Affecter les portées choisies au système"),
+                                  ("ignore", "Ignorer la portée\tI", "Ignorer cette portée dans le système"),
+                                  ("delete", "Supprimer le système\tSuppr", ""),
+                                  ("reread", "Relire les systèmes modifiés", "")):
+            a_ = self._act(r, txt_, lambda _=False, k=key_: self._page_systems_tool(k), checkable=key_ == "draw_system")
+            if name_:
+                keep_name(a_, name_)
+            self.page_sys_acts[key_] = a_
+        M.header(r, "Partition entière")
+        self.rules_now_act = keep_name(self._act(r, "Appliquer les règles de cohérence", self.apply_rules_now),
+                                       "Appliquer les règles de cohérence à la partition")
         self.parts_merge_act = self._act(r, "Corriger le conducteur avec les parties séparées",
                                          self.correct_with_parts_now)
-        self.parts_merge_act.setToolTip("Conducteur + parties : comparer de nouveau tout le conducteur aux parties lues")
-        r.aboutToShow.connect(lambda: self.parts_merge_act.setVisible(self.project.is_score_parts()))
-        M.header(r, "Configuration")
-        self._act(r, "Dictionnaires de reconnaissance…", self.edit_dictionaries)
-        self._act(r, "Objets reconnus par instrument…", self.edit_instrument_rules)
-        rs = r  # settings directly in the Recognition menu
+        self.parts_merge_act.setToolTip("Conducteur amélioré avec des parties : comparer de nouveau tout le conducteur aux parties lues")
+        r.aboutToShow.connect(self._sync_recognition_menu)
+        r.aboutToHide.connect(self._release_recognition_menu)
+        # (dictionaries, objects per instrument, restoration of the scans: Preferences ▸ Score reading only)
         n_before_engine = len(r.actions())
         M.header(r, "Moteur de reconnaissance des notes")
         from ..omr import homr_reader as _HRM
@@ -1068,19 +1175,6 @@ class MainWindow(QMainWindow):
             for a_ in r.actions()[n_before_engine:]:
                 a_.setVisible(False)
         self._apply_project_engine()
-        rm = rs.addMenu("Restauration des scans par réseau (réglage général)")
-        from ..omr import restore as R
-        grp = QActionGroup(self)
-        self.restore_actions = {}
-        for key in R.MODES:
-            a = QAction(R.MODE_LABELS[key], self, checkable=True)
-            a.triggered.connect(lambda _=False, k=key: self._set_restore_mode(k))
-            grp.addAction(a)
-            rm.addAction(a)
-            self.restore_actions[key] = a
-        if not R.available():
-            rm.setEnabled(False)
-            rm.setToolTip("Modèle ou ONNX Runtime absent")
         r = mb.addMenu("A&pprentissage")
         self._act(r, "Profil de la partition (type, gravure, qualité)…", self.edit_profile)
         self.learn_corr_act = self._act(r, "Intégrer les corrections de cette partition", self.learn_corrections)
@@ -1097,26 +1191,31 @@ class MainWindow(QMainWindow):
         nt = mb.addMenu("Nota&tion")
         M.fill_notation_menu(self, nt)
 
-        v = mb.addMenu("&Affichage")
-        self.prev_page_act = self._act(v, "Page précédente", lambda: self.go_page(-1), "Ctrl+PgUp")
-        self.next_page_act = self._act(v, "Page suivante", lambda: self.go_page(1), "Ctrl+PgDown")
-        self.jump_bar_act = self._kact(v, "jump_bar", "Barre de saut (commande, mesure, page, partie)…",
-                                       self.show_jump_bar)
-        self.jump_bar_act.setProperty("modes", "*")
-        # no menu entry (search field of the Corrections bar): the shortcut stays active on the window
-        v.removeAction(self.jump_bar_act)
-        self.addAction(self.jump_bar_act)
-        self.restored_act = self._act(v, "Afficher l'image restaurée par le réseau", lambda *_: None,
-                                      "Ctrl+Shift+R", checkable=True)
-        self.restored_act.toggled.connect(self._toggle_restored)
-        v.addSeparator()
-        self.zoom_in_act = self._act(v, "Agrandir la partition", lambda: self.zoom_score(1.15), "Ctrl++")
-        self.zoom_out_act = self._act(v, "Réduire la partition", lambda: self.zoom_score(1 / 1.15), "Ctrl+-")
-        self.zoom_fit_act = self._act(v, "Afficher toute la page reconnue", self.zoom_fit)
-        self._view_menu = v
-        self._kact(v, "toggle_view", "Conducteur ↔ partie de la note sélectionnée", self.toggle_view)
-        self._act(v, "Ajuster l'original à la largeur", self.page_view.fit_width)
-        self.zoom_link_act = self._act(v, "Même zoom pour l'original et la partition reconnue", self.toggle_zoom_link,
+        v = mb.addMenu("Affic&hage")
+        # no menu entry (bars of the window): these shortcuts stay active
+        self.prev_page_act = self._win_act("Page précédente", lambda: self.go_page(-1), "Ctrl+PgUp")
+        self.next_page_act = self._win_act("Page suivante", lambda: self.go_page(1), "Ctrl+PgDown")
+        self._shortcut_modes = []   # [(action, modes)]: active in these modes only
+        for key, text, slot, modes in (
+                ("jump_bar", "Barre de saut (commande, mesure, page, partie)…", self.show_jump_bar, None),
+                ("play", "Lire / arrêter (depuis l'élément sélectionné)", self.toggle_play, "edition,export"),
+                ("play_start", "Lire depuis le début", lambda: self.play(from_start=True), "edition,export"),
+                ("mixer", "Mixer…", self.show_mixer, "edition,export")):
+            a_ = self._kact(v, key, text, slot)
+            v.removeAction(a_)
+            self.addAction(a_)
+            if modes:
+                self._shortcut_modes.append((a_, modes))
+            else:
+                self.jump_bar_act = a_
+        z = v.addMenu("Zoom")
+        self.zoom_in_act = self._act(z, "Agrandir la partition", lambda: self.zoom_score(1.15), "Ctrl++")
+        self.zoom_out_act = self._act(z, "Réduire la partition", lambda: self.zoom_score(1 / 1.15), "Ctrl+-")
+        self.zoom_fit_act = self._act(z, "Afficher toute la page reconnue", self.zoom_fit)
+        self._view_menu = z
+        z.addSeparator()
+        self._act(z, "Ajuster l'original à la largeur", self.page_view.fit_width)
+        self.zoom_link_act = self._act(z, "Même zoom pour l'original et la partition reconnue", self.toggle_zoom_link,
                                        checkable=True)
         self.zoom_link = str(self.settings.value("zoom_link", "true")).lower() in ("true", "1")
         self.zoom_link_act.setChecked(self.zoom_link)
@@ -1127,45 +1226,49 @@ class MainWindow(QMainWindow):
         self.page_view.zoom_changed.connect(self._page_zoom_changed)
         self.page_view.horizontalScrollBar().valueChanged.connect(lambda _v: self._sync_score_scroll())
         self.page_view.verticalScrollBar().valueChanged.connect(lambda _v: self._sync_score_scroll())
-        self.layout_act = self._act(v, "Conserver la mise en page d'origine", self.toggle_layout, checkable=True)
+        dm = v.addMenu("Disposition")
+        self.layout_act = self._act(dm, "Conserver la mise en page d'origine", self.toggle_layout, checkable=True)
         self.layout_act.setChecked(True)
-        self.one_line_act = self._act(v, "Partition reconnue sur une seule ligne (défilement horizontal)",
+        self.one_line_act = self._act(dm, "Partition reconnue sur une seule ligne (défilement horizontal)",
                                       self.toggle_one_line, checkable=True)
         self.one_line_act.setChecked(str(self.settings.value("score_one_line", "true")).lower() == "true")
         self.score_view.one_line = self.one_line_act.isChecked()
-        self.align_act = self._act(v, "Mesures alignées sur l'original (même largeur)", self.toggle_align,
+        self.align_act = self._act(dm, "Mesures alignées sur l'original (même largeur)", self.toggle_align,
                                    checkable=True)
         self.align_act.setChecked(str(self.settings.value("align_measures", "true")).lower() == "true")
         self.score_view.align_measures = self.align_act.isChecked()
-        self.overlay_act = self._act(v, "Afficher la reconnaissance sur l'original", self.toggle_overlay,
-                                     checkable=True)
+        self.concentration_act = self._act(dm, "Partition reconnue agrandie", lambda: self.toggle_concentration(),
+                                           "Ctrl+F11", checkable=True)
+        v.addSeparator()
+        self._kact(v, "toggle_view", "Conducteur ou partie seule", self.toggle_view)
+        self.restored_act = self._act(v, "Image restaurée", lambda *_: None, "Ctrl+Shift+R", checkable=True)
+        self.restored_act.toggled.connect(self._toggle_restored)
+        self.overlay_act = self._act(v, "Reconnaissance sur l'original", self.toggle_overlay, checkable=True)
         self.overlay_act.setChecked(True)
         v.addSeparator()
-        v.addAction(self.pages_dock.toggleViewAction())
-        self.pages_dock.toggleViewAction().setProperty("modes", "source,structure,edition,export")
-        if getattr(self, "issues_popup", None) is None:
-            v.addAction(self.timing_dock.toggleViewAction())
-            self.timing_dock.toggleViewAction().setProperty("modes", "edition")
-        else:
-            # (no more "Errors" entry: the list opens directly as a detached window)
-            self._act(v, "Liste des mesures à vérifier", lambda: self.show_issues_detached(), "Ctrl+Shift+E")
-        for a_ in (self.prev_page_act, self.next_page_act):
-            a_.setProperty("modes", "source,structure,edition")
+        pv_ = v.addMenu("Volet Partition")
+        pv_.menuAction().setProperty("modes", "source,structure,edition,export")
+        self.pages_act = self._act(pv_, "Afficher le volet Partition",
+                                   lambda: self.show_score_panel(self._pages_hidden), checkable=True)
+        self.pages_act.setChecked(not self._pages_hidden)
+        self.pages_side_act = self._act(pv_, "Volet Partition à droite",
+                                        lambda: self.dock_score_panel(not self._panel_on_right()), checkable=True)
+        self._act(v, "Liste des erreurs", lambda: self.show_issues(), "Ctrl+Shift+E")
         v.addSeparator()
         fs = self._act(v, "Plein écran", self._toggle_fullscreen, "F11", checkable=True)
         fs.setProperty("modes", "*")
         self.fullscreen_act = fs
-        self.concentration_act = self._act(v, "Partition reconnue agrandie", lambda: self.toggle_concentration(),
-                                           "Ctrl+F11", checkable=True)
 
         h = mb.addMenu("&Aide")
-        a_ = self._act(h, "Manuel d'utilisation", self.show_manual, "Ctrl+F1")
+        a_ = self._act(h, "Manuel d'utilisation", self.show_manual, "F1")
         a_.setProperty("modes", "*")
         a_ = self._act(h, "Visite guidée", lambda: self.tours.start_general())
         a_.setProperty("modes", "*")
         a_ = self._act(h, "Visite guidée de ce mode", lambda: self.tours.start_mode())
         a_.setProperty("modes", "*")
-        self._act(h, "Raccourcis clavier", self.show_shortcuts, "F1")
+        self._act(h, "Raccourcis clavier", self.show_shortcuts, "Ctrl+F1")
+        a_ = self._act(h, "Page du projet sur GitHub", self.open_project_page)
+        a_.setProperty("modes", "*")
         self._act(h, "Journaux et rapports de plantage…", self.open_logs)
         self._act(h, "À propos de PartiScan", self.about)
         # global shortcuts handled by the window (F8)
@@ -1237,9 +1340,7 @@ class MainWindow(QMainWindow):
     def _set_restore_mode(self, key):
         from ..omr import restore as R
         R.set_mode(key)
-        self.settings.setValue("restore_mode", key)
-        for k, a in getattr(self, "restore_actions", {}).items():
-            a.setChecked(k == R.mode())
+        self.settings.setValue("restore_mode", R.mode())
 
     def _set_ocr(self, on):
         from ..omr import text as T
@@ -1265,6 +1366,12 @@ class MainWindow(QMainWindow):
         st = self.settings.value("state")
         if st is not None:
             self.restoreState(st)
+        # (layout of an older version: panel floating, at the top or at the bottom)
+        if self.pages_dock.isFloating() or self.dockWidgetArea(self.pages_dock) not in (Qt.LeftDockWidgetArea,
+                                                                                         Qt.RightDockWidgetArea):
+            self.pages_dock.setFloating(False)
+            self.addDockWidget(Qt.LeftDockWidgetArea, self.pages_dock)
+        self._panel_moved()
 
     def _last_dir(self):
         return self.settings.value("last_dir", os.path.expanduser("~"))
@@ -1297,6 +1404,7 @@ class MainWindow(QMainWindow):
             self.titlebar.set_title(f"{name}{star} — {app_}")
         if hasattr(self, "mode_bar"):
             self.update_modes()
+        self.page_states_later()
 
     # ============================================================== modes
     # Source → Structure (full score) → Editing → Export, like Dorico's modes. Menus of each mode: File, Edit,
@@ -1314,19 +1422,15 @@ class MainWindow(QMainWindow):
 
     def _build_modes(self):
         from PySide6.QtWidgets import QSizePolicy, QStackedWidget
-        from .modes import EditionPane, ExportPane, ModeBar, SourcePane, StructurePane
+        from .modes import EditionPane, ModeBar, SourcePane, StructurePane
         self.mode = ""
         edition = self.takeCentralWidget()      # current editing area (original + score)
-        self.stack = QStackedWidget()
+        self.stack = _ModeStack()
         self.source_pane = SourcePane(self)
         self.structure_pane = StructurePane(self)
-        self.structure_pane.launch.connect(self.structure_launch)
         self.pages_list.itemSelectionChanged.connect(self._pages_selection_changed)
-        if os.environ.get("PS_OLDBAR"):
-            self.export_pane = ExportPane(self)
-        else:
-            from .export_pane import ExportPane2
-            self.export_pane = ExportPane2(self)
+        from .export_pane import ExportPane2
+        self.export_pane = ExportPane2(self)
         self.edition_pane = EditionPane(self, edition)
         from .home import HomePane
         self.home_pane = HomePane(self)
@@ -1340,40 +1444,42 @@ class MainWindow(QMainWindow):
         first = tb.actions()[0] if tb.actions() else None
         tb.insertWidget(first, self.mode_bar)
         self.mode_bars = None
-        if not os.environ.get("PS_OLDBAR"):
-            # single row: the mode's toolbar to the right of the tabs (instead of a second row under them)
-            self.mode_bars = QStackedWidget()
-            self.mode_bars.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            self._mode_bar_of = {"home": QWidget()}
-            self.mode_bars.addWidget(self._mode_bar_of["home"])
-            for m_, pane in (("source", self.source_pane), ("structure", self.structure_pane),
-                             ("edition", self.edition_pane), ("export", self.export_pane)):
-                b_ = getattr(pane, "bar", None)
-                if b_ is None:
-                    continue
-                from ..theme import colors as _tc2
-                c2_ = _tc2()
-                b_.setStyleSheet("QScrollArea{background:transparent;border:0;}")
-                b_.viewport().setAutoFillBackground(False)
-                b_.viewport().setStyleSheet("background:transparent;")
-                inner = getattr(b_, "bar", None)
-                if inner is not None:
-                    nm_ = inner.objectName()
-                    inner.setStyleSheet(f"QFrame#{nm_}{{background:transparent;border:0;}}"
-                                        f"QFrame#{nm_} QToolButton, QFrame#{nm_} QLabel{{color:{c2_['bar_fg']};}}")
-                self.mode_bars.addWidget(b_)
-                self._mode_bar_of[m_] = b_
-            tb.insertWidget(first, self.mode_bars)
-            self._tb_spacer_act.setVisible(False)
-            # notification bell (bubble history): next to the preferences
-            from ..i18n import tr as _tr_
-            pref_ = next((a_ for a_ in tb.actions()
-                          if a_.toolTip().startswith(("Préférences", _tr_("Préférences")))), None)
-            if pref_ is not None:
-                self.notif_button.setParent(None)
-                self._notif_act = tb.insertWidget(pref_, self.notif_button)
-                from .. import debug_mode as _DBG
-                self._notif_act.setVisible(_DBG.on())
+        # single row: the mode's toolbar to the right of the tabs (instead of a second row under them)
+        self.mode_bars = QStackedWidget()
+        self.mode_bars.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._mode_bar_of = {"home": QWidget()}
+        self.mode_bars.addWidget(self._mode_bar_of["home"])
+        for m_, pane in (("source", self.source_pane), ("structure", self.structure_pane),
+                         ("edition", self.edition_pane), ("export", self.export_pane)):
+            b_ = getattr(pane, "bar", None)
+            if b_ is None:
+                continue
+            from ..theme import colors as _tc2
+            c2_ = _tc2()
+            b_.setStyleSheet("QScrollArea{background:transparent;border:0;}")
+            b_.viewport().setAutoFillBackground(False)
+            b_.viewport().setStyleSheet("background:transparent;")
+            inner = getattr(b_, "bar", None)
+            if inner is not None:
+                nm_ = inner.objectName()
+                inner.setStyleSheet(f"QFrame#{nm_}{{background:transparent;border:0;}}"
+                                    f"QFrame#{nm_} QToolButton, QFrame#{nm_} QLabel{{color:{c2_['bar_fg']};}}")
+            self.mode_bars.addWidget(b_)
+            self._mode_bar_of[m_] = b_
+        tb.insertWidget(first, self.mode_bars)
+        from .blue_button import BlueButton
+        self.blue = BlueButton(self)
+        self.blue.act = tb.insertWidget(first, self.blue)   # same place in every mode
+        self._tb_spacer_act.setVisible(False)
+        # notification bell (bubble history): next to the preferences
+        from ..i18n import tr as _tr_
+        pref_ = next((a_ for a_ in tb.actions()
+                      if a_.toolTip().startswith(("Préférences", _tr_("Préférences")))), None)
+        if pref_ is not None:
+            self.notif_button.setParent(None)
+            self._notif_act = tb.insertWidget(pref_, self.notif_button)
+            from .. import debug_mode as _DBG
+            self._notif_act.setVisible(_DBG.on())
         self._hidden_menu_actions = set()
 
     def _mode_state(self) -> dict:
@@ -1397,18 +1503,14 @@ class MainWindow(QMainWindow):
         return st
 
     def _pages_selection_changed(self):
-        """Pages panel selection: command labels ("Re-read the 3 pages"), "Applies to" chip of the
+        """Score panel selection: command labels ("Re-read the 3 pages"), "Applies to" chip of the
         mode bars."""
         if self.mode == "structure":
             self._update_launch()
         if hasattr(self, "edition_pane"):
-            if os.environ.get("PS_OLDBAR"):
-                self.edition_pane.reset_b.setText(self.reset_label())
-            else:
-                # single row: short label, the targeted page in the tooltip
-                self.edition_pane.reset_b.setText("Réinitialiser")
-                self.edition_pane.reset_b.setToolTip(self.reset_label() + " : abandonner les corrections, retour "
-                                                     "à la lecture (annulable)")
+            self.edition_pane.reset_b.setText("Réinitialiser")
+            self.edition_pane.reset_b.setToolTip(self.reset_label() + " : abandonner les corrections, retour "
+                                                 "à la lecture (annulable)")
         self._update_sel_chips()
 
     def _update_mode_bars(self):
@@ -1445,10 +1547,6 @@ class MainWindow(QMainWindow):
         elif self.mode == "export":
             self.export_pane.refresh()
         self.edition_pane.next_b.setEnabled(bool(st.get("export", (False,))[0]))
-        # irrelevant entries before reading (and in Source mode)
-        after_read = getattr(self, "mode", "") != "source" and bool(self.project.score.parts)
-        for a_ in (self.reread_all_act, self.rules_now_act, self.stats_act):
-            a_.setVisible(after_read)
 
     def advanced_mode(self) -> bool:
         try:
@@ -1465,7 +1563,7 @@ class MainWindow(QMainWindow):
             title = _atext(top).replace("&", "")   # French title, even when translated
             on = title in keep
             if title == "Apprentissage" and not self.advanced_mode():
-                on = False   # advanced mode menu (Preferences ▸ Recognition)
+                on = False   # advanced mode menu (Preferences ▸ General)
             top.setVisible(on)   # menus of the mode only
             filtered = title in self.FILTERED_MENUS
             # entries of a hidden menu (or irrelevant in this mode): shortcuts disabled
@@ -1491,6 +1589,8 @@ class MainWindow(QMainWindow):
                     elif a_on and a in self._hidden_menu_actions:
                         a.setEnabled(True)
                         self._hidden_menu_actions.discard(a)
+        for a, modes in self._shortcut_modes:
+            a.setEnabled(mode in modes.split(","))
 
     def set_mode(self, mode: str, force: bool = False):
         if mode not in ("home", "source", "structure", "edition", "export"):
@@ -1505,25 +1605,26 @@ class MainWindow(QMainWindow):
         if prev == mode and mode != "structure":
             self.mode_bar.set_current(mode)
             return
-        if prev in ("source", "structure") and mode != prev and not self._ask_leave(prev):
-            self.mode_bar.set_current(prev)   # "Stay"
+        if prev == "source" and not self.leave_settings():
+            self.mode_bar.set_current(prev)
             return
-        if mode == "source" and prev != "source":
-            self._dirty_declined = False   # the question will come back when leaving Source mode
         if prev == "structure" and mode != "structure":
             self._leave_structure()
+        self._keep_panel_width()   # (before the new mode takes its room)
         self.mode = mode
         crashlog.breadcrumb("mode : " + mode)
         self.stack.setCurrentWidget({"home": self.home_pane, "source": self.source_pane,
                                      "structure": self.structure_pane, "edition": self.edition_pane,
                                      "export": self.export_pane}[mode])
+        self.stack.updateGeometry()   # (its smallest width is that of the mode)
         self.mode_bar.set_current(mode)
         if getattr(self, "mode_bars", None) is not None:
             self.mode_bars.setCurrentWidget(self._mode_bar_of.get(mode, self._mode_bar_of["home"]))
         if mode != "edition" and getattr(self, "_concentration", None):
             self.toggle_concentration(False)
-        # Pages panel in all modes (page selection), except home
-        self.pages_dock.setVisible(mode != "home")
+        # Score panel in all modes (page selection), except home
+        self.pages_dock.setVisible(mode != "home" and not self._pages_hidden)
+        self._apply_pages_view(mode)
         if getattr(self, "mode_bars", None) is not None:
             QTimer.singleShot(0, lambda m=mode: self._pages_strip(m))
         if mode == "home":
@@ -1534,14 +1635,11 @@ class MainWindow(QMainWindow):
             self._notif_act.setVisible(_DBG.on())   # (top row: message history, all modes; debug mode)
         else:
             self.notif_button.setVisible(_DBG.on() and mode in ("source", "structure", "edition"))
-        variant = "source" if mode == "source" else ""
-        if self.page_delegate.simple != variant:
-            # Source: a tick if the page is recognised; Recognition, Corrections, Export: all indications
-            # (progress, measures to check, instruments to confirm)
-            self.page_delegate.simple = variant
+        if self.page_delegate.show_prep != (mode == "source"):
+            self.page_delegate.show_prep = mode == "source"   # Source: mark of the prepared images
             self.pages_list.viewport().update()
-        self.timing_dock.setVisible(mode == "edition" and (getattr(self, "issues_popup", None) is None
-                                                           or getattr(self, "_issues_detached", False)))
+        self.timing_dock.setVisible(mode == "edition" and self._issues_detached)
+        self._apply_panel_tab()
         self._apply_page_visibility()
         QTimer.singleShot(0, self._update_page_nav)
         if mode in ("edition", "export") and self.current_page is not None and \
@@ -1561,49 +1659,45 @@ class MainWindow(QMainWindow):
             self.export_pane.refresh()
         elif mode == "edition" and prev in ("source", "structure"):
             self.show_page(self.current_page) if self.current_page is not None else None
+        if mode in ("edition", "export") and self.__dict__.get("_score_late"):
+            self._render_score()   # (page changed while the recognised score was hidden)
         self.update_modes()
+        self.page_states_later()   # (blue button: its action depends on the mode)
         if getattr(self, "tours", None) is not None:
             self.tours.offer_mode(mode)   # first opening of the mode: short tour of its commands
 
     # ------------------------------------------------ "To check" lists of the modes
     def _checks_source(self):
+        """Points to check in Source mode that the Score panel does not count."""
         out = []
         for p in self.project.pages:
             n = p.index + 1
-            if getattr(p, "source_dirty", False):
-                out.append((f"Page {n} : retouchée après sa lecture — à relire", lambda p=p: self.show_page(p)))
-            if (getattr(p, "quality", "") or "") == "poor" and (getattr(p, "restore_mode", "") or "") != "never":
-                out.append((f"Page {n} : scan de faible qualité — vérifier la restauration",
-                            lambda p=p: self.show_page(p)))
             if p.read and not p.staves:
                 out.append((f"Page {n} : aucune portée trouvée — pivoter, rogner ou retoucher ?",
                             lambda p=p: self.show_page(p)))
         return out
 
     def _checks_structure(self):
+        """Points to check in Recognition mode that the Score panel does not count."""
         out = []
         for p in self.project.pages:
             n = p.index + 1
-            for si in list(getattr(p, "uncertain_systems", []) or []):
-                out.append((f"Page {n}, système {si + 1} : instruments à confirmer",
-                            lambda p=p, si=si: self._goto_system(p, si)))
             if p.read and not p.staves:
                 out.append((f"Page {n} : aucune portée lue", lambda p=p: self.show_page(p)))
-            elif not p.read and self.project.score.parts:
-                out.append((f"Page {n} : pas encore lue", lambda p=p: self.show_page(p)))
+            dd_ = (self.__dict__.get("_detect_diffs") or {}).get(p.index)
+            if dd_ is not None and p.read:
+                # "Detect the staves": staves found other than at the reading (kept until a re-read)
+                out.append((f"Page {n} : {dd_[0]} portée(s) détectée(s), {dd_[1]} lue(s) — à relire",
+                            lambda p=p: self.show_page(p)))
         return out
 
 
     def _checks_export(self):
         sc = self.project.score
         out = []
-        n = len([i for i in (getattr(self, "all_issues", None) or self.issues or [])])
-        if n:
-            out.append((f"{n} mesure(s) encore signalée(s) — mode 3. Corrections", lambda: self.set_mode("edition")))
-        unread = [p for p in self.project.pages if not p.read]
-        if unread and sc.parts:
-            out.append((f"{len(unread)} page(s) non lue(s) — mode 2. Reconnaissance",
-                        lambda: self.set_mode("structure")))
+        from ..page_state import todo_counts
+        if sc.parts:
+            out += [(txt, lambda k=k: self.show_state(k)) for k, txt in todo_counts(self.page_states())]
         excl = getattr(getattr(self, "export_pane", None), "excluded", set()) or set()
         if excl:
             out.append((f"{len(excl)} partie(s) décochée(s) : non exportée(s)", lambda: None))
@@ -1636,7 +1730,8 @@ class MainWindow(QMainWindow):
                 self.busy().stop("detect")
             except Exception:  # noqa: BLE001
                 pass
-            res, diff = {}, []
+            res, diff, diff_pages = {}, [], []
+            dd_ = self.__dict__.setdefault("_detect_diffs", {})
             for p in pages:
                 try:
                     boxes = futs[p.index].result()
@@ -1646,17 +1741,31 @@ class MainWindow(QMainWindow):
                 if not p.read:
                     for k_ in [k_ for k_ in cache if k_[0] == p.index]:
                         cache.pop(k_, None)
-                    cache[(p.index, p.image_file, tuple(p.crop or ()), str(p.adjust or {}))] = boxes
+                    from .pre_assign import _staff_key
+                    cache[_staff_key(p)] = boxes
                 elif len(p.staves) != len(boxes):
-                    diff.append(f"page {p.index + 1} : {len(boxes)} détectée(s), {len(p.staves)} lue(s)")
+                    diff.append(f"Page {p.index + 1} : {len(boxes)} portée(s) détectée(s), {len(p.staves)} lue(s)")
+                    diff_pages.append(p)
+                    dd_[p.index] = (len(boxes), len(p.staves))
+                else:
+                    dd_.pop(p.index, None)
+            # durable messages: in the notice of Recognition mode (and the "To check" list), not only 5 to 12 s
+            # in the status bar
             if diff:
-                self.statusBar().showMessage("Détection des portées — différences avec la lecture : "
-                                             + " ; ".join(diff[:6]) + ". Relire ces pages pour en tenir compte "
-                                             "(ou ajouter / supprimer une portée à la main).", 12000)
+                txt_ = ("Détection des portées — différences avec la lecture :\n" + "\n".join(diff[:8])
+                        + ("\n…" if len(diff) > 8 else "")
+                        + "\nRelire ces pages pour en tenir compte (ou ajouter / supprimer une portée à la main).")
+                btns_ = [("Relire ces pages", lambda ps=list(diff_pages): self.read_command(ps))]
             else:
-                self.statusBar().showMessage(f"Détection des portées : {sum(res.values())} portée(s) sur "
-                                             f"{len(pages)} page(s)"
-                                             + (", comme à la lecture." if all(p.read for p in pages) else "."), 6000)
+                txt_ = (f"Détection des portées : {sum(res.values())} portée(s) sur {len(pages)} page(s)"
+                        + (", comme à la lecture." if all(p.read for p in pages) else "."))
+                btns_ = []
+            self.statusBar().showMessage(txt_.replace("\n", " "), 8000)
+            try:
+                self.structure_pane.notice.show_notice(txt_, btns_)
+            except (AttributeError, RuntimeError):
+                pass
+            QTimer.singleShot(0, self._refresh_checks)
             if self.mode == "structure" and any(not p.read for p in pages):
                 try:
                     self._enter_structure()
@@ -1664,24 +1773,154 @@ class MainWindow(QMainWindow):
                     pass
         QTimer.singleShot(200, poll)
 
-    def page_verified(self, all_pages: bool = False):
-        """Recognition mode: staff assignment of the page (or of all) checked — the purple "?"
-        disappears. A re-read of the page redoes the estimate."""
-        pages = list(self.project.pages) if all_pages else ([self.current_page] if self.current_page else [])
-        pages = [p for p in pages if getattr(p, "uncertain_systems", None)]
+    def page_verified(self, all_pages: bool = False, pages=None):
+        """Recognition mode: staff assignment of the page (or of all, or of the given pages) checked — the
+        purple "?" disappears. A re-read of the page redoes the estimate."""
+        if pages is None:
+            pages = list(self.project.pages) if all_pages else ([self.current_page] if self.current_page else [])
+        from . import reading_guard as guard
+        locked = self._bg_locked()   # (pages being read again: their estimate is redone)
+        pages = [p for p in pages if p.index not in locked
+                 and (getattr(p, "uncertain_systems", None) or getattr(p, "confirm", None))]
         if not pages:
             return
-        self._page_undo("Page vérifiée" if len(pages) == 1 else "Pages vérifiées", [])
+        guard.mark_undo(self, "Page vérifiée" if len(pages) == 1 else "Pages vérifiées")
         for p in pages:
             p.uncertain_systems = []
+            p.confirm = []
+            if [-1, "*"] not in (getattr(p, "checked_cells", None) or []):
+                p.checked_cells = list(getattr(p, "checked_cells", None) or []) + [[-1, "*"]]   # overview too
         self.project.modified = True
         self._update_title()
         self.refresh_pages()
         QTimer.singleShot(0, self._refresh_checks)
-        rest = sum(1 for p in self.project.pages if getattr(p, "uncertain_systems", None))
+        rest = sum(1 for p in self.project.pages if getattr(p, "uncertain_systems", None) or getattr(p, "confirm", None))
         self.statusBar().showMessage(("Toutes les pages sont vérifiées." if all_pages else
-                                      f"Page {pages[0].index + 1} vérifiée.")
+                                      f"Page {pages[0].index + 1} vérifiée." if len(pages) == 1 else
+                                      f"{len(pages)} pages vérifiées.")
                                      + (f" Encore {rest} page(s) à vérifier." if rest else ""), 5000)
+
+        def ov_refresh():
+            sp_ = getattr(self, "structure_pane", None)
+            ov = getattr(sp_, "overview", None)
+            try:
+                if ov is not None and not ov.isHidden() and type(ov).__name__ == "OverviewPanel":
+                    ov.refresh()
+                    sp_._mark_column()
+            except RuntimeError:
+                pass
+        QTimer.singleShot(0, ov_refresh)
+
+    # ------------------------------------------------ actions of the blue button
+    def _next_in(self, key: str):
+        """Next page in this state, if there is one (staves to check: on its first system to check)."""
+        from ..page_state import next_page
+        cur = self.current_page.index if self.current_page is not None else -1
+        i = next_page(self.page_states(), cur, (key,))
+        if i is not None and i != cur:
+            page = self.project.pages[i]
+            unsure = [int(s) for s in getattr(page, "uncertain_systems", None) or []]
+            if key == "confirm" and unsure and min(unsure) > 0 and self._sys_dialog() is not None:
+                self._goto_system(page, min(unsure))
+            else:
+                self.show_page(page)
+
+    def _show_kept(self, key):
+        """System left with a number of staves that does not match: shown again with its ticks."""
+        d_ = self.structure_pane.dialog
+        pre = self._pre_read_dialog()
+        if pre is not None and key[0] == "pre":
+            pre._pv_page = None
+            pre._psys_next = key[2]
+            self.structure_pane.show_view("page")
+            pre.preview_page(self, key[1])
+        elif d_ is not None and hasattr(d_, "kept_key"):
+            k = next((k for k in range(len(d_.systems)) if d_.kept_key(k) == key), None)
+            if k is not None:
+                d_.k = k
+                d_._load()
+
+    def confirm_page(self):
+        """"Confirm and next" (blue button): the staves and the instruments of the
+        displayed system are right (its changes applied first), then the next system to confirm: on the page, then
+        on the next page with some. Nothing to confirm on the page: simply the next system."""
+        d_ = self._sys_dialog() if self._pre_read_dialog() is None else None
+        at = d_.k if d_ is not None else -1
+        if self.current_page is None:
+            return
+        if self.current_page.index in self._bg_locked():
+            return
+        i = self.current_page.index
+        self._leave_panel()
+        bad = next((k for k, e in self.__dict__.get("_kept_counts", {}).items()
+                    if e["project"] is self.project and e["page"] == i), None)
+        if bad is not None:
+            self._show_kept(bad)
+            self.statusBar().showMessage("Le nombre de portées attribuées doit d'abord tomber juste.", 8000)
+            return
+        pages = self.project.pages
+        if i >= len(pages):
+            return
+        page = pages[i]
+        unsure = sorted(int(s) for s in getattr(page, "uncertain_systems", None) or [])
+        if d_ is not None and 0 <= at < len(d_.systems) and not unsure and not page.confirm \
+                and at + 1 < len(d_.systems):
+            d_._go(at + 1)
+            return
+        if d_ is not None and 0 <= at < len(d_.systems) and self._system_page(d_.systems[at]) == i:
+            on_page = [k for k, r in enumerate(d_.systems) if self._system_page(r) == i]
+            si = on_page.index(at)
+            rest = [s for s in unsure if s != si and s < len(on_page)]
+            if rest:
+                # (the other systems have not been looked at: the page is not confirmed yet)
+                if si in unsure:
+                    from . import reading_guard as guard
+                    guard.mark_undo(self, "Système vérifié")
+                    page.uncertain_systems = [s for s in page.uncertain_systems if int(s) != si]
+                    self.project.modified = True
+                    self._update_title()
+                    self.refresh_pages()
+                    QTimer.singleShot(0, self._refresh_checks)
+                d_._go(on_page[next((s for s in rest if s > si), rest[0])])
+                return
+        self.page_verified(pages=[page])
+        self._next_in("confirm")
+        if self.current_page is page and d_ is not None:
+            d_._load()      # (last one: its state and its button)
+
+    def accept_image(self):
+        """"Image correct": poor scan of the displayed page (or of the selected pages) accepted as it is."""
+        if self._page_locked_msg():
+            return
+        st = self.page_states()
+        pages = [p for p in self._target_pages() if p.index in st and st[p.index].key == "image"]
+        if not pages and self.current_page is not None:
+            pages = [self.current_page]
+        if not pages:
+            return
+        self._page_undo("Image acceptée", [])
+        for p in pages:
+            p.image_ok = True
+        self.project.modified = True
+        self._update_title()
+        self._next_in("image")
+
+    def reread_changed_page(self):
+        """"Re-read the page": image changed: the whole page (corrections lost announced); staves or systems
+        changed: the unchanged systems keep their corrections."""
+        page = self.current_page
+        if page is None or self.bg is not None:
+            return
+        if getattr(page, "source_dirty", False) or (page.reread or {}).get("unchecked"):
+            self.read_command([page])
+            return
+        layer = getattr(getattr(self.structure_pane, "dialog", None), "systems_layer", None)
+        if layer is not None and layer.page() is page and getattr(layer, "m", None) is not None:
+            # (systems whose staves were assigned again in the panel: read again even if they look unchanged)
+            layer.reread([layer._band_at(y) for y in (page.reread or {}).get("ys", [])])
+        else:
+            self._page_undo(f"Systèmes de la page {page.index + 1} relus", [])
+            self._reread_keeping_systems(page, [])
 
     def _goto_system(self, page, si: int):
         """Recognition mode: system si (rank on the page) of the page, in the systems window."""
@@ -1704,11 +1943,17 @@ class MainWindow(QMainWindow):
         ch = getattr(pane, "checks", None)
         if ch is not None:
             ch.refresh()
+        self._refresh_card()
+        if getattr(self, "blue", None) is not None:
+            self.blue.refresh()   # (state of the page beside it, when the panel is hidden)
 
     def check_step(self, d: int):
-        """F8 / Shift+F8: next / previous item of the mode's "To check" list."""
-        if self.mode == "edition":
-            self.goto_issue(d)
+        """F8 / Shift+F8: next / previous thing to deal with in the mode, as the arrows of the Score panel."""
+        if self.mode == "export":
+            return      # (nothing is corrected there: the links of the summary open the right mode)
+        card = self.pages_summary.card_data
+        if self.mode == "edition" or card is not None and card.keys:
+            self.panel_step(d)
             return
         pane = {"source": self.source_pane, "structure": self.structure_pane, "export": self.export_pane}.get(self.mode)
         ch = getattr(pane, "checks", None)
@@ -1720,90 +1965,22 @@ class MainWindow(QMainWindow):
         return [p for p in self.project.pages if getattr(p, "source_dirty", False)]
 
     def _pending(self, mode: str) -> bool:
-        """Changes of a mode not yet applied: pages retouched after their reading (Source), staves or
-        instruments modified (Recognition)."""
-        if mode == "source":
-            return bool(self._dirty_pages())
-        if mode == "structure":
-            return self._structure_pending()
-        return False
+        """Changes of a mode waiting for a reading: pages retouched after theirs (Source)."""
+        return mode == "source" and bool(self._dirty_pages())
 
     def _update_pending(self):
         if hasattr(self, "mode_bar"):
             for m in ("source", "structure"):
                 self.mode_bar.set_pending(m, self._pending(m))
 
-    def _apply_mode_pending(self, mode: str):
-        if mode == "source":
-            dirty = self._dirty_pages()
-            if dirty:
-                self.read_pages(dirty)   # re-read of the retouched pages
-        elif mode == "structure":
-            self._apply_structure()
-        self._update_pending()
-
-    def _ask_leave(self, mode: str) -> bool:
-        """When leaving a mode with pending changes: always the same question (Apply / Don't apply /
-        Stay), with "Don't ask again: always apply". Returns False to stay in the mode."""
-        if not self._pending(mode) or (mode == "source" and getattr(self, "_dirty_declined", False)):
-            return True
-        if str(self.settings.value("leave_apply", "")) == "always" and (
-                mode == "source" or os.environ.get("PS_OLDBAR")):
-            # (Recognition: the question is always asked)
-            self._apply_mode_pending(mode)
-            return True
-        if mode == "source":
-            dirty = self._dirty_pages()
-            nums = ", ".join(str(p.index + 1) for p in dirty[:12]) + ("…" if len(dirty) > 12 else "")
-            what = (f"{len(dirty)} page(s) déjà lue(s) ont été retouchées (page(s) {nums}) : il faut les relire"
-                    + self._corrected_text(dirty) + ".")
-            later = "La question reviendra la prochaine fois que vous quitterez le mode Source."
-        else:
-            what = "Des portées ou des instruments ont été modifiés dans le mode Reconnaissance."
-            later = "« Ne pas appliquer » abandonne ces modifications."
-        from PySide6.QtWidgets import QCheckBox
-        box = QMessageBox(QMessageBox.Question, "Modifications en attente",
-                          what + "\n\nAppliquer maintenant ? " + later, parent=self)
-        ap = box.addButton("Appliquer", QMessageBox.AcceptRole)
-        no = box.addButton("Ne pas appliquer", QMessageBox.DestructiveRole)
-        box.addButton("Rester", QMessageBox.RejectRole)
-        box.setDefaultButton(ap)
-        cb = QCheckBox("Ne plus demander : toujours appliquer")
-        if mode == "source" or os.environ.get("PS_OLDBAR"):
-            box.setCheckBox(cb)
-        box.exec()
-        b = box.clickedButton()
-        if b is ap:
-            if cb.isChecked():
-                self.settings.setValue("leave_apply", "always")
-            self._apply_mode_pending(mode)
-            return True
-        if b is no:
-            if mode == "source":
-                self._dirty_declined = True
-            else:
-                self._discard_structure()
-            self._update_pending()
-            return True
-        return False
-
-    def source_next(self, auto: bool = False):
-        """Source mode ▸ Next: Recognition mode (full score: staves and instruments to check; separate
-        part: start of the reading). auto: opening a document with automatic recognition
-        (separate part: the reading starts right away)."""
-        pr = self.project
-        if not pr.pages:
+    def source_next(self):
+        """Source mode ▸ Next: Recognition mode (staves and instruments to check)."""
+        if not self.project.pages:
             return
-        if pr.score.parts or self.bg is not None:
-            self.set_mode("structure", force=True)
-            if auto:
-                self.structure_launch()
-            return
-        kind = self._ensure_kind()
-        self.update_modes()
+        if not self.project.score.parts and self.bg is None:
+            self._ensure_kind()
+            self.update_modes()
         self.set_mode("structure", force=True)
-        if kind != "score" and auto:
-            self.structure_launch()
 
     def _ensure_kind(self) -> str:
         """Score type: choice of Source mode, otherwise detection (kept)."""
@@ -1820,7 +1997,9 @@ class MainWindow(QMainWindow):
                 wait_for(self, fut.done, "Détection du type de partition et des portées…")
                 lay, prof = fut.result()
                 self._detect_future = None
-            else:
+            if fut is None or getattr(self, "_detect_sig", None) not in (None, self._pages_sig()):
+                # (images prepared during the detection: staves located on the former image, detected again)
+                self._detect_sig = self._pages_sig()
                 lay, prof = self.run_waiting(lambda: self._detect_job(pr),
                                              "Détection du type de partition et des portées…")
             if prof is not None and not pr.score.quality:
@@ -1907,33 +2086,58 @@ class MainWindow(QMainWindow):
 
     def _pages_to_read(self):
         """Pages to read: panel selection (unread), otherwise all unread pages."""
+        only = self.__dict__.get("_read_only")
+        if only is not None:   # choice made just before the reading (forgotten once it starts)
+            return [p for p in self.project.pages if not p.read and p.index in only]
         sel = [p for p in self._selected_pages() if not p.read]
-        return sel if len(sel) > 1 else [p for p in self.project.pages if not p.read]
+        from ..page_state import no_music
+        return sel if len(sel) > 1 else [p for p in self.project.pages if not p.read and not no_music(p)]
 
-    def structure_launch(self):
-        """Recognition mode ▸ "Start recognition": first reading, unread pages, or changes made in
-        the mode (instruments, staves) to apply."""
+    @staticmethod
+    def read_n_label(n: int) -> str:
+        """"Read 5 pages" (primary button of Recognition mode: the unread pages)."""
+        return f"Lire {n} page{'s' if n > 1 else ''}" if n else "Lire"
+
+    def structure_launch(self, only=None):
+        """Recognition mode ▸ "Read N pages": first reading or unread pages. only: pages chosen (selection),
+        otherwise those of _pages_to_read."""
         pr = self.project
         if self.bg is not None or not pr.pages:
             return
+        self._read_only = None
+        self._leave_panel()
+        n_pages = len(pr.pages)
+        self.wait_preps()   # (can take pages without music out: the pages are renumbered)
+        if len(pr.pages) != n_pages:
+            self._enter_structure()
+        if only is not None:
+            only = [p for p in only if any(p is q for q in pr.pages)]   # (pages by themselves, not by number)
+            self._read_only = {p.index for p in only}
+        todo = self._pages_to_read()
+        if only and not todo:
+            self._read_only = None
+            return
+        keep = self._ask_not_ready(todo)
+        if todo and not keep:
+            return
         dlg = self.structure_pane.dialog
-        if pr.score.parts and self._structure_pending():
-            r = QMessageBox.question(self, "Reconnaissance", "Appliquer les modifications faites dans le mode "
-                                     "Reconnaissance (portées, instruments) ?",
-                                     QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.Yes)
-            if r == QMessageBox.Cancel:
-                return
-            if r == QMessageBox.Yes:
-                if not self._apply_structure():
-                    return
-            else:
-                self._discard_structure()
-            dlg = self.structure_pane.dialog
-            if not [p for p in pr.pages if not p.read]:
-                self._update_launch()
-                return
+        if len(keep) < len(todo):
+            self._read_only = {p.index for p in keep}   # "Read only the pages that are ready"
         if not pr.score.parts and dlg is not None and hasattr(dlg, "result_layout"):
-            dlg._apply(False)   # full score: validated instruments, reading (_structure_before)
+            from . import arrivals
+            from ..i18n import tr as _tr
+            self.__dict__["_auto_read"] = None   # (the reading is starting: not a second time)
+            try:
+                late = arrivals.settle(self)   # instruments of the following pages, still without an answer
+            except Exception:  # noqa: BLE001 — never prevents the reading
+                traceback.print_exc()
+                late = []
+            if self.project is not pr or self.structure_pane.dialog is not dlg:
+                return
+            if late:
+                self.structure_pane.notice.show_notice(
+                    _tr("Ajoutés à la liste des instruments :") + " " + arrivals.listing(late) + ".")
+            dlg._apply()   # full score: validated instruments, reading (_structure_before)
             return
         if not pr.score.parts and pr.is_score_parts():
             # full score + parts: the full-score instruments first (its first page)
@@ -1941,8 +2145,8 @@ class MainWindow(QMainWindow):
             if first is not None:
                 self.show_page(first)
                 QTimer.singleShot(0, self._enter_structure)
-                self.statusBar().showMessage("Vérifiez les instruments du conducteur, puis « Lancer la "
-                                             "reconnaissance » : les parties sont lues avec lui.", 8000)
+                self.statusBar().showMessage("Vérifiez les instruments du conducteur, puis « Lire » : les "
+                                             "parties sont lues avec lui.", 8000)
             return
         if not pr.score.parts:
             from .modes import PartPanel
@@ -1955,7 +2159,6 @@ class MainWindow(QMainWindow):
                 # same question was asked again in a window)
                 self._part_objects = dlg.objects_result()
             pr.set_layout("part", None, n_st)
-            self._first_layout = lay if lay is not None and lay.kind == "part" else None
             pages = self._pages_to_read()
         else:
             pages = self._pages_to_read()
@@ -1963,7 +2166,7 @@ class MainWindow(QMainWindow):
                 self._update_launch()   # nothing to read (re-read: "Read ▾" button of the bar)
                 return
         if pages:
-            self.structure_pane.set_message("Reconnaissance en cours…")
+            self.structure_pane.set_message("Lecture en cours…")
             self.read_pages(pages)
             if self.bg is not None and self.mode == "structure":
                 self._enter_structure()   # page being read, with its staves
@@ -1972,100 +2175,413 @@ class MainWindow(QMainWindow):
     def _update_launch(self):
         """Button and state of Recognition mode."""
         self._update_pending()
-        pr = self.project
         pane = self.structure_pane
-        unread = [p for p in pr.pages if not p.read]
-        n_read = len(pr.pages) - len(unread)
-        st = f"{n_read} / {len(pr.pages)} page(s) lue(s)"
-        pane.stop_b.setVisible(self.bg is not None)
-        # shown only when clickable (not during a reading, nor before the first reading: "Apply and read")
-        can_read = self.bg is None and bool(pr.score.parts)
-        pane.read_menu_b.setEnabled(can_read)
-        pane.read_menu_b.setVisible(can_read)
-        lbl_ = self.read_label() if pr.score.parts else "Lire"
-        if pr.score.parts and not os.environ.get("PS_OLDBAR"):
-            # corrections that would be lost: announced on the button
-            try:
-                n_c = self._corrected_count([p for p in self._target_pages() if p.read])
-            except Exception:  # noqa: BLE001
-                n_c = 0
-            if n_c:
-                lbl_ += f" · {n_c} correction{'s' if n_c > 1 else ''} perdue{'s' if n_c > 1 else ''}"
-        pane.read_menu_b.setText(lbl_)
-        # coloured button: first reading, unread pages, or changes to apply
+        if getattr(self, "blue", None) is not None:
+            self.blue.refresh()
+        self.reading.sync_bar(pane.read_b)
+
+    # ---------------------------------------- instruments of a system, applied without a button
+    def _leave_panel(self):
+        """The displayed system is about to be left (other page or mode, reading, project closed): its changes are
+        applied, or its ticks kept if the number of staves does not match."""
+        d_ = self.structure_pane.dialog
+        if d_ is None or getattr(d_, "project_ref", self.project) is not self.project:
+            return
         if self.bg is not None:
-            pane.set_launch("", False, "", st + " — reconnaissance en cours (les pages lues sont corrigeables en "
-                            "mode Corrections)", visible=False)
+            from . import reading_guard as guard
+            d_ = self._read_dialog()
+            if d_ is None:
+                return   # (panel of before the reading, or progress)
+            if not guard.free(self, d_.cur_range(d_.k)):
+                d_.discard()
+                return
+        if hasattr(d_, "leave"):
+            d_.leave()
+
+    def _read_dialog(self):
+        """Instruments panel of the systems already read, in Recognition mode (otherwise None)."""
+        d_ = self.structure_pane.dialog if hasattr(self, "structure_pane") else None
+        return d_ if d_ is not None and hasattr(d_, "system_keys") else None
+
+    def _panel_in_use(self) -> bool:
+        """A window, a menu or a drop-down list opened from the panel of Recognition mode is still displayed: built
+        again now, the panel would delete it, or what it is about to change."""
+        if getattr(self.structure_pane.dialog, "asking", 0):
+            return True   # (window of an instrument: a child of the main window)
+        for w in (QApplication.activeModalWidget(), QApplication.activePopupWidget()):
+            while w is not None:
+                if w is self.structure_pane:
+                    return True
+                w = w.parentWidget()   # (through the windows, unlike isAncestorOf)
+        return False
+
+    def _panel_waits(self, fn) -> bool:
+        """Panel in use (_panel_in_use): fn is called once what is displayed over it is closed. False: it is not."""
+        if not self._panel_in_use():
+            return False
+        waiting = self.__dict__.setdefault("_panel_later", [])
+        waiting.append(fn)
+        if len(waiting) == 1:
+            pr = self.project
+
+            def go():
+                if self._panel_in_use():
+                    QTimer.singleShot(100, go)
+                    return
+                fns, self._panel_later = self.__dict__.get("_panel_later") or [], []
+                for f in fns if self.project is pr else ():
+                    f()
+            QTimer.singleShot(100, go)
+        return True
+
+    def _structure_follow(self, idx=(), leave: bool = False):
+        """Recognition mode, while pages are being read (and at the end): the panel follows. A page that can now be
+        changed, or that no longer can, gets its panel; the instruments panel that stays keeps its system, its tab and
+        its ticks. idx: pages just inserted or checked. leave: the changes waiting are applied first."""
+        if getattr(self, "mode", "") != "structure" or not hasattr(self, "structure_pane"):
             return
-        if not pr.score.parts:
-            kind = pr.score.kind or self.source_pane.chosen_kind() or \
-                getattr(getattr(self, "_detected_layout", None), "kind", "")
-            tip = ("Valider les portées et les instruments et lire les pages" if kind == "score"
-                   else "Lire les pages (partie séparée)")
-            pane.set_launch("Appliquer et lire", True, tip,
-                            st + (" — vérifiez les portées et les instruments, puis lancez la lecture"
-                                  if kind == "score" else " — vérifiez l'instrument, puis lancez la lecture"))
+        if self._panel_waits(lambda: self._structure_follow(idx, leave)):
             return
-        pending = self._structure_pending()
-        sel = [p for p in self._selected_pages() if not p.read]
-        n = len(sel) if len(sel) > 1 else len(unread)
-        if pending or n:
-            bits = []
-            if pending:
-                bits.append("appliquer les modifications (portées, instruments)")
-            if n:
-                bits.append(f"lire {n} page(s) non lue(s)")
-            pane.set_launch("Appliquer et lire", True, " ; ".join(bits).capitalize(),
-                            st + (" — modifications à appliquer" if pending else ""))
-        else:
-            pane.set_launch("", False, "", st + (" — toutes les pages sont lues" if not unread else ""),
-                            visible=False)
-
-    def _structure_pending(self) -> bool:
-        """Changes of Recognition mode (score read) not yet applied."""
-        d_ = self.structure_pane.dialog
-        return bool(self.project.score.parts) and d_ is not None and bool(getattr(d_, "dirty", False))
-
-    def _apply_structure(self) -> bool:
-        """Applies the pending changes of Recognition mode (systems window or instrument of the
-        separate part)."""
-        d_ = self.structure_pane.dialog
-        if d_ is None or not getattr(d_, "dirty", False):
-            return True
-        try:
-            if hasattr(d_, "apply") and not hasattr(d_, "systems"):
-                d_.apply()
-                return True
-            return bool(d_._apply(False, reload=True))
-        finally:
-            self._update_launch()
-
-    def _discard_structure(self):
-        d_ = self.structure_pane.dialog
+        from . import reading_guard as guard
+        from .modes import ReadingPanel
+        d_ = self._read_dialog()
+        if self.bg is not None:
+            view = guard.view_of(self, self.current_page)
+            if (view == "systems") != (d_ is not None):
+                self._enter_structure()
+                return
+            if isinstance(self.structure_pane.dialog, ReadingPanel):
+                self.structure_pane.dialog.show_current()
+                return
         if d_ is None:
+            if self.bg is None:
+                self._enter_structure()
             return
-        if hasattr(d_, "systems") and hasattr(d_, "_load"):
+        if leave:
+            d_.leave()
+        self._sys_keys_memo = None
+        systems = guard.free_systems(self)
+        keys = [self._system_key(r) for r in systems]
+        was = d_.system_keys[d_.k] if 0 <= d_.k < len(d_.system_keys) else None
+        near = [(abs(k2[1] - was[1]), k) for k, k2 in enumerate(keys) if was and k2 and k2[0] == was[0]]
+        if not near:
+            self._enter_structure()
+            return
+        k = min(near)[1]
+        known = {getattr(o, "id", None) for o, _c in d_.rows}
+        parts = {q.id for q in self._panel_parts()}
+        same = keys == d_.system_keys
+        d_.systems[:], d_.system_keys[:] = systems, keys
+        d_.k = k
+        if leave or (known - {None} != parts and not d_.dirty):
             d_._load()
-        elif hasattr(d_, "_init_values"):
-            d_._init_values()
-        d_.dirty = False
-        self._update_launch()
+        elif not same:
+            d_.show_position()
+            if d_.on_applied is not None:
+                d_.on_applied()   # (columns of the overview)
+
+    def _panel_apply(self, dlg, r, key, rows, staves=None, groups=None) -> str:
+        """Instruments panel → score, for system r. The changes made on a system until it is left are one undo
+        step: the state before the first one is given back, then the whole is applied again."""
+        ed = self.editor
+        g = self.__dict__.get("_sys_group")
+        self._sys_group = None
+        if g is not None and g["key"] == key and ed.undo_stack and ed.undo_stack[-1] is g["entry"]:
+            ed.take_back()
+            self._sys_keys_memo = None
+            r = self._find_system(key, r)
+        self._followed_n = 0
+        dlg.only_groups = groups is not None and not staves and self._same_as_score(r, rows)
+        if not staves and self._same_as_score(r, rows, groups):
+            ed._same_state = None
+            self._panel_done()   # back to the start: nothing to undo
+        else:
+            learned = []
+            try:
+                err = self._apply_and_verify(r, rows, False, staves=staves, learned=learned, groups=groups)
+            finally:
+                ed._same_state = None
+            if err:
+                return err
+            self._sys_group = {"key": key, "entry": ed.undo_stack[-1], "learned": learned}
+        dlg.followed = self._followed_n
+        self._drop_kept(key, self._system_page(r), self._system_rank(r))
+        self.page_states_later()
+        return ""
+
+    def _panel_done(self):
+        self.project.modified = True
+        self._sys_dialog_dirty = True
+        self._update_title()
+        self._update_undo_state()
+        self.refresh_pages()
+
+    def _panel_left(self):
+        """System left: its undo step is closed; the names read in front of its staves are learned now, from
+        the final choice."""
+        g = self.__dict__.pop("_sys_group", None)
+        if g and any(e is g["entry"] for e in self.editor.undo_stack):
+            from .. import dictionaries as dic
+            for lb, name in dict.fromkeys(g["learned"]):
+                dic.learn_label(lb, name)
+
+    def _system_counts(self, r) -> tuple:
+        """(staves of each instrument on system r {rank of the part: number}, names read in front of them)."""
+        sc = self.project.score
+        ed = self.editor
+
+        def base_of(pi):
+            root, n = ed.divisi_root(sc.parts[pi].name)
+            if n == 1:
+                return pi
+            return next((j for j, q in enumerate(sc.parts) if q.full_name() == root and
+                         ed.divisi_root(q.name)[1] == 1), pi)
+        counts, lus = {}, {}
+        for pi in ed.system_staves(*r):
+            b = base_of(pi)
+            counts[b] = counts.get(b, 0) + 1
+            lb = ed.staff_label(pi, *r)
+            lus.setdefault(b, []).append(f"« {lb} »" if lb else "")
+        return counts, lus
+
+    def _panel_parts(self) -> list:
+        """Instruments of the score as the panel lists them (without the extra staves of a section)."""
+        return [q for q in self.project.score.parts if self.editor.divisi_root(q.name)[1] == 1]
+
+    def _system_groups(self, r) -> list:
+        """Instruments grouped on one staff on system r: [(host, [guests], upper / lower voices)]."""
+        from ..shared_staves import spans_on
+        sc = self.project.score
+        return [(sc.parts[s.host], [sc.parts[g] for g in s.guests], s.share.split) for s in spans_on(sc, *r)]
+
+    def _set_system_groups(self, r, groups):
+        """Groups of system r: [(host, [guests], upper / lower voices)]. Those that the staves of the system do
+        not allow are left out."""
+        from .. import shared_staves as SS
+        sc = self.project.score
+        SS.drop(sc, [q.id for q in sc.parts], *r)
+        rank = {q.id: k for k, q in enumerate(sc.parts)}
+        for host, guests, split in groups:
+            try:
+                SS.group(sc, rank[host.id], [rank[g.id] for g in guests if g.id in rank], *r, split=split)
+            except (KeyError, ValueError):
+                continue
+
+    def _staff_name(self, r, part) -> str:
+        """Name read in front of the staff of the part on system r."""
+        sc = self.project.score
+        return self.editor.staff_label(sc.parts.index(part), *r).strip()
+
+    def _alike_systems(self, r, host, guests, grouped: bool = False) -> list:
+        """Other systems where the staff of host has the same printed name as on r and where the guests have no
+        staff: they can be grouped the same way. grouped: the systems where they are grouped."""
+        from ..shared_staves import same_name
+        ed, ids = self.editor, {g.id for g in guests}
+
+        def same(rr):
+            return any(h is host and ids <= {g.id for g in gs} for h, gs, _sp in self._system_groups(rr))
+        from .reading_guard import free
+        if grouped:
+            return [rr for rr in ed.system_ranges() if rr != r and same(rr) and free(self, rr)]
+        name = self._staff_name(r, host)
+        if not name:
+            return []
+        parts = self.project.score.parts
+        hi, gi = parts.index(host), [parts.index(g) for g in guests]
+        out = []
+        for rr in ed.system_ranges():
+            if rr == r or not ed.staff_visible(hi, *rr) or any(ed.staff_visible(g, *rr) for g in gi) or same(rr):
+                continue
+            if same_name(self._staff_name(rr, host), name) and free(self, rr):
+                out.append(rr)
+        return out
+
+    def group_systems(self, ranges, host, guests, split: bool = False, on: bool = True) -> int:
+        """The guests share the staff of host on these systems (on=False: no longer). One undo step. Returns the
+        number of systems changed."""
+        from .. import shared_staves as SS
+        from .reading_guard import free
+        ranges = [r for r in ranges if free(self, r)]   # (pages being read: locked)
+        if not ranges:
+            return 0
+        sc, ed = self.project.score, self.editor
+        self._panel_left()   # the undo step of the instruments panel, if any, is closed
+        ed._snapshot("Instruments groupés" if on else "Instruments dégroupés", marks=True)
+        n = 0
+        for r in ranges:
+            if on:
+                try:
+                    SS.group(sc, sc.parts.index(host), [sc.parts.index(g) for g in guests], *r,
+                             split=split).split = bool(split)
+                except ValueError:
+                    continue
+                n += 1
+            else:
+                n += bool(SS.drop(sc, [g.id for g in guests], *r))
+            self._remember_forced(r)
+        self.project.modified = True
+        if getattr(self, "_sys_dialog_open", False):
+            self._sys_dialog_dirty = True   # (score redrawn when the instruments panel closes)
+        else:
+            self.refresh()
+        self._update_title()
+        self._update_undo_state()
+        self.page_states_later()
+        self.statusBar().showMessage(f"{n} système(s) " + ("groupé(s)." if on else "dégroupé(s)."), 6000)
+        return n
+
+    def _same_as_score(self, r, rows, groups=None) -> bool:
+        if groups is not None:
+            ids = [getattr(o, "id", None) for o, *_ in rows]
+            if sorted((h.id, sorted(g.id for g in gs), sp) for h, gs, sp in self._system_groups(r)) != \
+                    sorted((ids[h] or "", sorted(ids[g] or "" for g in gs), sp) for h, gs, sp in groups):
+                return False
+        parts = self.project.score.parts
+        counts = self._system_counts(r)[0]
+        now = [(q.id, counts.get(pi, 0)) for pi, q in enumerate(parts) if self.editor.divisi_root(q.name)[1] == 1]
+        return now == [(getattr(o, "id", None), n) for o, _nm, n, *_ in rows]
+
+    # ticks of a system left with a number of staves that does not match (the page is "to confirm")
+    def kept_counts(self, key):
+        e = self.__dict__.setdefault("_kept_counts", {}).get(key)
+        return (e["rows"], e["n"]) if e is not None and e["project"] is self.project else None
+
+    def keep_counts(self, key, rows, n: int, page: int, system: int):
+        why = f"Portées mal attribuées (système {system + 1})"
+        self.__dict__.setdefault("_kept_counts", {})[key] = {"rows": rows, "n": n, "page": page, "why": why,
+                                                            "project": self.project}
+        pages = self.project.pages
+        if 0 <= page < len(pages) and why not in pages[page].confirm:
+            pages[page].confirm = list(pages[page].confirm) + [why]
+            self.project.modified = True
+        self.page_states_later()
+
+    def _drop_kept(self, key, page=None, system: int = 0):
+        """Ticks of a system no longer needed; page, system: its reason is removed too, even kept from an earlier
+        session."""
+        e = self.__dict__.setdefault("_kept_counts", {}).pop(key, None)
+        why = f"Portées mal attribuées (système {system + 1})"
+        if e is not None and e["project"] is self.project:
+            page, why = e["page"], e["why"]
+        if page is not None and page < len(self.project.pages) and why in self.project.pages[page].confirm:
+            p = self.project.pages[page]
+            p.confirm = [w for w in p.confirm if w != why]
+            self.page_states_later()
+
+    # before the first reading of a full score
+    def _pre_step(self, label: str, key):
+        """Undo step of a setting made before the reading; the next ones of the same system join it."""
+        ed = self.editor
+        g = self.__dict__.get("_pre_group")
+        if g is not None and g[0] == key and ed.undo_stack and ed.undo_stack[-1] is g[1]:
+            return
+        self.project.score.__dict__.setdefault("_first_instruments", None)   # (so that an undo gives it back)
+        ed._snapshot(label, marks=True)
+        self._pre_group = (key, ed.undo_stack[-1]) if ed.undo_stack else None
+        self._update_undo_state()
+
+    def store_forced(self, page: int, systems: dict, groups: dict | None = None):
+        """Before the reading: {system: names of its staves} of the page, taken as they are by the reading; groups:
+        {system: instruments grouped on one staff} (shared_staves.page_groups)."""
+        from ..shared_staves import set_page_groups
+        self._pre_step("Instruments du système", (page, tuple(sorted(systems))))
+        p = self.project.pages[page]
+        p.forced_systems = [e for e in (p.forced_systems or []) if e and e[0] not in systems] + \
+            [[s, list(v)] for s, v in sorted(systems.items())]
+        for s, g in (groups or {}).items():
+            set_page_groups(p, s, g)
+        for s in systems:
+            self._drop_kept(("pre", page, s), page, s)
+        self.project.modified = True
+        self._update_title()
+        self.page_states_later()
+
+    def store_first_instruments(self, page: int, n: int, specs: list, absent: list, forced: dict | None = None,
+                                renamed: dict | None = None, groups: dict | None = None):
+        """Before the reading: instruments of the score (their ticks are those of the first page of music),
+        found again if the panel is opened again. forced: {system: names of its staves} of that page, for the
+        reading. renamed: {former name: new name}, followed on the systems already set by hand."""
+        import pickle
+        from ..shared_staves import rename_on_pages, set_page_groups
+        new = {"page": page, "n": n, "specs": specs, "absent": absent, "groups": groups or {}}
+        if pickle.dumps(self.project.score.__dict__.get("_first_instruments")) == pickle.dumps(new):
+            return
+        self._pre_step("Instruments du conducteur", "model")
+        self.project.score.__dict__["_first_instruments"] = new
+        renamed = {a: b for a, b in (renamed or {}).items() if a != b}
+        rename_on_pages(self.project.pages if renamed else (), renamed)
+        for s, g in (groups or {}).items() if 0 <= page < len(self.project.pages) else ():
+            set_page_groups(self.project.pages[page], s, g)
+        for p in self.project.pages if renamed else ():
+            if p.forced_systems:
+                p.forced_systems = [[e[0], [("+" + renamed.get(x[1:], x[1:])) if x.startswith("+") else renamed.get(x, x)
+                                            for x in e[1]]] for e in p.forced_systems if e]
+        if forced and 0 <= page < len(self.project.pages):
+            p = self.project.pages[page]
+            p.forced_systems = [e for e in (p.forced_systems or []) if e and e[0] not in forced] + \
+                [[s, list(v)] for s, v in sorted(forced.items())]
+        self.project.modified = True
+        self._update_title()
+
+    def _panel_after_undo(self, was: tuple):
+        """Undo / redo in Recognition mode: the instruments panel shows the state given back. was: (layout,
+        instruments set before the reading) before the undo."""
+        self._sys_group = self._pre_group = None
+        d_ = self.structure_pane.dialog
+        pre = self._pre_read_dialog()
+        if pre is not None:
+            self._detected_layout = was[0]
+            view = self.structure_pane.shown_view()
+            if was[1] is not self.project.score.__dict__.get("_first_instruments"):
+                self._enter_structure()
+                pre = self._pre_read_dialog()
+            else:
+                pre._pv_page = None
+                ov = self.structure_pane.overview
+                if ov is not None:
+                    ov.edits = {}
+                    ov._later()
+            if pre is not None and self.current_page in self.project.pages:
+                pre._psys_next = getattr(pre, "_cur_sys", None)
+                if view != "page":
+                    self.structure_pane.show_view(view)
+                else:
+                    pre.preview_page(self, list(self.project.pages).index(self.current_page))
+        elif d_ is not None and hasattr(d_, "parts_fn"):
+            d_._load()
+            if d_.on_applied is not None:
+                d_.on_applied()
+        elif d_ is not None and hasattr(d_, "_init_values") and self.project.score.parts:
+            d_.reload()
 
     # ---------------------------------------------------------- Structure
-    def _enter_structure(self):
+    def _enter_structure(self, keep: bool = True):
+        """Panel of Recognition mode built again. keep: the tab of the names stays displayed, at the same place (only a
+        page chosen by the user leaves it)."""
+        if self._panel_waits(lambda: self._enter_structure(keep)):
+            return
+        pane = self.structure_pane
+        at = pane.names.area.verticalScrollBar().value() if keep and pane.shown_view() == "names" else None
+        self._build_structure()
+        if at is not None and pane.names is not None:
+            pane.show_view("names")
+            QTimer.singleShot(0, lambda: pane.names is not None and pane.names.area.verticalScrollBar().setValue(at))
+
+    def _build_structure(self):
         pane = self.structure_pane
         pr = self.project
+        self._leave_panel()
         self._update_launch()
         if not pr.pages:
             pane.set_message("Ouvrez d'abord une partition (mode Source).")
             return
         if self.bg is not None:
-            # reading in progress: the displayed page, its staves and its progress
-            from .modes import ReadingPanel
-            pane.set_dialog(ReadingPanel(self), "Reconnaissance en cours : les pages lues sont déjà corrigeables "
-                                                "(mode Corrections). Les portées et les instruments seront "
-                                                "modifiables ici à la fin de la lecture.")
-            return
+            from .reading_guard import view_of
+            if view_of(self, self.current_page) != "systems":
+                # reading in progress: the displayed page, its staves (to be corrected if it waits) and its progress
+                from .modes import ReadingPanel
+                pane.set_dialog(ReadingPanel(self))
+                return
         if pr.is_score_parts() and self.current_page is not None and pr.is_part_page(self.current_page):
             # full score + parts: page of a separate part → the list of parts
             from .modes import PartsPanel
@@ -2086,21 +2602,29 @@ class MainWindow(QMainWindow):
             if cur is not None:
                 n = max(len(q.measures) for q in sc.parts)
                 mi = next((k for k in range(n) for q in sc.parts if k < len(q.measures)
-                           and q.measures[k].bbox is not None and q.measures[k].bbox.page == cur.index), 0)
+                           and q.measures[k].bbox is not None and q.measures[k].bbox.page == cur.index), None)
+                if mi is None:
+                    # page without any measure (not read, or its reading lost): stay on it (the systems window
+                    # would open on the first page) and offer to read it
+                    pane.set_message(f"La page {cur.index + 1} n'a aucune mesure reconnue. Sélectionnez-la dans le "
+                                     "volet Partition et cliquez sur « Lire » pour la lire.")
+                    return
+                mi = mi or 0
             dlg = self._make_system_dialog(mi)
             if dlg is None:
                 pane.set_message("Aucune portée lue : relisez les pages (mode Source).")
                 return
             self._sys_dialog_open, self._sys_dialog_dirty = True, False
-            self._added_page = None
             dlg.finished.connect(lambda r, d=dlg: QTimer.singleShot(0, lambda: self._structure_after(d, r)))
             self._embed_tidy(dlg, ("Fermer",))
-            pane.set_dialog(dlg, "Pages déjà lues : changer l'instrument d'une portée garde vos corrections. "
-                                 "Ajouter ou supprimer une portée relit la page, ce qui remplace les corrections "
-                                 "faites sur cette page (vous serez prévenu).")
+            pane.set_dialog(dlg)
             return
         lay = getattr(self, "_detected_layout", None)
+        if lay is not None and getattr(self, "_detect_sig", None) not in (None, self._pages_sig()):
+            lay = None   # staves located on the image before its preparation (automatic cropping…): again
         if lay is None or lay.kind != "score":
+            self._detect_sig = self._pages_sig()
+
             def job():
                 lay_ = pr.detect_layout()
                 return lay_, (pr.detect_profile() if not pr.score.quality else None)
@@ -2108,17 +2632,23 @@ class MainWindow(QMainWindow):
             if prof is not None and not pr.score.quality:
                 pr.set_profile(*prof)
         self._detected_layout = lay
+        own = pr.score.__dict__.get("_first_instruments")
+        if own and (own["page"], own["n"]) == (getattr(lay, "page", -1), len(getattr(lay, "boxes", None) or [])):
+            lay = copy.copy(lay)   # (what was detected stays as it is, for Ctrl+Z)
+            lay.specs, lay.absent = list(own["specs"]), list(own["absent"])   # set by hand before
         dlg = self._score_layout_dialog(lay)
         if dlg is None:
             dlg = InstrumentsDialog(self, "score", lay.specs, lay.reason, lay.staves, **self._page_preview_args())
         dlg.finished.connect(lambda r, d=dlg: QTimer.singleShot(0, lambda: self._structure_before(d, r)))
         self._embed_tidy(dlg, ("Annuler", "Valider et lire", "OK", "Cancel"))
         pane.set_dialog(dlg, "")
-        QTimer.singleShot(0, self._update_page_nav)   # "Page 3/18 · syst. 1/2 (model)"
+        QTimer.singleShot(0, self._update_page_nav)   # "Page 3/18 · syst. 1/2"
+        from . import arrivals
+        QTimer.singleShot(400, lambda: arrivals.watch(self))   # names of the other pages, in the background
 
     def _embed_tidy(self, dlg, texts):
         """Window embedded in Recognition mode: buttons and navigation already in the mode bar (tabs,
-        "Start recognition" / "Corrections ▸", pages) hidden."""
+        "Read" / "Corrections ▸", pages) hidden."""
         from PySide6.QtWidgets import QPushButton as _QPB
         for b in dlg.findChildren(_QPB):
             if b.text() in texts or i18n_is_text(b.text(), *texts):
@@ -2143,7 +2673,7 @@ class MainWindow(QMainWindow):
             pr.remember_layout(dlg.staff_edits()[0], dlg.n_staves, specs)
         pages = self._pages_to_read()
         if pages:
-            self.structure_pane.set_message("Reconnaissance en cours…")
+            self.structure_pane.set_message("Lecture en cours…")
             self.read_pages(pages)
             if self.bg is not None and self.mode == "structure":
                 self._enter_structure()   # page being read, with its staves
@@ -2156,23 +2686,10 @@ class MainWindow(QMainWindow):
         self._sys_dialog_open = False
         if self._sys_dialog_dirty:
             self.refresh()
-        page = self._added_page if getattr(dlg, "reread_requested", False) else None
-        if page is None:
-            self.set_mode("edition", force=True)   # "Close"
-            return
-        if page is not None:
-            if page.read and QMessageBox.warning(
-                    self, "Structure modifiée",
-                    f"La page {page.index + 1} a déjà été lue. La relire avec les portées ajoutées ou supprimées "
-                    "remplace les corrections faites sur cette page (Ctrl+Z pour revenir en arrière).\n\n"
-                    "Relire la page ?", QMessageBox.Yes | QMessageBox.No) != QMessageBox.Yes:
-                self._enter_structure()
-                return
-            self.structure_pane.set_message("Relecture de la page…")
-            self.read_pages([page])
-            self._update_launch()
+        self.set_mode("edition", force=True)   # "Close"
 
     def _leave_structure(self):
+        self._leave_panel()
         self.structure_pane.clear()
         if getattr(self, "_sys_dialog_open", False):
             self._sys_dialog_open = False
@@ -2182,8 +2699,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------ Source mode: image preparation
     def _prep_procs(self, n_pages: int):
         """Processes of the automatic preparation (kept until the end of the preparations), or None
-        (a single page, PS_PREPTHREADS=1, or parallel reading impossible)."""
-        if _os_env_flag("PS_PREPTHREADS") or n_pages < 2:
+        (a single page, or parallel reading impossible)."""
+        if n_pages < 2:
             return None
         ex = self.__dict__.get("_prep_proc_pool")
         if ex is not None:
@@ -2208,8 +2725,6 @@ class MainWindow(QMainWindow):
     def analysis_procs(self):
         """Processes of the page analysis before reading (staves, names, clefs; overview), kept until
         the end of the analysis; None: threads."""
-        if _os_env_flag("PS_ANALYSISTHREADS"):
-            return None
         ex = self.__dict__.get("_analysis_pool")
         if ex is not None:
             return ex
@@ -2251,20 +2766,15 @@ class MainWindow(QMainWindow):
     def _prep_job(pr, page):
         """Automatic settings of a page and processed image (outside the interface)."""
         from .. import source_prep as SP
-        base = pr.base_gray(page)
-        digital = pr.page_digital(page)
-        q = "" if digital else SP.page_quality(base)
-        prep = SP.auto(base, digital, q)
-        img = None if SP.is_empty(prep) else SP.apply(base, prep)
-        return prep, img
+        return SP.prepare_page(pr.base_gray(page), pr.page_digital(page), page.keep, not page.side_ok)
 
     def start_auto_prep(self, pages=None):
-        """On opening: automatic settings of each page, in the background (⋯ marker on the thumbnail,
-        then ✦; list in the notifications)."""
+        """On opening: automatic settings of each page, in the background (progress on the pages, see
+        prep_progress, then ✦; list in the notifications)."""
         pr = self.project
         pages = [p for p in (pages if pages is not None else pr.pages)
                  if not getattr(p, "prep", None) and not p.read]
-        if not pages or _os_env_flag("PS_NOAUTOPREP"):
+        if not pages:
             return
         jobs = self.__dict__.setdefault("_prep_jobs", [])
         busy = self.__dict__.setdefault("_prep_busy", set())
@@ -2278,7 +2788,7 @@ class MainWindow(QMainWindow):
                 try:
                     import copy as _copy
                     fut = pex.submit(SP_auto_page_job(), _copy.deepcopy(p), pr.page_image_path(p, render=False),
-                                     pr.orig_path(p), pr.page_digital(p))
+                                     pr.orig_path(p), pr.page_digital(p), not p.side_ok)
                     fut._ps_proc = True
                 except Exception:  # noqa: BLE001 — processes refused: preparation in the interface
                     self._prep_proc_pool = None
@@ -2290,9 +2800,14 @@ class MainWindow(QMainWindow):
                 if ex is None:
                     ex = self._prep_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="prep")
                 fut = ex.submit(self._prep_job, pr, p)
+            fut._ps_turns = p.turns
             jobs.append((pr, p, fut))
             busy.add(p.index)
         self._prep_msgs = getattr(self, "_prep_msgs", [])
+        if self.__dict__.get("_prep_progress") is None:
+            from .prep_progress import PrepProgress
+            self._prep_progress = PrepProgress(self)
+        self._prep_progress.start()
         self._mark_pages()
         self._prep_done_n = getattr(self, "_prep_done_n", 0)
         self._prep_total = len(jobs) + self._prep_done_n
@@ -2307,20 +2822,24 @@ class MainWindow(QMainWindow):
         done = [j for j in jobs if wait or j[2].done()]
         changed = False
         changed_pages = []
+        again = []
         for j in done:
             jobs.remove(j)
             pr, page, fut = j
             self._prep_busy.discard(page.index)
+            if page.turns != fut._ps_turns and pr is self.project and page in pr.pages:
+                again.append(page)   # turned by hand meanwhile: its settings are those of the former image
+                continue
             self._prep_done_n = getattr(self, "_prep_done_n", 0) + 1
             try:
                 res = fut.result()
                 if getattr(fut, "_ps_proc", False):
-                    prep, img, rendered = res
+                    prep, img, rendered, quality, music, side = res
                     if rendered and pr is self.project and page in pr.pages:
                         # PDF page rendered by the process: resolution and dimensions
                         page.dpi, page.width, page.height = rendered
                 else:
-                    prep, img = res
+                    prep, img, quality, music, side = res
             except Exception as ex_:  # noqa: BLE001 — the page stays as it is
                 if pr is self.project:   # (project closed in the meantime: irrelevant)
                     crashlog.breadcrumb(f"préparation automatique impossible : {ex_}")
@@ -2328,11 +2847,23 @@ class MainWindow(QMainWindow):
             if pr is not self.project or page not in pr.pages or page.read or getattr(page, "prep", None):
                 continue
             from .. import source_prep as SP
+            page.prep_quality = quality
+            page.music = music
+            self.__dict__.setdefault("_sides", []).append((page, side))
+            if side == "down":   # (before the settings, computed on the page the right way up)
+                pr.rotate_page(page, 2)
+                self.__dict__.setdefault("_turned", []).append(page)
+                changed = True
+            page.side_ok = True
+            if music == "none":
+                self.__dict__.setdefault("_no_music", []).append(page)
             if not SP.is_empty(prep):
                 pr.set_prep(page, prep, image=img)
                 self._prep_msgs.append(f"Page {page.index + 1} : " + ", ".join(SP.describe(prep)))
                 changed = True
                 changed_pages.append(page)
+        if again:
+            self.start_auto_prep(again)
         if changed:
             self.refresh_pages()
             if self.mode == "source":
@@ -2354,6 +2885,10 @@ class MainWindow(QMainWindow):
             self.busy().update_job("prep", d_, max(getattr(self, "_prep_total", 0), d_ + len(jobs)))
             self.statusBar().showMessage(f"Préparation automatique des images : {len(jobs)} page(s) restante(s)…")
             return
+        late = self._turn_doubtful()
+        if late:
+            self.start_auto_prep(late)
+            return
         self._prep_done_n = 0
         self._prep_procs_stop()
         self.busy().stop("prep")
@@ -2364,6 +2899,144 @@ class MainWindow(QMainWindow):
                                          "mode Source pour modifier).", 8000)
         else:
             self.statusBar().showMessage("Images vérifiées : aucune préparation nécessaire.", 5000)
+        turned = self._say_turned()
+        self._drop_no_music(delay=14000 if turned else 1500)   # (one bubble at a time)
+
+    def _turn_doubtful(self) -> list:
+        """Pages just prepared whose side is in doubt (a single staff…), when the others were all upside down: turned
+        like them. Returns them, to prepare again."""
+        pr = self.project
+        sides = [(p, s) for p, s in self.__dict__.pop("_sides", []) if any(p is q for q in pr.pages) and not p.read]
+        if sum(s == "down" for _p, s in sides) < 3 or any(s == "up" for _p, s in sides):
+            return []
+        late = [p for p, s in sides if s == "?" and not p.turns]
+        for p in late:
+            pr.set_prep(p, {})
+            pr.rotate_page(p, 2)
+            self.__dict__.setdefault("_turned", []).append(p)
+        return late
+
+    def _say_turned(self) -> list:
+        """End of the automatic preparation: the pages turned the right way up are told, with a button to put them
+        back as they were."""
+        pr = self.project
+        pages = [p for p in self.__dict__.pop("_turned", []) if any(p is q for q in pr.pages)]
+        if not pages:
+            return []
+        if any(p is self.current_page for p in pages):
+            self.show_page(self.current_page)
+        if pr.score.ui_state.get("parts_detected"):
+            self._parts_after_rotation()
+        txt = (_tr(f"{len(pages)} page(s) à l'envers remise(s) à l'endroit")
+               + f" ({self._num_list(sorted(p.index + 1 for p in pages))}).")
+        self.notif_button.add("Pages à l'envers", txt)
+        QTimer.singleShot(1500, lambda: self.project is pr and self.toast.show_message(
+            txt, 15000, action=(_tr("Annuler"), lambda: self._turn_back(pages))))
+        return pages
+
+    def _turn_back(self, pages):
+        """Pages turned by the automatic preparation: as they were scanned, and prepared again that way."""
+        pr = self.project
+        files = {p.image_file for p in pages}
+        pages = [p for p in pr.pages if p.image_file in files]   # (an undo replaces the objects)
+        if not pages or not self.leave_settings() or self._page_locked_msg():
+            return
+        self._page_undo("Rotation de page(s)", pages)
+        for p in pages:
+            if p.read:
+                p.source_dirty = True
+            pr.set_prep(p, {})
+            pr.rotate_page(p, 2)
+        self.refresh_pages()
+        self.show_page(pages[0])
+        self._update_title()
+        self._parts_after_rotation()
+        self.start_auto_prep(pages)
+
+    # ------------------------------------------------------------ pages without music
+    def _drop_no_music(self, delay: int = 1500):
+        """End of the automatic preparation: the pages of the opened document without any staff (cover,
+        preface…) are taken out, once; a message offers to put them back."""
+        pr = self.project
+        if self.bg is not None:
+            return   # pages added during a reading: dealt with at its end
+        found = [p for p in self.__dict__.pop("_no_music", []) if any(p is q for q in pr.pages) and not p.read]
+        if not found:
+            return
+        gone = pr.pages_without_music(found)
+        if not gone:
+            for p in found:
+                p.music = ""   # (no staff anywhere: the search is in doubt, the pages can be read)
+            self._mark_pages()
+            self.statusBar().showMessage("Aucune portée trouvée sur ces pages : aucune n'a été retirée.", 10000)
+            return
+        if str(self.settings.value("drop_no_music", "true")).lower() not in ("true", "1"):
+            self._mark_pages()
+            return
+        self._leave_panel()
+        nums = [p.index + 1 for p in gone]
+        self._page_undo("Pages sans musique retirées", [])
+        pr.set_aside(gone)
+        self._pages_moved(gone)
+        n = len(nums)
+        txt = (_tr(f"{n} page(s) sans musique retirée(s)") + f" ({self._num_list(nums)}). "
+               + _tr("Elles restent dans le projet."))
+        self.notif_button.add("Pages sans musique", txt)
+        # (after the messages of the instruments panel, shown again with the new page numbers)
+        QTimer.singleShot(delay, lambda: self.project is pr and pr.score.set_aside and self.toast.show_message(
+            txt, 15000, action=("Rétablir les pages", lambda: self.put_back_pages(gone))))
+
+    @staticmethod
+    def _num_list(nums) -> str:
+        """[1, 2, 3, 36] → "1–3, 36"."""
+        runs = []
+        for k in nums:
+            if runs and k == runs[-1][1] + 1:
+                runs[-1][1] = k
+            else:
+                runs.append([k, k])
+        return ", ".join(str(a) if a == b else f"{a}–{b}" if b > a + 1 else f"{a}, {b}" for a, b in runs)
+
+    def put_back_pages(self, pages=None):
+        """Pages without music put back among the pages (None: all)."""
+        pr = self.project
+        files = {p.image_file for p in (pages if pages is not None else pr.score.set_aside)}
+        back = [p for p in pr.score.set_aside if p.image_file in files]   # (an undo replaces the objects)
+        if not back or self._page_locked_msg():
+            return
+        self._leave_panel()
+        self._page_undo("Pages rétablies", [])
+        pr.put_back(back)
+        self._pages_moved([])
+        self.show_page(back[0])
+        self.statusBar().showMessage(f"{len(back)} page(s) rétablie(s) à leur place.", 5000)
+
+    def _pages_moved(self, gone):
+        """Pages renumbered (some taken out or put back): list, displayed page and instruments panel."""
+        pr = self.project
+        if self.current_page is None or any(self.current_page is p for p in gone):
+            self.current_page = pr.pages[0] if pr.pages else None
+        self._sys_group = self._pre_group = None
+        self.__dict__.pop("_staff_boxes", None)
+        self.refresh_pages()
+        self.refresh()
+        if self.current_page is not None:
+            self.show_page(self.current_page)
+        self._update_title()
+        if self.mode == "structure":
+            QTimer.singleShot(0, self._enter_structure)
+
+    def _show_aside(self):
+        """Score panel, "3 ignored pages · Show": their section, at the end of the list."""
+        L = self.pages_list
+        for k in range(L.count()):
+            if L.row_data(L.item(k)).get("kind") == "ignored":
+                L.scrollToItem(L.item(k), QAbstractItemView.PositionAtTop)
+                return
+
+    def _restore_aside(self, file: str):
+        """Ignored pages: "Put back" one of them, or all ("")."""
+        self.put_back_pages([p for p in self.project.score.set_aside if p.image_file == file] if file else None)
 
     # ------------------------------------------------------------------ attentes
     def busy(self):
@@ -2400,14 +3073,13 @@ class MainWindow(QMainWindow):
         wait_for(self, lambda: all(j[2].done() for j in mine), "Préparation automatique des images…",
                  lambda: (sum(1 for j in mine if j[2].done()), total), delay_ms=150)
         self._prep_poll(wait=True)
+        self.wait_preps()   # (pages turned meanwhile: prepared again)
 
-    def prep_pages(self, pages, update, label: str) -> bool:
+    def prep_pages(self, pages, update, label: str, images=None) -> bool:
         """Source mode processing on pages: update(page, prep) → new prep. Undoable; page already
         read: to re-read."""
         pages = [p for p in pages if p is not None]
         if not pages or self._page_locked_msg():
-            return False
-        if not self._warn_corrected(pages, label):
             return False
         self.wait_preps()
         self._page_undo(label, pages)
@@ -2422,8 +3094,8 @@ class MainWindow(QMainWindow):
                 if new is None or new == old:
                     continue
                 if p.read:
-                    p.source_dirty = True   # to re-read (question when leaving Source mode)
-                self.project.set_prep(p, new)
+                    p.source_dirty = True   # to re-read (state of the page)
+                self.project.set_prep(p, new, (images or {}).get(p.index))
                 n += 1
         finally:
             QApplication.restoreOverrideCursor()
@@ -2437,35 +3109,81 @@ class MainWindow(QMainWindow):
         return n > 0
 
     def auto_prep_now(self, pages):
-        """Optimise automatically (bar, panel, right-click): settings recomputed."""
+        """Optimise automatically (bar, menu, right-click): settings recomputed."""
+        if not self.leave_settings():
+            return
         pr = self.project
+        pages = [p for p in pages if p is not None]
+        done, images = self._auto_prep_parallel(pages)
 
         def upd(p, _prep):
+            if p.index in done:
+                return done[p.index]
             from .. import source_prep as SP
             base = pr.base_gray(p)
             digital = pr.page_digital(p)
-            return SP.auto(base, digital, "" if digital else SP.page_quality(base))
-        if self.prep_pages(pages, upd, "Optimisation automatique"):
+            prep = SP.auto(base, digital, "" if digital else SP.page_quality(base))
+            SP.final_quality(prep, "")
+            return prep
+        if self.prep_pages(pages, upd, "Optimisation automatique", images):
             from .. import source_prep as SP
             self.notif_button.add("Optimisation automatique",
                                   "\n".join(f"Page {p.index + 1} : " + (", ".join(SP.describe(p.prep)) or "rien à faire")
                                             for p in pages))
 
+    def _auto_prep_parallel(self, pages):
+        """Settings and images of several pages computed in separate processes, several pages at the same time
+        (as at opening; one after the other in the interface it was much slower). Returns ({page: prep},
+        {page: image}); empty if not possible (each page is then computed in the interface)."""
+        if len(pages) < 2 or self.bg is not None:
+            return {}, {}
+        pr = self.project
+        self.wait_preps()
+        pex = self._prep_procs(len(pages))
+        if pex is None:
+            return {}, {}
+        import copy as _copy
+        futs = []
+        try:
+            for p in pages:
+                futs.append((p, pex.submit(SP_auto_page_job(), _copy.deepcopy(p), pr.page_image_path(p, render=False),
+                                           pr.orig_path(p), pr.page_digital(p))))
+        except Exception:  # noqa: BLE001
+            return {}, {}
+
+        def job():
+            out = {}
+            for p_, f_ in futs:
+                try:
+                    out[p_.index] = f_.result()
+                except Exception:  # noqa: BLE001
+                    pass
+            return out
+        try:
+            res = self.run_waiting(job, f"Optimisation automatique de {len(pages)} pages…") or {}
+        except Exception:  # noqa: BLE001
+            return {}, {}
+        finally:
+            self._prep_procs_stop()
+        preps = {i: r[0] for i, r in res.items()}
+        imgs = {i: r[1] for i, r in res.items() if r[1] is not None}
+        return preps, imgs
+
     def reset_prep(self, pages):
+        if not self.leave_settings():
+            return
         self.prep_pages([p for p in pages if getattr(p, "prep", None)], lambda p, _x: {}, "Image d'origine")
 
     def adjust_pages(self, pages, contrast, brightness):
         """Source mode: contrast and brightness of the pages (from their original)."""
         if not pages or self._page_locked_msg():
             return
-        if not self._warn_corrected(pages, "Contraste"):
-            return
         self._page_undo("Contraste et luminosité", pages)
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             for p in pages:
                 if p.read:
-                    p.source_dirty = True   # to re-read (question when leaving Source mode)
+                    p.source_dirty = True   # to re-read (state of the page)
                 self.project.adjust_page(p, contrast, brightness)
         finally:
             QApplication.restoreOverrideCursor()
@@ -2475,6 +3193,8 @@ class MainWindow(QMainWindow):
 
     # ============================================================ fichiers
     def _confirm_discard(self) -> bool:
+        if not self.leave_settings():
+            return False
         if getattr(self, "bg", None) is not None:
             QMessageBox.information(self, "Reconnaissance en cours",
                                     "Une reconnaissance est en cours : arrêtez-la d'abord.")
@@ -2506,9 +3226,9 @@ class MainWindow(QMainWindow):
         if pt in ("", "score", "score_parts"):
             pb = box.addButton("Ajouter comme parties séparées", QMessageBox.ActionRole)
             pb.setToolTip("Parties séparées du conducteur (IMSLP…) : lues pour corriger le conducteur, "
-                          "elles ne sont pas montrées en mode Corrections (projet « Conducteur + parties »)")
-            box.setInformativeText(box.informativeText() + "\n\nParties séparées du même morceau (conducteur + "
-                                   "parties) : elles servent à corriger la lecture du conducteur.")
+                          "elles ne sont pas montrées en mode Corrections (projet « Conducteur amélioré avec des parties »)")
+            box.setInformativeText(box.informativeText() + "\n\nParties séparées du même morceau (conducteur amélioré "
+                                   "avec des parties) : elles servent à corriger la lecture du conducteur.")
         box.addButton("Annuler", QMessageBox.RejectRole)
         box.setDefaultButton(rb)
         box.exec()
@@ -2524,10 +3244,16 @@ class MainWindow(QMainWindow):
 
     def _set_project(self, project: Project, gauge=None):
         self.player.stop()
+        if getattr(self, "_mixer", None) is not None:
+            self._mixer.hide()
         old = self.project
+        if hasattr(self, "source_pane"):
+            self.source_pane.panel.forget()
         self.project = project
         self.editor = Editor(project.score)
+        before = self.overview()
         self._view_ids = None   # full score displayed
+        self._overview_changed(before)
         if hasattr(self, "engine_actions"):
             self._apply_project_engine()
         self.current_page = project.pages[0] if project.pages else None
@@ -2556,31 +3282,43 @@ class MainWindow(QMainWindow):
             self.set_mode("edition" if project.score.parts else "source", force=True)
 
     def new_project(self):
-        """File ▸ New project: home screen (quick or complete project)."""
+        """File ▸ New project: home screen (one card per project type)."""
         self.set_mode("home", force=True)
 
     def open_recent_project(self, path):
         if self._confirm_discard():
             self._open_project_path(path)
 
-    def new_project_flow(self, kind: str, capture: bool = False):
-        """Home ▸ new project. kind "quick": pages confirmed then everything is done automatically
-        (type, staves, instruments, reading) and we arrive in Corrections mode; "full": Source
-        mode, information and project type to confirm."""
-        paths = []
+    def new_project_flow(self, ptype: str):
+        """Home ▸ new project of the chosen type. "capture": screenshot pasted, then everything is done
+        automatically (type, staves, instruments, reading) up to Corrections mode. "part", "score",
+        "parts", "score_parts": files chosen, Source mode with the project type already set (no
+        information window: title and composer are read on the first page). "score_parts": the full
+        score, then its separate parts."""
+        capture = ptype == "capture"
+        paths, part_paths = [], []
         if not capture:
+            heads = {"part": "Nouveau projet : la partie à importer",
+                     "score": "Nouveau projet : le conducteur à importer",
+                     "parts": "Nouveau projet : les parties à importer",
+                     "score_parts": "Nouveau projet : le conducteur à importer"}
             paths, _ = QFileDialog.getOpenFileNames(
-                self, "Nouveau projet : partitions à importer", self._last_dir(),
+                self, heads.get(ptype, "Nouveau projet : partitions à importer"), self._last_dir(),
                 "Partitions (*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp);;Tous les fichiers (*)")
             if not paths:
                 return
             self._set_last_dir(paths[0])
+            if ptype == "score_parts":
+                # the separate parts of the same piece (can also be added later: Open ▸ "Add as separate parts")
+                part_paths, _ = QFileDialog.getOpenFileNames(
+                    self, "Nouveau projet : les parties séparées du conducteur", self._last_dir(),
+                    "Partitions (*.pdf *.png *.jpg *.jpeg *.tif *.tiff *.bmp);;Tous les fichiers (*)")
         elif QApplication.clipboard().image().isNull() and not (QApplication.clipboard().mimeData() and
                                                                  QApplication.clipboard().mimeData().hasUrls()):
             QMessageBox.information(self, "Coller une capture",
-                                    "Le presse-papiers ne contient pas d'image.\n\nFaites une capture avec "
-                                    "Win+Maj+S (outil Capture d'écran de Windows), sélectionnez la partition, "
-                                    "puis revenez ici.")
+                                    for_os("Le presse-papiers ne contient pas d'image.\n\nFaites une capture avec "
+                                           "Win+Maj+S (outil Capture d'écran de Windows), sélectionnez la partition, "
+                                           "puis revenez ici."))
             return
         if not self._confirm_discard():
             return
@@ -2589,64 +3327,60 @@ class MainWindow(QMainWindow):
         if eng:
             self._set_engine(eng, project=True)
             self.project.modified = False
-        self._flow = kind
         if capture:
             self.paste_capture(replace=False, auto=False)
         else:
-            # PDF of several pages: pages to import asked (quick and complete project)
+            # long PDF: pages to import asked (number of pages: Preferences)
             self.import_paths(paths, read=False, confirm_pages=True)
+            if part_paths and self.project.pages:
+                self._import_as_parts = True
+                self.import_paths(part_paths, read=False)
         if not self.project.pages:
-            self._flow = ""
             self.set_mode("home", force=True)
             return
-        if kind == "quick":
-            QTimer.singleShot(0, self._quick_run)
+        if capture:
+            QTimer.singleShot(0, lambda: project_start.begin(self, capture=True))
         else:
-            QTimer.singleShot(0, self._full_start)
+            QTimer.singleShot(0, lambda: self._full_start(ptype))
 
-    def _quick_run(self):
-        """Quick project: type and staves detected, instruments taken as they are, reading of all
-        pages without questions; Corrections mode from the first page read."""
-        pr = self.project
-        if not pr.pages or pr.score.parts:
-            return
-        self.wait_preps()   # images prepared first (the detection uses them)
-        self.statusBar().showMessage("Projet rapide : détection du type de partition…")
-        kind = self._ensure_kind()
-        lay = getattr(self, "_detected_layout", None)
-        if kind == "score" and lay is not None and lay.specs:
-            pr.set_layout("score", lay.specs, 0)
-            self._remember_detected(lay)
-            pr.score.project_type = "score"
-        else:
-            pr.set_layout("part", None, (lay.staves if lay is not None and lay.kind == "part" else 0) or 1)
-            pr.score.project_type = "part"
-        self._quiet_read = True
-        try:
-            self.read_pages(list(pr.pages))
-        finally:
-            self._quiet_read = False
-        self._flow = ""
-        self.update_modes()
-        self.set_mode("edition", force=True)
-
-    def _full_start(self):
-        """Complete project: Source mode, then information read on the first page and project type
-        to confirm."""
+    def _full_start(self, ptype: str = "part"):
+        """Project of a type chosen on the home screen: Source mode, title and composer read on the
+        first page, type set (no window); a detection that contradicts the type is reported."""
         self.set_mode("source", force=True)
-        try:
-            pr_ = self.project
-            meta = self.run_waiting(pr_.read_metadata, "Lecture du titre et du compositeur…")
-            kind = self._ensure_kind()
-        except Exception:  # noqa: BLE001
-            meta, kind = ("", "", "", ""), ""
         sc = self.project.score
+        self._apply_project_type(ptype)
+        try:
+            meta = self.run_waiting(self.project.read_metadata, "Lecture du titre et du compositeur…")
+            self._ensure_kind()
+        except Exception:  # noqa: BLE001
+            meta = ("", "", "", "")
         for k_, v_ in zip(("title", "subtitle", "composer"), meta[:3]):
             if v_ and not getattr(sc, k_):
                 setattr(sc, k_, v_)
-        self._flow = ""
-        self.edit_info(detected=("score" if kind == "score" else "part") if kind else "",
-                       note="Informations lues sur la première page : vérifiez-les, et choisissez le type de projet.")
+        self._update_title()
+        detected = getattr(getattr(self, "_detected_layout", None), "kind", "")
+        if ptype == "score" and detected == "part":
+            from . import dialogs as _dl
+            self.statusBar().showMessage(
+                f"Cette partition ressemble plutôt à « {_dl.project_type_label(detected)} ». Pour changer de type : "
+                "Fichier ▸ Informations sur la partition… (Ctrl+I).", 15000)
+        if ptype == "part" or project_start.automatic(self):
+            project_start.begin(self)
+
+    def _apply_project_type(self, ptype: str):
+        """Project type of a score not read yet (home screen, Information window)."""
+        sc = self.project.score
+        if sc.parts or not ptype:
+            return
+        changed = ptype != getattr(sc, "project_type", "")
+        sc.project_type = ptype
+        self.source_pane._override = "score" if ptype in ("score", "score_parts") else "part"
+        self.project.modified = True
+        self.refresh_pages()   # page groups (parts in sequence) displayed or removed
+        self._update_title()
+        self.update_modes()
+        if changed and ptype in ("parts", "score_parts"):
+            QTimer.singleShot(0, self.detect_parts)
 
     def open_files(self):
         paths, _ = QFileDialog.getOpenFileNames(
@@ -2665,7 +3399,7 @@ class MainWindow(QMainWindow):
 
     def paste_capture(self, replace=None, auto=True):
         """Reads the clipboard image (Windows Snipping Tool: Win+Shift+S) or the copied files: added
-        to or replacing the score (replace None: asked if a score is open), then Source mode."""
+        to or replacing the score (replace None: asked if a score is open), then read (project_start)."""
         cb = QApplication.clipboard()
         md = cb.mimeData()
         if md is not None and md.hasUrls():
@@ -2678,13 +3412,16 @@ class MainWindow(QMainWindow):
         img = cb.image()
         if img.isNull():
             QMessageBox.information(self, "Coller une capture",
-                                    "Le presse-papiers ne contient pas d'image.\n\nFaites une capture avec "
-                                    "Win+Maj+S (outil Capture d'écran de Windows), sélectionnez l'extrait de "
-                                    "partition, puis revenez ici et faites Ctrl+Maj+V.")
+                                    for_os("Le presse-papiers ne contient pas d'image.\n\nFaites une capture avec "
+                                           "Win+Maj+S (outil Capture d'écran de Windows), sélectionnez l'extrait de "
+                                           "partition, puis revenez ici et faites Ctrl+Maj+V."))
             return
         if not self._replace_or_add(replace):
             return
-        gray = qimage_to_gray(img)
+        self._take_capture(qimage_to_gray(img), auto)
+
+    def _take_capture(self, gray, auto: bool = True):
+        """Screenshot added to the project, prepared and read."""
         page = self.project.import_capture(gray)
         if getattr(self, "_import_as_parts", False):
             self._import_as_parts = False
@@ -2699,8 +3436,10 @@ class MainWindow(QMainWindow):
         self.start_auto_prep([page])
         if self.project.score.parts:
             self.read_pages([page])   # score already read: the screenshot completes it
-        elif auto and str(self.settings.value("auto_recognize", "true")).lower() in ("true", "1"):
-            self.source_next(auto=True)
+            if self.bg is not None and not self.project.is_part_page(page):
+                self.set_mode("edition", force=True)
+        elif auto and project_start.automatic(self):
+            project_start.begin(self, capture=True)
 
     def _replace_or_add(self, replace) -> bool:
         """replace True: new score; False: addition; None: asked."""
@@ -2733,16 +3472,17 @@ class MainWindow(QMainWindow):
         elif md.hasImage():
             img = md.imageData()
             if img is not None and not img.isNull():
-                page = self.project.import_capture(qimage_to_gray(img))
-                self.current_page = page
-                self.refresh_pages()
-                self.show_page(page)
-                self.read_pages([page])
+                self._take_capture(qimage_to_gray(img))
         ev.acceptProposedAction()
 
     def import_paths(self, paths, read=True, confirm_pages=False):
         crashlog.breadcrumb(f"import : {[os.path.basename(p) for p in paths]}")
-        # multi-page PDF: complete document or selection of pages
+        # long PDF: complete document or selection of pages. The number of pages is set in the Preferences for a
+        # new project; elsewhere (Open, drag and drop…) only large collections are concerned
+        from .preferences import ask_pages_from
+        ask_from = ask_pages_from(self.settings)
+        if not confirm_pages:
+            ask_from = max(ask_from, 41)
         ranges = {}
         for path in paths:
             if path.lower().endswith(".pdf"):
@@ -2752,8 +3492,7 @@ class MainWindow(QMainWindow):
                         n_pdf = len(doc_)
                 except Exception:  # noqa: BLE001
                     n_pdf = 0
-                if n_pdf > 40 or (confirm_pages and n_pdf > 1):
-                    # complete document; choice of pages for a large collection (or quick project)
+                if n_pdf >= ask_from:
                     r_ = dialogs.ask_page_range(self, n_pdf, f"« {os.path.basename(path)} » compte {n_pdf} pages. "
                                                 "Ouvrir le document complet ou seulement une sélection de pages ?",
                                                 heading="Pages à ouvrir")
@@ -2780,7 +3519,7 @@ class MainWindow(QMainWindow):
                 n_split = sum(1 for p in added if p.crop)
                 if n_split:
                     self.statusBar().showMessage(
-                        f"Feuilles à plusieurs pages découpées : {n_split} pages (Préférences ▸ Reconnaissance "
+                        f"Feuilles à plusieurs pages découpées : {n_split} pages (Préférences ▸ Général "
                         "pour désactiver ; clic droit sur une page ▸ Découper pour le faire à la main).", 12000)
         except Exception as ex:  # noqa: BLE001
             QMessageBox.critical(self, "Import", f"Impossible d'importer le fichier :\n{ex}")
@@ -2804,7 +3543,7 @@ class MainWindow(QMainWindow):
             pr.score.project_type = "score_parts"
             pr.modified = True
             self.refresh_pages()
-            self.notify("Conducteur + parties", f"{len(added)} page(s) de parties séparées ajoutée(s) : elles seront "
+            self.notify("Conducteur amélioré avec des parties", f"{len(added)} page(s) de parties séparées ajoutée(s) : elles seront "
                         "lues avec le conducteur et serviront à corriger sa lecture (elles ne sont pas montrées en "
                         "mode Corrections).")
             QTimer.singleShot(0, lambda: self.detect_parts(force=False, only_starts=True))
@@ -2821,12 +3560,11 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"{len(added)} page(s) importée(s) : réglez la source (pivoter, découper, "
                                          "contraste…) puis « Suivant ▸ ».", 10000)
             return
-        # automatic recognition: Recognition mode; separate part → reading right away
-        self.source_next(auto=True)
+        project_start.begin(self)
 
     @staticmethod
     def _part_name_from_file(path: str) -> str:
-        """Name of a part from its file: "…Symphony_-_Violin_I.pdf" → "Violin I"."""
+        """Name of a part from its file: "…Title_-_Violin_I.pdf" → "Violin I"."""
         import re as _re
         b = os.path.splitext(os.path.basename(path))[0]
         for sep in ("_-_", " - ", " – "):
@@ -2922,12 +3660,29 @@ class MainWindow(QMainWindow):
             realigned = pr.align_pitches_to_written()
         except Exception:  # noqa: BLE001
             traceback.print_exc()
-        tone_keys = []
+        tone_keys, lost_keys = [], []
         try:
             # changes of key of the instrument (horn in E → in G): written key signature in line with the
             # concert key signature (projects saved before the rule)
             from .. import tones as _T
+            # key signature lost by the reading in the middle of the piece, still printed on the pages
+            from ..layout import restore_printed_keys
+            lost_keys = sorted({mi for _pi, mi in restore_printed_keys(pr.score)})
             tone_keys = _T.fix_tone_keys(pr.score) + _T.clear_percussion_keys(pr.score)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+        try:
+            # instrument always on 5 lines read on a one-line staff (viola, cello): 5 lines
+            from ..layout import fix_staff_lines
+            if fix_staff_lines(pr.score):
+                pr.modified = True
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+        try:
+            # dynamics left at the start of the measure by the reading (notes replaced by HOMR): on their note
+            from ..conductor_rules import reattach_dynamics
+            if reattach_dynamics(pr.score):
+                pr.modified = True
         except Exception:  # noqa: BLE001
             traceback.print_exc()
         if pr.is_parts() and getattr(pr.score, "rebuild_conductor", False):
@@ -2942,10 +3697,15 @@ class MainWindow(QMainWindow):
             self._set_project(pr, dlg)
         finally:
             self._finish_gauge(dlg)
+        collection.new_score()
         QTimer.singleShot(0, self._restore_ui_state)
-        if tone_keys:
+        if tone_keys or lost_keys:
             self.project.modified = True
             self._update_title()
+        if lost_keys:
+            nums = [next((p.measures[k].number for p in pr.score.parts if k < len(p.measures)), "") for k in lost_keys]
+            self.statusBar().showMessage("Armure perdue à la lecture, remise comme sur la page : mesure(s) "
+                                         + ", ".join(str(n) for n in nums) + ".", 15000)
         if realigned:
             self.project.modified = True
             self._update_title()
@@ -2984,6 +3744,8 @@ class MainWindow(QMainWindow):
             self._finish_gauge(dlg)
 
     def save_project(self) -> bool:
+        if not self.leave_settings():
+            return False
         if not self.project.path:
             return self.save_project_as()
         from PySide6.QtWidgets import QProgressDialog
@@ -3015,7 +3777,8 @@ class MainWindow(QMainWindow):
 
     def _store_ui_state(self):
         """Mode, displayed page and parts unticked for export: kept in the project."""
-        st = {"mode": self.mode or "", "page": self.current_page.index if self.current_page is not None else 0}
+        st = {k: v for k, v in (self.project.score.ui_state or {}).items() if k in ("parts_detected", "parts_found", "arrivals_asked", "names")}
+        st.update({"mode": self.mode or "", "page": self.current_page.index if self.current_page is not None else 0})
         ep = getattr(self, "export_pane", None)
         if ep is not None and ep.excluded:
             st["export_excluded"] = sorted(ep.excluded)
@@ -3039,6 +3802,8 @@ class MainWindow(QMainWindow):
             self.set_mode(m)
 
     def save_project_as(self) -> bool:
+        if not self.leave_settings():
+            return False
         base = self.project.score.title or "partition"
         path, _ = QFileDialog.getSaveFileName(self, "Enregistrer le projet",
                                               os.path.join(self._last_dir(), base + PROJECT_EXT),
@@ -3055,7 +3820,8 @@ class MainWindow(QMainWindow):
         """Score to export: the project's, or a copy whose multi-instrument staves ("Cor 1.2") are
         split (Export mode option, full score only). The project's score is not modified."""
         import re as _re
-        sc = self.project.score
+        from ..shared_staves import expanded
+        sc = expanded(self.project.score)   # before the unticked parts go: a guest keeps the notes of its host
         kind = sc.kind or ("score" if len(sc.parts) > 1 else "part")
         # parts unticked in Export mode: removed from a copy
         excl = set(getattr(getattr(self, "export_pane", None), "excluded", set()) or set())
@@ -3063,6 +3829,7 @@ class MainWindow(QMainWindow):
         if excl and len(excl) < len(sc.parts):
             import pickle
             sc = pickle.loads(pickle.dumps(sc))
+            sc.freeze_free()
             sc.parts = [q for q in sc.parts if q.id not in excl]
             self.statusBar().showMessage(f"Export : {len(sc.parts)} partie(s) sur {len(sc.parts) + len(excl)}.", 6000)
         if kind != "score" or str(self.settings.value("export_split_multi", "false")).lower() not in ("true", "1"):
@@ -3083,17 +3850,21 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Export : {len(multi)} portée(s) à plusieurs instruments séparée(s).", 6000)
         return cp
 
+    def _export_anyway(self, title: str) -> bool:
+        """Pages left to deal with (same count as in the Score panel): the export is confirmed."""
+        from ..i18n import tr as _tr
+        from ..page_state import todo_counts
+        todo = todo_counts(self.page_states())
+        return not todo or ask(
+            self, title, " · ".join(_tr(t) for _k, t in todo) + "\n\n"
+            + _tr("Exporter quand même ?"), yes="Exporter quand même", no="Annuler") == QMessageBox.Yes
+
     def export_musicxml(self):
         if not self.project.score.parts:
             QMessageBox.information(self, "Export", "Aucune partition à exporter.")
             return
-        if self.issues:
-            r = QMessageBox.question(
-                self, "Export MusicXML",
-                f"{len(self.issues)} mesure(s) ont un rythme incorrect. Elles risquent d'être mal "
-                "interprétées par le logiciel qui ouvrira le fichier.\n\nExporter quand même ?")
-            if r != QMessageBox.Yes:
-                return
+        if not self._export_anyway("Export MusicXML"):
+            return
         base = self.project.score.title or "partition"
         path, filt = QFileDialog.getSaveFileName(
             self, "Exporter en MusicXML", os.path.join(self._last_dir(), base + ".musicxml"),
@@ -3223,8 +3994,6 @@ class MainWindow(QMainWindow):
         task = getattr(self, "_task", None)
         if task is not None and task[0].isRunning():
             return task[0]
-        if self.worker is not None and self.worker.isRunning():
-            return self.worker
         if self.bg is not None and self.bg.isRunning():
             return self.bg
         return None
@@ -3235,12 +4004,13 @@ class MainWindow(QMainWindow):
             # closing during a reading or a training destroyed the running worker thread ("QThread: Destroyed
             # while thread is still running"): a stop is requested and the window closes once the task has
             # stopped
-            if QMessageBox.question(self, "Tâche en cours",
-                                    "Une lecture ou un apprentissage est en cours.\nL'arrêter et quitter ?") \
+            if ask(self, "Tâche en cours",
+                                    "Une lecture ou un apprentissage est en cours.\nL'arrêter et quitter ?", yes="Arrêter et quitter", no="Annuler") \
                     != QMessageBox.Yes:
                 ev.ignore()
                 return
             th.cancel = True
+            self._open_names_gate()
             self._close_after_task = True
             th.finished.connect(self.close)
             self.statusBar().showMessage("Arrêt de la tâche en cours… PartiScan se fermera ensuite.")
@@ -3249,16 +4019,20 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard():
             ev.ignore()
             return
+        self.restart_path = self.project.path if getattr(self, "restart_wanted", False) else None
         self.player.close()
         self.settings.setValue("geometry", self.saveGeometry())
         self.settings.setValue("state", self.saveState())
+        self._keep_panel_width()
         self.project.close()
         ev.accept()
 
     # ============================================================ reading (OMR)
     def read_unread(self):
-        """Read the unread pages (selection of the Pages panel if it contains several). First
+        """Read the unread pages (selection of the Score panel if it contains several). First
         reading: through Recognition mode (score type, staves and instruments)."""
+        if not self.leave_settings():
+            return
         pages = self._pages_to_read()
         if not pages:
             QMessageBox.information(self, "Reconnaissance", "Toutes les pages ont déjà été lues.")
@@ -3269,21 +4043,17 @@ class MainWindow(QMainWindow):
         self.read_command(pages)
 
     def _route_first_read(self):
-        """First reading requested outside Recognition mode (menu, shortcut, right-click): switch to
-        Recognition mode; separate part: reading started; full score: the instruments must first
-        be checked ("Start recognition")."""
+        """First reading requested outside Recognition mode (menu, shortcut, right-click): as after the
+        opening of the pages (project_start)."""
         if getattr(self, "_routing_read", False):
             return
         self._routing_read = True
         try:
-            self.set_mode("structure", force=True)
-            if self.mode != "structure":
-                return
-            if (self.source_pane.chosen_kind() or "part") != "score":
-                self.structure_launch()
-            else:
-                self.statusBar().showMessage("Conducteur : vérifiez les portées et les instruments, puis « Lancer "
-                                             "la reconnaissance ».", 10000)
+            project_start.begin(self)
+            if self.mode == "structure" and self.bg is None and self._pre_read_dialog() is not None \
+                    and not self.__dict__.get("_auto_read"):
+                self.statusBar().showMessage("Conducteur : vérifiez les portées et les instruments, puis « Lire ».",
+                                             10000)
         finally:
             self._routing_read = False
 
@@ -3297,7 +4067,7 @@ class MainWindow(QMainWindow):
         self.read_command()
 
     def notify(self, title: str, text: str):
-        """Notification (bell of the Pages panel, debug mode) instead of a window."""
+        """Notification (bell of the Score panel, debug mode) instead of a window."""
         if hasattr(self, "notif_button"):
             self.notif_button.add(title, text)
 
@@ -3309,20 +4079,20 @@ class MainWindow(QMainWindow):
         self.__dict__.pop("_toast_details", None)
 
 
-    def restart_recognition(self):
+    def restart_recognition(self, confirmed: bool = False):
         """Starts from scratch: instruments detected again (instruments window), then reading of all
-        pages; the corrections made are lost (undoable)."""
+        pages; the corrections made are lost (undoable). confirmed: already accepted."""
         pr = self.project
         if not pr.pages:
             return
-        if self.worker is not None or self.bg is not None:
+        if self.bg is not None:
             self.statusBar().showMessage("Une reconnaissance est en cours : attendez qu'elle se termine.", 5000)
             return
-        if pr.score.parts and QMessageBox.question(
+        if pr.score.parts and not confirmed and ask(
                 self, "Tout relire depuis le début",
                 "Tout relire depuis le début ?\n\nLes portées et les instruments sont détectés de nouveau et "
                 "toutes les pages relues : les corrections faites dans la partition sont perdues "
-                "(Édition ▸ Annuler pour revenir en arrière).") != QMessageBox.Yes:
+                "(Édition ▸ Annuler pour revenir en arrière).", yes="Tout relire", no="Annuler", danger=True) != QMessageBox.Yes:
             return
         self.player.stop()
         if pr.score.parts:
@@ -3334,9 +4104,13 @@ class MainWindow(QMainWindow):
             pr.score.aux_parts = []
             pr.score.parts_checked = []
         for p in pr.pages:
-            # all pages are to be re-read: otherwise "Apply and read" found no unread page and nothing started
+            # all pages are to be re-read: otherwise "Read N pages" found no unread page and nothing started
             # (the emptied score had disappeared)
             p.read = False
+            # assignment chosen by hand for the former instruments: their names no longer exist (the
+            # reading then dropped it and redid its own); chosen again in the instruments panel
+            p.forced_systems = []
+            p.grouped_systems = []
         self._detected_layout = None
         pr.modified = True
         self.refresh()
@@ -3347,9 +4121,23 @@ class MainWindow(QMainWindow):
             self.read_command(list(self.project.pages))
 
     def read_pages(self, pages):
-        if self.worker is not None:
+        if not self.leave_settings():
             return
+        if self.bg is not None and self.bg.cancel:
+            # (reading being stopped: these pages would join a queue that is about to be emptied)
+            self.statusBar().showMessage("Arrêt de la lecture…", 4000)
+            return
+        self._read_only = None
+        self._leave_panel()
+        dd_ = self.__dict__.get("_detect_diffs")
+        if dd_:
+            for p_ in pages:   # (differences of "Detect the staves" settled by the re-read)
+                dd_.pop(p_.index, None)
         self.wait_preps()
+        # (the end of the preparation can take pages without music out)
+        pages = [p for p in pages if any(p is q for q in self.project.pages)]
+        if not pages:
+            return
         if not self.project.score.parts and not self.project.score.kind and self.bg is None \
                 and getattr(self, "mode", "") and not getattr(self, "_routing_read", False):
             # first reading: through Recognition mode (type, staves and instruments checked), no longer
@@ -3362,9 +4150,13 @@ class MainWindow(QMainWindow):
         if self.bg is None:
             self._read_pages_idx = set()
         self._read_pages_idx = set(getattr(self, "_read_pages_idx", set())) | {p.index for p in pages}
+        self._keep_read_state(pages)
+        from ..page_state import structure as _structure
         for p in pages:
+            p.reread = {}
+            p.read_struct = _structure(p)   # staves and systems set by hand that this reading uses
             p.read_engine = eng_
-            p.source_dirty = False   # re-read: "modified" marker removed
+            p.source_dirty = p.regrouped = False   # re-read: "modified" marker removed
             p.read_sig = {}          # fingerprint taken at the end of the reading
             p.read_copy = ""         # copy of the reading (reset of the corrections)
         if self.bg is not None:
@@ -3372,8 +4164,10 @@ class MainWindow(QMainWindow):
             self.bg.add(pages)
             self._update_overlay()
             self._bg_status()
+            QTimer.singleShot(0, self._structure_follow)
             return
         if not self._ask_layout_before_reading():
+            self._give_back_read_state()
             return
         self.player.stop()
         if self.project.score.parts:  # re-read: undoable
@@ -3396,33 +4190,8 @@ class MainWindow(QMainWindow):
         elif (self.project.score.kind or "part") == "part" and isinstance(panel, PartPanel):
             # separate part: instrument, objects and staves chosen in Recognition mode
             r = panel.objects_result()
-        elif (self.project.score.kind or "part") == "part" and not self.project.score.parts and \
-                not getattr(self, "_quiet_read", False) and \
-                str(self.settings.value("confirm_objects", "true")).lower() in ("true", "1"):
-            from .rules_dialogs import ask_objects
-            QApplication.setOverrideCursor(Qt.WaitCursor)
-            try:
-                name = getattr(self, "_part_choice", "") or self.project.guess_part_name()
-            except Exception:  # noqa: BLE001 — simple proposition
-                name = ""
-            finally:
-                QApplication.restoreOverrideCursor()
-            first = getattr(self, "_first_layout", None)
-            r = ask_objects(self, name, self.instrument_rules, first.staves if first is not None else None)
-            if r is None:
-                if first is not None:
-                    self.project.score.kind = ""  # 1st reading cancelled: the question will come back
-                return
-            if r == "score":
-                # several instruments after all: full-score choice
-                self.project.score.kind = ""
-                if not self._ask_layout_before_reading(force_dialog=True, kind="score"):
-                    return
-                if (self.project.score.kind or "part") == "part":
-                    return self.read_pages(pages)
-                r = None
-        if r is not None and r != "score" and (self.project.score.kind or "part") == "part":
-            allowed, entry, remember, noask, one_line, staves = r
+        if r is not None and (self.project.score.kind or "part") == "part":
+            allowed, entry, remember, _noask, one_line, staves = r
             if staves is not None:
                 self.project.score.staves_per_system = int(staves)
             self.project.objects_override = allowed
@@ -3433,23 +4202,33 @@ class MainWindow(QMainWindow):
                                                   allowed | ({"one_line"} if one_line else set()),
                                                   default_allowed(entry))
                 self.settings.setValue("instrument_rules", self.instrument_rules.to_json())
-            if noask:
-                self.settings.setValue("confirm_objects", "false")
-        if not _os_env_flag("PS_MODALREAD"):
-            self._start_background_read(pages)
-            return
-        # created after the objects question: otherwise it is displayed on top
-        self.progress = dialogs.ReadProgressDialog(self, len(pages))
-        self.progress.show()
-        crashlog.breadcrumb(f"reconnaissance de {len(pages)} page(s)")
-        self.project.exclude = self._exclusions()
-        self.worker = ReadWorker(self.project, pages)
-        self.worker.progress.connect(self._read_progress)
-        self.worker.page_progress.connect(self.progress.set_page)
-        self.worker.done.connect(self._read_done)
-        self._read_t0 = time.time()
-        self.progress.canceled.connect(lambda: self.worker is not None and setattr(self.worker, "cancel", True))
-        self.worker.start()
+        self._start_background_read(pages)
+
+    def _keep_read_state(self, pages):
+        """Pages about to be read: what they are is set aside, for a reading stopped (or failed) before
+        they are inserted."""
+        import copy as _copy
+        if self.bg is None:
+            self._read_state = {}
+        kept = self.__dict__.setdefault("_read_state", {})
+        for p in pages:
+            if p.index not in kept:
+                kept[p.index] = _copy.deepcopy(p.__dict__)
+
+    def _give_back_read_state(self, merged=()):
+        """Pages whose reading was not inserted: as they were before it (a page already read keeps its
+        previous reading, its corrections and its reasons to be read again)."""
+        kept, self._read_state = self.__dict__.get("_read_state") or {}, {}
+        pages = list(self.project.pages)
+        for i, old in kept.items():
+            if i in merged or not 0 <= i < len(pages):
+                continue
+            size = {k: getattr(pages[i], k) for k in ("dpi", "width", "height")}   # (image on the disk)
+            pages[i].__dict__.update(old)
+            if not old.get("read"):
+                pages[i].__dict__.update(size)
+            if old.get("skip_systems"):
+                pages[i].skip_systems = []
 
     # ------------------------------------------------ background recognition
     def _start_background_read(self, pages):
@@ -3459,9 +4238,14 @@ class MainWindow(QMainWindow):
         self._bg_warnings = []
         self._bg_start_asked = False
         self._bg_merged = set()
-        self._bg_started = set()
+        self._bg_checked = set()
         self._bg_progress_of = {}
         self._read_t0 = time.time()
+        self._bg_steps = []        # undo steps of the reading itself (reading_guard.undo_refused)
+        self._after_reading = []   # operations noted for the end (reading_guard.defer)
+        self.project._by_hand = set()
+        self.project.score.ui_state.pop("follow_later", None)
+        self.editor.busy_pages = lambda: self.bg.busy() if self.bg is not None else set()
         self.bg = BackgroundReader(self.project, pages)
         self.bg.batch_started.connect(self._bg_batch_started)
         self.bg.page_progress.connect(self._bg_page_progress)
@@ -3469,6 +4253,10 @@ class MainWindow(QMainWindow):
         self.bg.homr_ready.connect(self._bg_homr_ready)
         self.bg.all_done.connect(self._bg_done)
         self.bg.start()
+        try:
+            self.busy().start("bgread", "Lecture en cours", 100)
+        except Exception:  # noqa: BLE001
+            pass
         self._update_overlay()
         self._bg_status()
         self._mark_pages()
@@ -3476,7 +4264,16 @@ class MainWindow(QMainWindow):
     def stop_background_read(self):
         if self.bg is not None:
             self.bg.cancel = True
-            self.statusBar().showMessage("Arrêt de la reconnaissance…", 4000)
+            self._open_names_gate()
+            self._refresh_page_states()
+            self._update_overlay()
+            self.statusBar().showMessage("Arrêt de la lecture…")
+
+    def _open_names_gate(self):
+        """Reading stopped: it no longer waits for the names of the other pages."""
+        gate = self.project.__dict__.pop("_names_gate", None)
+        if gate is not None:
+            gate.open()
 
     def _bg_locked(self) -> set:
         return self.bg.pending() if self.bg is not None else set()
@@ -3485,6 +4282,8 @@ class MainWindow(QMainWindow):
         if self.bg is None:
             self.statusBar().clearMessage()
             return
+        if self.bg.cancel:
+            return   # ("Arrêt de la lecture…" stays until the end)
         pend = sorted(self._bg_locked())
         cur = ", ".join(str(i + 1) for i in (self.bg.current or [])) or "…"
         self.statusBar().showMessage(f"Reconnaissance en arrière-plan : page(s) {cur} en cours, "
@@ -3498,7 +4297,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, "page_delegate"):
             prog = getattr(self, "_bg_progress_of", {})
             self.page_delegate.set_state({i: prog.get(i, 0.0) for i in cur}, locked - cur)
-        ginf = self._group_info()
+        if self._rows_now() != self.__dict__.get("_rows_sig"):
+            self.refresh_pages()     # (part renamed, started or joined: other rows)
+            return
         for i in range(self.pages_list.count()):
             it = self.pages_list.item(i)
             idx = it.data(Qt.UserRole)
@@ -3518,20 +4319,29 @@ class MainWindow(QMainWindow):
             if it.text() != txt_:
                 it.setText(txt_)
             inf_ = {"read": bool(p.read), "staves": len(p.staves), "dirty": bool(getattr(p, "source_dirty", False)),
-                    "prep": bool(getattr(p, "prep", None)), "prepping": p.index in getattr(self, "_prep_busy", set()),
-                    "group": ginf.get(p.index)}
+                    "prep": bool(getattr(p, "prep", None))}
             if it.data(Qt.UserRole + 2) != inf_:
                 it.setData(Qt.UserRole + 2, inf_)
         self._update_page_stats()
 
     def _bg_batch_started(self, idx):
-        self._bg_started |= set(idx)
         self._update_overlay()
         self._bg_status()
         self._mark_pages()
+        if self.current_page is not None and self.current_page.index in idx:
+            self._structure_follow(idx)   # (its staves can no longer be corrected)
 
     def _bg_page_progress(self, i, f, stage):
         self._bg_progress_of[i] = f
+        if self.current_page is not None and self.current_page.index == i:
+            try:
+                self._reading_badge()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            self.busy().update_job("bgread", int(f * 100), 100, f"Lecture de la page {i + 1}")
+        except Exception:  # noqa: BLE001
+            pass
         if self.current_page is not None and self.current_page.index == i and self.page_overlay.mode == "reading":
             self.page_overlay.detail.setText(f"{int(f * 100)} %" + (f" — {_tr(stage)}" if stage and stage not in
                                                                          ("start", "end") else ""))
@@ -3545,6 +4355,7 @@ class MainWindow(QMainWindow):
     def _bg_batch_ready(self, new_score, idx, warnings):
         try:
             self.editor._snapshot("Lecture de la page " + ", ".join(str(i + 1) for i in idx))
+            self._bg_steps.append(self.editor.undo_stack[-1])
             self.project.merge_batch(new_score, idx)
             self._bg_merged |= set(idx)
             self._bg_warnings += list(warnings or [])
@@ -3570,6 +4381,8 @@ class MainWindow(QMainWindow):
         from .background_read import READ_SHARE
         for i in idx:
             self._bg_progress_of[i] = max(self._bg_progress_of.get(i, 0.0), READ_SHARE)
+        if self._read_dialog() is not None:
+            self._structure_follow(idx)   # (measures shifted, instruments added)
         self._update_title()
         self._bg_status()
 
@@ -3577,19 +4390,32 @@ class MainWindow(QMainWindow):
         try:
             # comparison with the parts: once, at the end of the recognition (at each batch, it occupied the
             # interface and slowed down the reading of the following batches)
-            later = self.bg is not None and bool(set(self.bg.pending()) - set(idx)) \
-                and not _os_env_flag("PS_MERGEEACH")
+            later = self.bg is not None and bool(set(self.bg.pending()) - set(idx))
+            ed = self.editor
+            if ed.undo_stack and not any(e is ed.undo_stack[-1] for e in self._bg_steps):
+                # changes made since the pages were inserted: undoing them must not undo this check
+                ed._snapshot("Vérification de la page " + ", ".join(str(i + 1) for i in idx))
+                self._bg_steps.append(ed.undo_stack[-1])
+            ed.redo_stack.clear()
             self.project.apply_homr(checked, idx, merge_parts=not later)
+            self._bg_checked |= set(idx)
             self._parts_merge_pending = self.__dict__.get("_parts_merge_pending", False) or later
         except Exception:  # noqa: BLE001
             self._bg_warnings.append("Vérification non reprise : " + traceback.format_exc()[-300:])
         finally:
             if self.bg is not None:
+                self.bg.release(idx)   # (these pages can be changed)
                 self.bg.merged()
         self._take_read_copy([self.project.pages[i] for i in idx if 0 <= i < len(self.project.pages)])
         self._restore_kept_systems(idx)   # systems corrected by hand: the unchanged ones keep their corrections
+        try:
+            from .reading_guard import apply_follow
+            apply_follow(self, set(idx))   # changes of instruments made meanwhile on the previous pages
+        except Exception:  # noqa: BLE001 — the pages stay as they were read
+            traceback.print_exc()
         self._post_parts_report()
         self.refresh()
+        self._structure_follow(idx)
         self._update_overlay()
         self._mark_pages()
         self._bg_status()
@@ -3608,21 +4434,38 @@ class MainWindow(QMainWindow):
             bg.wait()
         cancelled = bool(getattr(bg, "cancel", False))
         self.bg = None
+        self.project.score.ui_state.pop("follow_later", None)
+        if self._read_dialog() is not None and getattr(self, "mode", "") == "structure":
+            self._leave_panel()   # changes waiting in the instruments panel: applied before what follows
+        try:
+            self.busy().stop("bgread")
+        except Exception:  # noqa: BLE001
+            pass
         if getattr(self, "_keep_systems", None):
             # (check of the measures not done) systems corrected by hand: restored now
             self._restore_kept_systems([i for i in list(self._keep_systems) if 0 <= i < len(self.project.pages)]
                                        if not cancelled else [])
             self._keep_systems = {}
-        from . import time_recheck
+        from . import names
+        try:
+            names.after_reading(self)   # names answered during the reading
+        except Exception:  # noqa: BLE001 — the pages stay as they were read
+            traceback.print_exc()
+        from . import reading_guard, time_recheck
         time_recheck.after_reading(self)   # time signature changed during the reading
+        reading_guard.run_deferred(self)   # instruments renamed, merged, moved or deleted during the reading
         if hasattr(self, "mode_bar"):
             QTimer.singleShot(0, self.update_modes)
             if self.mode == "structure":
-                QTimer.singleShot(0, self._enter_structure)
-        # pages read but not inserted (stop): "unread" again
-        for i in getattr(self, "_bg_started", set()) - getattr(self, "_bg_merged", set()):
+                QTimer.singleShot(0, lambda: self._structure_follow(leave=True))
+        QTimer.singleShot(0, self._drop_no_music)   # pages added during the reading
+        unchecked = sorted(set(getattr(self, "_bg_merged", ())) - set(getattr(self, "_bg_checked", ()))) \
+            if cancelled else []
+        for i in unchecked:   # inserted, but their measures were not checked: to be read again
             if 0 <= i < len(self.project.pages):
-                self.project.pages[i].read = False
+                self.project.pages[i].reread = {"unchecked": True}
+        # pages not inserted (stop, failure): as they were before the reading
+        self._give_back_read_state(getattr(self, "_bg_merged", set()))
         if hasattr(self, "page_delegate"):
             self.page_delegate.set_state({}, set())
         if getattr(self, "_close_after_task", False):
@@ -3650,25 +4493,67 @@ class MainWindow(QMainWindow):
                 self._log_read_run()
             except Exception:  # noqa: BLE001
                 pass
-        n = len(self.issues)
-        if cancelled:
-            msg = "Reconnaissance arrêtée."
-        else:
-            msg = (f"Reconnaissance terminée. {n} mesure(s) au rythme incorrect à vérifier." if n
-                   else "Reconnaissance terminée.")
         smsg = self.__dict__.pop("_systems_msg", None)
-        msg = smsg if smsg and not cancelled else msg   # systems corrected by hand: what was kept
-        self.statusBar().showMessage(msg, 8000)
-        self.notify("Reconnaissance", msg)
-        if not cancelled and not error and hasattr(self, "structure_pane"):
-            QTimer.singleShot(0, self._read_summary)
-        if self.issues and getattr(self, "mode", "edition") == "edition":
-            (self.timing_dock.show() if getattr(self, 'issues_popup', None) is None or getattr(self, '_issues_detached', False) else None)
+        if cancelled or error:
+            msg = "Lecture arrêtée." if cancelled else "La reconnaissance a échoué."
+            if unchecked:
+                msg = f"Lecture arrêtée. {len(unchecked)} page(s) lue(s) sans la vérification des mesures : à relire."
+            self.statusBar().showMessage(msg, 8000)
+            self.notify("Reconnaissance", msg)
+        else:
+            if hasattr(self, "structure_pane"):
+                self.structure_pane.notice.hide()   # (instruments added, staves detected: settled by the reading)
+            pr_ = self.project
+            QTimer.singleShot(0, lambda: self.project is pr_ and self._read_summary(smsg))
+        if self.issues and self._issues_detached and getattr(self, "mode", "edition") == "edition":
+            self.timing_dock.show()
         if not cancelled:
             ws = list(dict.fromkeys(list(getattr(self, "_bg_warnings", [])) + list(warnings or [])))
             QTimer.singleShot(600, lambda: self._after_read(ws, bool(error)))
 
+    def _reading_badge(self):
+        """Page being read shown on the original image (Recognition mode, systems): spinner and progress at
+        the top of the image (the score overlay does not cover that view)."""
+        vp = None
+        try:
+            L = getattr(getattr(getattr(self, "structure_pane", None), "dialog", None), "systems_layer", None)
+            vw = getattr(L, "viewer", None) if L is not None else None
+            vp = vw.view.viewport() if vw is not None and vw.view.isVisible() else None
+        except (RuntimeError, AttributeError):
+            vp = None
+        old = getattr(self, "_read_badge", None)
+        try:
+            if old is not None and (vp is None or old.parentWidget() is not vp):
+                old.done()
+                if vp is not None:
+                    old.deleteLater()
+                    self._read_badge = old = None
+        except RuntimeError:
+            self._read_badge = old = None
+        page = self.current_page
+        reading = self.bg is not None and page is not None and page.index in (self.bg.current or [])
+        queued = self.bg is not None and page is not None and not reading and page.index in self._bg_locked()
+        if vp is None or not (reading or queued):
+            if old is not None:
+                try:
+                    old.done()
+                except RuntimeError:
+                    self._read_badge = None
+            return
+        if old is None:
+            from .busy import ReadingBadge
+            old = self._read_badge = ReadingBadge(vp)
+        if reading:
+            f = getattr(self, "_bg_progress_of", {}).get(page.index, 0.0)
+            old.set_state(f"Lecture de la page {page.index + 1}…  {int(f * 100)} %", f)
+        else:
+            old.set_state(f"Page {page.index + 1} en attente de lecture…", None)
+
     def _update_overlay(self):
+        try:
+            self._reading_badge()
+        except Exception:  # noqa: BLE001 — an indicator never blocks
+            traceback.print_exc()
         ov = getattr(self, "page_overlay", None)
         if ov is None:
             return
@@ -3680,6 +4565,8 @@ class MainWindow(QMainWindow):
         if page.index in locked:
             mode = "reading" if self.bg is not None and page.index in (self.bg.current or []) else "queued"
             ov.set_mode(mode, page.index + 1)
+            if self.bg is not None and self.bg.cancel:
+                ov.set_stopping()
         elif not page.read:
             ov.set_mode("unread", page.index + 1)
         else:
@@ -3687,15 +4574,16 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, obj, ev):  # noqa: N802
         from PySide6.QtCore import QEvent
+        if obj is self.__dict__.get("timing_dock") and ev.type() == QEvent.Close and self._issues_detached:
+            QTimer.singleShot(0, self.attach_issues)
+            return False
         if obj is getattr(self, "pages_list", None) and ev.type() == QEvent.ShortcutOverride \
-                and ev.key() in (Qt.Key_Delete, Qt.Key_Backspace) and not ev.modifiers() \
-                and not os.environ.get("PS_NODELKEY"):
-            ev.accept()   # (Delete for the Pages panel, not for a window shortcut)
+                and ev.key() in (Qt.Key_Delete, Qt.Key_Backspace) and not ev.modifiers():
+            ev.accept()   # (Delete for the Score panel, not for a window shortcut)
             return True
         if obj is getattr(self, "pages_list", None) and ev.type() == QEvent.KeyPress \
-                and ev.key() in (Qt.Key_Delete, Qt.Key_Backspace) and not ev.modifiers() \
-                and not os.environ.get("PS_NODELKEY"):
-            # Pages panel: Delete deletes the selected pages (with confirmation)
+                and ev.key() in (Qt.Key_Delete, Qt.Key_Backspace) and not ev.modifiers():
+            # Score panel: Delete deletes the selected pages (with confirmation)
             sel = self._selected_pages()
             if sel:
                 self._delete_pages(sel)
@@ -3714,50 +4602,6 @@ class MainWindow(QMainWindow):
             return True
         return False
 
-    def _read_progress(self, a, b, msg):
-        self.progress.setMaximum(b)
-        self.progress.setValue(a)
-        self.progress.setLabelText(msg)
-
-    def _read_done(self, warnings, error):
-        self.progress.finish()
-        self.worker.wait()
-        if getattr(self, "_close_after_task", False):
-            self.worker = None
-            return
-        cancelled = bool(getattr(self.worker, "cancel", False))
-        self.worker = None
-        if getattr(self, "_keep_systems", None):
-            self._restore_kept_systems(list(self._keep_systems) if not cancelled else [])
-            self._keep_systems = {}
-        from . import time_recheck
-        time_recheck.after_reading(self)
-        if error:
-            QMessageBox.critical(self, "Reconnaissance", "La reconnaissance a échoué :\n\n" + error[-1500:])
-        self._post_parts_report()
-        self.refresh_pages()
-        self.refresh()
-        if not error and not cancelled:
-            try:
-                from .. import stats
-                from ..omr import restore as R
-                stats.record(self.project.score, self.issues, time.time() - getattr(self, "_read_t0", time.time()),
-                             R.mode())
-                self._log_read_run()
-            except Exception:  # noqa: BLE001 — statistics must never hinder reading
-                pass
-        self._update_title()
-        n = len(self.issues)
-        msg = f"Reconnaissance terminée. {n} mesure(s) au rythme incorrect à vérifier." if n else "Reconnaissance terminée."
-        self.statusBar().showMessage(msg, 8000)
-        if self.issues and getattr(self, "mode", "edition") == "edition":
-            (self.timing_dock.show() if getattr(self, 'issues_popup', None) is None or getattr(self, '_issues_detached', False) else None)
-        # dialog windows wait for the end of the score rendering: a modal loop opened while Chromium draws a
-        # large page caused crashes (access violation in QtWebEngine); the bottom area was engraved while the
-        # progress window was open (wrong width): it is re-engraved once the window is closed
-        QTimer.singleShot(400, self._rerender_later)
-        QTimer.singleShot(1200, lambda: self._after_read(list(warnings or []), bool(error)))
-
     def export_training(self):
         """Sets aside the corrected score (images + correction) to train the network."""
         from .. import training_export as TE
@@ -3771,7 +4615,7 @@ class MainWindow(QMainWindow):
         if bad:
             txt += f"\n\n{bad} mesure(s) au rythme encore incorrect : elles seront ignorées."
         txt += f"\n\nDossier : {TE.training_dir()}"
-        if QMessageBox.question(self, "Exporter pour l'entraînement", txt + "\n\nContinuer ?") != QMessageBox.Yes:
+        if ask(self, "Exporter pour l'entraînement", txt + "\n\nContinuer ?", yes="Exporter", no="Annuler") != QMessageBox.Yes:
             return
         try:
             path = TE.export(self.project)
@@ -3825,24 +4669,19 @@ class MainWindow(QMainWindow):
             self.refresh()
             self._update_title()
 
-    def _read_summary(self):
-        """End of reading: summary in a banner of Recognition mode (no window)."""
+    def _read_summary(self, kept=None):
+        """End of reading: one bubble that fades away (no banner, the Score panel keeps the numbers and leads to
+        what is left). kept: systems corrected by hand, what was kept of the page."""
+        from ..i18n import tr as _tr
         pr = self.project
         n_read = sum(1 for p in pr.pages if p.read)
-        n_err = len(getattr(self, "all_issues", None) or self.issues or [])
-        doubts = self._checks_structure()
-        n_d = sum(1 for t, _ in doubts if "confirmer" in t)
-        err_txt = ("aucune mesure à vérifier" if n_err == 0 else
-                   "1 mesure à vérifier" if n_err == 1 else f"{n_err} mesures à vérifier")
-        txt = (f"Lecture terminée : {n_read} page{'s' if n_read > 1 else ''} "
-               f"lue{'s' if n_read > 1 else ''}, {err_txt}"
-               + (f", {n_d} système(s) aux instruments à confirmer" if n_d else "") + ".")
-        btns = []
-        if n_d:
-            btns.append(("Vérifier les systèmes douteux", lambda: (self.set_mode("structure"),
-                                                                   self.structure_pane.checks.step(1))))
-        btns.append(("Passer aux corrections ▸", lambda: self.set_mode("edition")))
-        self.structure_pane.notice.show_notice(txt, btns)
+        n_err = len({(i.part_index, i.measure_index) for i in self._counted_issues()})
+        n_d = sum(len(getattr(p, "uncertain_systems", None) or []) for p in pr.pages)
+        txt = kept or (_tr(f"Lecture terminée : {n_read} page(s) lue(s)") + ", "
+                       + (_tr(f"{n_err} erreur(s)") if n_err else _tr("aucune erreur"))
+                       + (_tr(f", {n_d} système(s) aux instruments à vérifier") if n_d else "") + ".")
+        self.statusBar().showMessage(txt, 12000)
+        self.notify("Reconnaissance", txt)
 
     def _confirm_start(self, force=False):
         """After recognition: initial time signature to confirm if it was not read, and pickup to
@@ -3888,7 +4727,7 @@ class MainWindow(QMainWindow):
     # ============================================================ pages
     def _thumb_icon(self, path):
         pm = QPixmap(path)
-        return QIcon(pm.scaled(110, 150, Qt.KeepAspectRatio, Qt.SmoothTransformation)) if not pm.isNull() \
+        return QIcon(pm.scaled(150, 200, Qt.KeepAspectRatio, Qt.SmoothTransformation)) if not pm.isNull() \
             else QIcon()
 
     def _fill_thumbnails(self):
@@ -3919,25 +4758,37 @@ class MainWindow(QMainWindow):
             self._detected_layout = None   # pages changed: type and staves to detect again
         # panel selection kept (a thumbnail prepared in the background redoes the list: the selection of
         # several pages disappeared before acting on it)
-        keep_sel = not _os_env_flag("PS_NOKEEPPAGESEL")
         sel_idx, cur_idx, scroll = set(), None, 0
-        if keep_sel:
-            sel_idx = {it.data(Qt.UserRole) for it in self.pages_list.selectedItems()}
-            ci = self.pages_list.currentItem()
-            cur_idx = ci.data(Qt.UserRole) if ci is not None else None
-            scroll = self.pages_list.verticalScrollBar().value()
-        self.pages_list.blockSignals(bool(keep_sel and sel_idx))
+        sel_idx = {it.data(Qt.UserRole) for it in self.pages_list.selectedItems()}
+        ci = self.pages_list.currentItem()
+        cur_idx = ci.data(Qt.UserRole) if ci is not None else None
+        scroll = self.pages_list.verticalScrollBar().value()
+        self.pages_list.blockSignals(bool(sel_idx))
         self.pages_list.clear()
         queue = []
-        sc = getattr(self.project, "score", None)
-        unsure = {pg.index: list(getattr(pg, "uncertain_systems", []) or [])
-                  for pg in (sc.pages if sc is not None else [])}
-        ginf = self._group_info()
-        for k, p in enumerate(self.project.pages):
+        sig_ = self._rows_now()
+        new_rows, self._rows_sig = sig_ != self.__dict__.get("_rows_sig"), sig_
+        from .page_list import panel_rows
+        k = -1
+        for what, p in panel_rows(self.project):
+            if what == "row":
+                it = QListWidgetItem()
+                it.setFlags(Qt.ItemIsEnabled)      # (neither selected nor dragged)
+                it.setData(Qt.UserRole, -1)
+                it.setData(self.page_delegate.KIND, p)
+                it.setText(_tr(p.get("name", "")))
+                if p["kind"] == "ignored_page":
+                    pg_ = next(q for q in self.project.score.set_aside if q.image_file == p["file"])
+                    it.setIcon(self._thumb_icon(self.project.thumbnail_path(pg_)))
+                    it.setText(_tr(f"Page {p['number']} du fichier d'origine"))
+                it.setToolTip(it.text())
+                self.pages_list.addItem(it)
+                continue
+            k += 1
             if progress is not None:
                 progress(k)
             cached = self.project.cached_thumbnail(p)
-            if cached is None and not _os_env_flag("PS_SYNCTHUMBS"):
+            if cached is None:
                 icon = QIcon()
                 queue.append(p.index)
             else:
@@ -3947,21 +4798,9 @@ class MainWindow(QMainWindow):
             it.setData(Qt.UserRole, p.index)
             it.setData(Qt.UserRole + 2, {"read": bool(p.read), "staves": len(p.staves),
                                          "dirty": bool(getattr(p, "source_dirty", False)),
-                                         "prep": bool(getattr(p, "prep", None)),
-                                         "prepping": p.index in getattr(self, "_prep_busy", set()),
-                                         "group": ginf.get(p.index)})
-            tip = p.message or ""
-            unc = unsure.get(p.index)
-            if unc:
-                it.setData(Qt.UserRole + 1, len(unc))
-                tip = (tip + "\n" if tip else "") + (
-                    "Attribution des portées aux instruments incertaine (système "
-                    + ", ".join(str(x + 1) for x in unc)
-                    + ") : vérifier les noms, clic droit sur le nom ▸ Réaffecter la portée.")
-            if tip:
-                it.setToolTip(tip)
+                                         "prep": bool(getattr(p, "prep", None))})
             self.pages_list.addItem(it)
-        if keep_sel and (sel_idx or cur_idx is not None):
+        if (sel_idx or cur_idx is not None):
             sm = self.pages_list.selectionModel()
             for k in range(self.pages_list.count()):
                 it = self.pages_list.item(k)
@@ -3976,6 +4815,9 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self._pages_selection_changed)
         self._thumb_queue = queue
         self._apply_page_visibility()
+        if new_rows:
+            self._revealed = None
+            self._reveal_page(self.current_page if self.current_page in self.project.pages else None)
         if queue:
             QTimer.singleShot(50, self._fill_thumbnails)
         if getattr(self, "bg", None) is not None:
@@ -3985,8 +4827,66 @@ class MainWindow(QMainWindow):
         if getattr(self, "mode", "") == "source":
             self.source_pane.refresh()
 
+    def _counted_issues(self) -> list:
+        """Errors counted in the state of the pages: the types chosen in the Preferences. The temporary
+        filter of the list of errors changes nothing here."""
+        al = getattr(self, "all_issues", None) or []
+        try:
+            off = self._kinds_off()
+            return [i for i in al if self._issue_kind(i) not in off]
+        except Exception:  # noqa: BLE001
+            return list(al)
+
+    def page_states(self) -> dict:
+        """State of each page of the project (page_state)."""
+        from ..page_state import project_states
+        stats = self.__dict__.get("_page_stats") or {}
+        cur = set(self.bg.current) if self.bg is not None else set()
+        return project_states(self.project, {i: b for i, (_m, b) in stats.items()}, reading=cur,
+                              queued=self._bg_locked() - cur, analysis=self.__dict__.get("_prep_busy") or ())
+
+    def page_states_later(self):
+        """Something changed on a page: its state is shown again once the current operation is over (one
+        refresh for several calls)."""
+        if self.__dict__.get("_states_timer") is None:
+            self._states_timer = QTimer(self)
+            self._states_timer.setSingleShot(True)
+            self._states_timer.timeout.connect(self._refresh_page_states)
+        self._states_timer.start(0)
+
+    def show_state(self, key: str):
+        """Export mode, "See": first page in this state, in the mode where it is dealt with."""
+        from ..page_state import WHERE, next_page
+        i = next_page(self.page_states(), -1, (key,))
+        if i is not None:
+            self.set_mode(WHERE[key][0], force=True)
+            self.show_page(self.project.pages[i])
+
+    def open_state(self, key: str, i: int):
+        """Click on a badge: page i, in the mode where this state is dealt with."""
+        from ..page_state import WHERE
+        if not 0 <= i < len(self.project.pages):
+            return
+        page, mode = self.project.pages[i], WHERE[key][0]
+        if self.mode != mode:
+            self.set_mode(mode)
+            if self.mode != mode:
+                return   # (the user stayed in the mode: a change waiting there)
+        self.show_page(page)
+
+    def _badge_tip(self, i: int, key: str) -> str:
+        """Tooltip of a badge: what it says, where a click leads, why."""
+        from ..page_state import LABELS, WHERE
+        do = {"source": f"ouvrir la page {i + 1} en mode Source",
+              "structure": f"ouvrir la page {i + 1} en mode Reconnaissance",
+              "edition": f"ouvrir la page {i + 1} en mode Corrections"}[WHERE[key][0]]
+        st = self.page_delegate.states.get(i)
+        why = [] if st is None else st.reasons if st.key == key else \
+            next((w for k, _n, w in st.more if k == key), ())
+        return "\n".join([f"{_tr(LABELS[key])} : {_tr(do)}"] + ["• " + _tr(r) for r in why])
+
     def _update_page_stats(self):
-        """Thumbnails: number of measures and of wrong measures (all types) per page."""
+        """Score panel: measures and reported measures per page, state of each page."""
         if not hasattr(self, "page_delegate"):
             return
         sc = getattr(self.project, "score", None)
@@ -3998,7 +4898,7 @@ class MainWindow(QMainWindow):
                     if m.bbox is not None:
                         m_, b_ = stats.get(m.bbox.page, (0, 0))
                         stats[m.bbox.page] = (m_ + 1, b_)
-            for pi, mi in {(i.part_index, i.measure_index) for i in (getattr(self, "all_issues", None) or [])}:
+            for pi, mi in {(i.part_index, i.measure_index) for i in self._counted_issues()}:
                 if 0 <= pi < len(sc.parts) and 0 <= mi < len(sc.parts[pi].measures):
                     bb = sc.parts[pi].measures[mi].bbox
                     if bb is not None:
@@ -4014,79 +4914,166 @@ class MainWindow(QMainWindow):
                 if pg is not None:
                     m_, b_ = stats.get(pg, (0, 0))
                     stats[pg] = (m_ + 1, b_)
-            bad = {(i.part_index, i.measure_index) for i in (getattr(self, "all_issues", None) or [])}
+            bad = {(i.part_index, i.measure_index) for i in self._counted_issues()}
             for _, mi in bad:
                 pg = page_of[mi] if 0 <= mi < len(page_of) else None
                 if pg is not None:
                     m_, b_ = stats.get(pg, (0, 0))
                     stats[pg] = (m_, b_ + 1)
-        self.page_delegate.set_stats(stats)
+        self._page_stats = stats
+        self._refresh_page_states()
+
+    def _refresh_page_states(self):
+        """Score panel: state of each page (badges, summary, tooltips), from the last count of the errors."""
+        stats = self.__dict__.get("_page_stats") or {}
+        states = self.page_states()
+        self.page_delegate.set_states(states)
+        parts = {p.index for p in self.project.part_pages()}
+        self.pages_summary.set_states(states, parts)
+        self.pages_summary.set_aside(len(self.project.score.set_aside) if self.mode == "source" else 0)
+        if self.mode == "export":
+            self.export_pane.refresh_todo()
+        cur_ = len(self.bg.current or []) if self.bg is not None else None
+        self.pages_summary.set_reading(cur_, max(0, len(self._bg_locked()) - (cur_ or 0)),
+                                       bool(self.bg is not None and self.bg.cancel))
+        self._refresh_card(states)
+        if getattr(self, "blue", None) is not None:
+            self.blue.refresh(states)
+        card = getattr(self.structure_pane.dialog, "state_card", None) if self.mode == "structure" else None
+        if card is not None:
+            card.set_state(self.page_delegate, states.get(self.current_page.index) if self.current_page is not None
+                           else None)
         # summary of each page in the tooltip
         pages = list(self.project.pages)
         for k in range(self.pages_list.count()):
             it = self.pages_list.item(k)
             i = it.data(Qt.UserRole)
             if isinstance(i, int) and 0 <= i < len(pages):
-                tip = self._page_tip(pages[i], stats.get(i))
+                tip = self._page_tip(pages[i], stats.get(i), states.get(i))
                 if it.toolTip() != tip:
                     it.setToolTip(tip)
 
+    def legend_kinds(self) -> set:
+        """Badges and signs seen on the pages listed in the displayed mode."""
+        L, pages, d = self.pages_list, self.project.pages, self.page_delegate
+        out = set()
+        for k in range(L.count()):
+            i = L.item(k).data(Qt.UserRole)
+            if L.isRowHidden(k) or not isinstance(i, int) or not 0 <= i < len(pages):
+                continue
+            key, st = d.state_of(i)
+            out |= {k_ for k_, _n in d._badge_items(key, st)}
+            if st is not None and st.weak and key != "image":
+                out.add("weak")
+            if d.show_prep and (L.item(k).data(Qt.UserRole + 2) or {}).get("prep"):
+                out.add("prep")
+        return out
+
     def _show_legend(self):
-        """Graphical legend of the thumbnails (drawn chips), under the "?" button."""
-        from .pages_panel import show_legend
+        """Graphical legend of the pages (drawn badges), under its button: those of the list of this mode only."""
+        from .pages_panel import LEGEND_ITEMS, show_legend
+        shown = self.legend_kinds()
         try:
-            self._legend_popup = show_legend(self.pages_list.itemDelegate(), getattr(self, "mode", "edition"),
-                                             self.legend_button)
+            self._legend_popup = show_legend(self.pages_list.itemDelegate(), self.legend_button, shown)
         except Exception:  # noqa: BLE001 — fallback: the legend as text
             from PySide6.QtWidgets import QToolTip
             QToolTip.showText(self.legend_button.mapToGlobal(self.legend_button.rect().bottomLeft()),
-                              self.LEGENDS.get(self.mode, ""), self.legend_button)
+                              "\n".join(_tr(t) for k, t in LEGEND_ITEMS if k in shown), self.legend_button)
 
-    def _page_tip(self, p, st=None) -> str:
-        """Summary of a page (thumbnail tooltip)."""
-        lines = [f"Page {p.index + 1} — " + (f"lue, {len(p.staves)} portée(s)" if p.read else "non lue")]
+    def _page_todo(self, state) -> list:
+        """[(state, count, sentence)] of what is left to do on a page, the most urgent first; a page with
+        nothing left: its state alone."""
+        from ..page_state import FIX, LABELS
+        if state is None:
+            return []
+        out = []
+        for key, n, why in [(state.key, state.count, state.reasons), *state.more]:
+            txt = _tr(f"{n} erreur(s)") if key == FIX else _tr(LABELS[key])
+            out.append((key, n, txt + (" : " + ", ".join(_tr(r) for r in why) if why else "")))
+        return out
+
+    def _page_tip(self, p, st=None, state=None) -> str:
+        """Summary of a page (thumbnail tooltip): what is left to do and why, then what was read."""
+        from .. import i18n
+        from ..plurals import plurals
+        lines = [_tr(f"Page {p.index + 1}")] + ["• " + t for _k, _n, t in self._page_todo(state)]
+        # (tooltip of a list item: not a hooked text)
+        return plurals("\n".join(lines + self._page_facts(p, st, state)), i18n.LANG[0])
+
+    def _page_preview(self, i: int):
+        """What the large preview of page i shows (page_list.PagePreview.fill), or None."""
+        if not 0 <= i < len(self.project.pages):
+            return None
+        from .. import i18n
+        from ..plurals import plurals
+        p = self.project.pages[i]
+        state = self.page_delegate.states.get(i)
+        stats = (self.__dict__.get("_page_stats") or {}).get(i)
+        lang = i18n.LANG[0]
+        return (self._preview_pixmap(p), _tr(f"Page {p.index + 1}"),
+                [(k, n, plurals(t, lang)) for k, n, t in self._page_todo(state)],
+                plurals("\n".join(self._page_facts(p, stats, state)), lang))
+
+    def _preview_pixmap(self, page) -> QPixmap:
+        """Image of the page for the preview: a quarter of its size, enough to recognise it (kept for a few
+        pages); its thumbnail if the page is not drawn yet."""
+        path = self.project.page_image_path(page, render=False)
+        try:
+            key = (path, os.path.getmtime(path))
+        except OSError:
+            key = None
+        cache = self.__dict__.setdefault("_previews", {})
+        if key is not None and key not in cache:
+            try:
+                import cv2
+                from ..omr.image import read_bytes
+                g = cv2.imdecode(read_bytes(path), cv2.IMREAD_REDUCED_GRAYSCALE_4)
+                h, w = g.shape[:2]
+                if h >= 400:
+                    from PySide6.QtGui import QImage
+                    while len(cache) >= 12:
+                        cache.pop(next(iter(cache)))
+                    cache[key] = QPixmap.fromImage(QImage(g.tobytes(), w, h, w, QImage.Format_Grayscale8))
+            except Exception:  # noqa: BLE001 — the thumbnail is shown
+                pass
+        pm = cache.get(key)
+        return pm if pm is not None else QPixmap(self.project.thumbnail_path(page))
+
+    def _page_facts(self, p, st=None, state=None) -> list:
+        """What is known of a page, apart from what is left to do."""
+        lines = []
+        if (p.source or "").lower().endswith(".pdf") and p.source_page != p.index:
+            lines.append(_tr(f"Page {p.source_page + 1} du fichier d'origine"))
+        if p.read:
+            txt = f"{len(p.staves)} portée(s) lue(s)"
+            lines.append(_tr(txt))
         if st:
-            m_, b_ = st
-            lines.append(f"{m_} mesure(s)" + (f", {b_} à vérifier" if b_ else ", aucune erreur signalée"))
-        if getattr(p, "source_dirty", False):
-            lines.append("Retouchée après sa lecture : à relire")
-        unc = list(getattr(p, "uncertain_systems", []) or [])
-        if unc:
-            lines.append("Instruments à confirmer (système " + ", ".join(str(x + 1) for x in unc) + ")")
-        if (getattr(p, "quality", "") or "") == "poor":
-            lines.append("Scan de faible qualité")
+            m_, b_ = st    # (the measures to correct are in what is left to do)
+            lines.append(_tr(f"{m_} mesure(s)" if b_ else f"{m_} mesure(s), aucune erreur signalée"))
+        if state is not None and state.weak and state.key != "image":
+            lines.append(_tr("Scan de faible qualité"))
         prep = getattr(p, "prep", None) or {}
         if prep:
             from ..source_prep import describe
             auto_ = set(prep.get("auto", []))
-            lines.append("Image préparée" + (" (automatiquement)" if auto_ else "") + " : " + ", ".join(describe(prep)))
+            lines.append(_tr("Image préparée") + (" " + _tr("(automatiquement)") if auto_ else "") + " : "
+                         + ", ".join(describe(prep)))
         elif getattr(p, "restore_mode", ""):
-            lines.append("Restauration : " + {"always": "toujours", "never": "jamais"}.get(p.restore_mode, p.restore_mode))
+            lines.append(_tr("Restauration : " + {"always": "toujours", "never": "jamais"}.get(p.restore_mode,
+                                                                                              p.restore_mode)))
         if p.message:
-            lines.append(p.message)
-        return "\n".join(lines)
-
-    LEGENDS = {
-        "source": "Miniatures du mode Source :\n✔ vert : page reconnue\n↻ orange : page retouchée après sa lecture "
-                  "(à relire)\n✦ bleu : image préparée (redressée, recadrée, nettoyée…)\n"
-                  "⋯ : préparation automatique en cours",
-        "structure": "Miniatures du mode Reconnaissance :\n? violet : portées ou instruments à confirmer\n"
-                     "fond bleu qui avance : lecture en cours",
-        "edition": "Miniatures du mode Corrections :\n✔ vert : page sans erreur signalée\nnombre orange : mesures "
-                   "à vérifier\n? violet : instruments à confirmer\n↻ orange : page retouchée (à relire)\n"
-                   "horloge : en attente de lecture ; fond bleu : lecture en cours",
-        "export": "Miniatures du mode Export :\n✔ vert : page sans erreur signalée\nnombre orange : mesures à "
-                  "vérifier",
-    }
-
+            lines.append(_tr(p.message))
+        return lines
 
     def _page_clicked(self, item):
         idx = item.data(Qt.UserRole)
+        if idx < 0:
+            return
         mods = QApplication.keyboardModifiers()
         if mods & (Qt.ControlModifier | Qt.ShiftModifier):
             # selection of several pages: the clicked page is displayed without touching the selection
-            if not item.isSelected():
-                return
+            if not item.isSelected() or (self.mode == "source" and self.source_pane.panel.has_held()):
+                return   # (settings being prepared: the pages they will be applied to are being chosen)
         if 0 <= idx < len(self.project.pages):
             self.show_page(self.project.pages[idx])
 
@@ -4096,7 +5083,15 @@ class MainWindow(QMainWindow):
                 if isinstance(it.data(Qt.UserRole), int) and 0 <= it.data(Qt.UserRole) < n_]
 
     def _pages_menu(self, pos):
-        """Right-click on a thumbnail: the page operations of the displayed mode's bar."""
+        """Right-click on a page: the page operations of the displayed mode's bar."""
+        row = self.pages_list.row_data(self.pages_list.itemAt(pos))
+        if row.get("kind") in ("ignored", "ignored_page"):
+            menu = QMenu(self)
+            if row["kind"] == "ignored_page":
+                menu.addAction("Rétablir cette page", lambda: self._restore_aside(row["file"]))
+            menu.addAction("Tout rétablir", lambda: self._restore_aside(""))
+            menu.exec(self.pages_list.mapToGlobal(pos))
+            return
         pages = self._selected_pages()
         if not pages:
             return
@@ -4107,9 +5102,9 @@ class MainWindow(QMainWindow):
         mode = getattr(self, "mode", "")
         if mode == "source":
             rot = menu.addMenu("Pivoter" + sel)
-            rot.addAction("90° à gauche", lambda: self._rotate_pages(pages, 1, ask=False))
-            rot.addAction("90° à droite", lambda: self._rotate_pages(pages, -1, ask=False))
-            rot.addAction("Retourner (180°)", lambda: self._rotate_pages(pages, 2, ask=False))
+            rot.addAction("90° à gauche", lambda: self._rotate_pages(pages, 1))
+            rot.addAction("90° à droite", lambda: self._rotate_pages(pages, -1))
+            rot.addAction("Retourner (180°)", lambda: self._rotate_pages(pages, 2))
             sub = menu.addMenu("Découper" + sel + " (feuille à plusieurs pages)")
             from .source_tools import fill_split_menu
             fill_split_menu(sub, lambda how: self._split_pages(pages, how),
@@ -4129,19 +5124,15 @@ class MainWindow(QMainWindow):
             menu.addSeparator()
             menu.addAction("Supprimer" + sel, lambda: self._delete_pages(pages))
         elif mode == "structure":
-            busy = self.bg is not None
-            a_ = menu.addAction(self.read_label(pages), lambda: self.read_command(pages))
-            a_.setEnabled(not busy)
-            a_ = menu.addAction("Lire à partir de cette page", self.read_from_selected)
-            a_.setEnabled(not busy and one)
+            self.reading.fill(menu)
             if self.project.score.parts and (self.project.score.kind or "") == "score":
                 menu.addSeparator()
                 a_ = menu.addAction("Portées et instruments de cette page",
                                     lambda p_=pages[0]: self.show_page(p_))
-                a_.setEnabled(one and pages[0].read and not busy)
-            a_ = menu.addAction("Systèmes de la page…", lambda p_=pages[0]: self.edit_page_systems(p_))
-            a_.setEnabled(one and not busy)
+                a_.setEnabled(one and pages[0].read and pages[0].index not in self._bg_locked())
         elif mode == "edition":
+            a_ = menu.addAction(self.read_label(pages), lambda: self.read_command(pages, stay=True))
+            a_.setEnabled(self.bg is None)
             a_ = menu.addAction(self.reset_label(pages) + "…", lambda: self.reset_corrections(pages))
             a_.setEnabled(self.bg is None and any(p.read for p in pages))
         else:
@@ -4183,7 +5174,7 @@ class MainWindow(QMainWindow):
             if getattr(p, "role", "") != role:
                 p.role = role
                 if p.read:
-                    p.source_dirty = True
+                    p.source_dirty = p.regrouped = True
             if role and p is min(pages, key=lambda q: q.index) and not any(
                     getattr(q, "role", "") == "part" and q.index < p.index for q in self.project.pages):
                 p.part_start = True
@@ -4206,14 +5197,15 @@ class MainWindow(QMainWindow):
         n = 0
         for p in pages:
             if p.read:
-                p.source_dirty = True
+                p.source_dirty = p.regrouped = True
                 n += 1
         self.project.modified = True
+        self.project.check_groups()
         self.project.arrange_parts()
         self.refresh_pages()
         self.refresh()
         self._update_title()
-        msg = what + (f" — {n} page(s) déjà lue(s) à relire (mode Source : « Relire les pages retouchées »)."
+        msg = what + (f" — {n} page(s) déjà lue(s) à relire (bouton bleu)."
                       if n else ".")
         self.statusBar().showMessage(msg, 8000)
         self._parts_panel_refresh()
@@ -4316,13 +5308,46 @@ class MainWindow(QMainWindow):
         self._update_title()
         self._parts_panel_refresh()
 
-    def detect_parts(self, force: bool = False, only_starts: bool = False):
+    def _parts_after_rotation(self):
+        """Pages turned: the parts were looked for on pages upside down (no name read, wrong starts). They are looked
+        for again, once the last page is turned."""
+        pr = self.project
+        if not (pr.is_parts() or pr.is_score_parts()):
+            return
+        if getattr(self, "_parts_job", None) is not None:
+            self._parts_stale = True   # (search under way on the former images: done again at its end)
+            return
+        t = self.__dict__.get("_parts_timer")
+        if t is None:
+            t = self._parts_timer = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(self._parts_again)
+        t.start(1500)
+
+    def _parts_again(self):
+        """New search of the parts after a rotation; parts corrected by hand or already read: only proposed."""
+        pr = self.project
+        if not pr.pages or not (pr.is_parts() or pr.is_score_parts()):
+            return
+        st = pr.score.ui_state or {}
+        if not st.get("parts_detected"):
+            self.detect_parts()
+        elif self.bg is None and st.get("parts_found") == pr.groups_signature() and not any(p.read for p in pr.pages):
+            self.detect_parts(force=True)
+        else:
+            from ..i18n import tr
+            self.toast.show_message(tr("Pages tournées : les débuts et les noms des parties peuvent être cherchés de "
+                                       "nouveau."), 15000,
+                                    action=(tr("Détecter les parties"), lambda: self.detect_parts(force=True)))
+
+    def detect_parts(self, force: bool = False, only_starts: bool = False, asked: bool = False):
         """Part starts detected in the background ("several parts in sequence" project); force: even
         if groups were already made. Full score + parts: part pages (after the full score) then
         their starts; only_starts: pages of the already known parts (second file)."""
         pr = self.project
         if not (pr.is_parts() or pr.is_score_parts()) or not pr.pages or getattr(self, "_parts_job", None) is not None:
             return
+        again = {"force": force, "only_starts": only_starts, "asked": True}
         if pr.is_score_parts():
             if not force and pr.score.ui_state.get("parts_detected") and not only_starts:
                 return
@@ -4338,16 +5363,16 @@ class MainWindow(QMainWindow):
             else:
                 fut = ex.submit(lambda: pr.detect_score_parts(progress=cb))
             self.busy().start("parts", "Recherche des parties séparées")
-            self._parts_job = (pr, fut, ex)
+            self._parts_job, self._parts_args, self._parts_stale = (pr, fut, ex), again, False
             self.statusBar().showMessage("Recherche des parties séparées…")
             QTimer.singleShot(300, self._parts_poll)
             return
         if not force and (any(getattr(p, "part_start", False) for p in pr.pages[1:])
                           or pr.score.ui_state.get("parts_detected")):
             return
-        if force and any(p.read for p in pr.pages) and QMessageBox.question(
+        if force and not asked and any(p.read for p in pr.pages) and ask(
                 self, "Parties à la suite", "Refaire les groupes de pages ? Les pages déjà lues dont la partie "
-                "change seront à relire.") != QMessageBox.Yes:
+                "change seront à relire.", yes="Refaire les groupes", no="Annuler") != QMessageBox.Yes:
             return
         self.wait_preps()
         from concurrent.futures import ThreadPoolExecutor
@@ -4358,6 +5383,7 @@ class MainWindow(QMainWindow):
         def cb(k, n, prog=prog):
             prog[0], prog[1] = k, n
         self._parts_job = (pr, ex.submit(pr.detect_part_starts, pages, cb), ex)
+        self._parts_args, self._parts_stale = again, False
         self.busy().start("parts", "Recherche des débuts de parties", len(pages))
         self.statusBar().showMessage("Recherche des débuts de parties…")
         QTimer.singleShot(300, self._parts_poll)
@@ -4378,6 +5404,9 @@ class MainWindow(QMainWindow):
         ex.shutdown(wait=False)
         if pr is not self.project:
             return
+        if self.__dict__.pop("_parts_stale", False):
+            self.detect_parts(**self._parts_args)   # pages turned meanwhile
+            return
         try:
             starts = fut.result()
         except Exception as ex_:  # noqa: BLE001
@@ -4395,6 +5424,7 @@ class MainWindow(QMainWindow):
             starts += [(p, old[id(p)][1]) for p in pr.part_pages() if old.get(id(p), (False,))[0] and id(p) not in have]
             starts.sort(key=lambda t: t[0].index)
         pr.set_part_starts(starts)
+        pr.check_groups(pr.__dict__.pop("_unsure_starts", ()))
         pr.score.ui_state["parts_detected"] = True
         changed = [p for p in pr.pages if old.get(id(p)) != (p.part_start, p.part_name)]
         groups = pr.page_groups()
@@ -4407,23 +5437,257 @@ class MainWindow(QMainWindow):
         if changed and any(p.read for p in pool):
             self._regrouped([p for p in pool if p.read], f"{len(groups)} partie(s) détectée(s)")
         else:
+            pr.check_groups()
             pr.arrange_parts()
             self.refresh_pages()
             self.statusBar().showMessage(f"{len(groups)} partie(s) détectée(s) — clic droit sur une miniature ▸ "
                                          "Parties à la suite pour corriger.", 8000)
+        pr.score.ui_state["parts_found"] = pr.groups_signature()
         self._parts_panel_refresh()
 
-    def _group_info(self) -> dict:
-        """Page index → (group no., name, group start); empty outside "parts in sequence"."""
-        pr = self.project
-        if not (pr.is_parts() or pr.is_score_parts()):
-            return {}
-        out = {}
-        for k, (_gid, name, pgs) in enumerate(pr.page_groups()):
-            for j, p in enumerate(pgs):
-                out[p.index] = (k, name, j == 0)
-        return out
+    # ------------------------------------------------ rows of the Score panel
+    def _rows_now(self) -> list:
+        """What the rows of the panel are made of, to know when they have to be made again."""
+        from .page_list import panel_rows
+        return [x.index if what == "page" else sorted((k, str(v)) for k, v in x.items() if k != "open")
+                for what, x in panel_rows(self.project)]
 
+    def _rows_shown(self) -> list:
+        """Same thing, as the list is now (a page may have been dragged)."""
+        L = self.pages_list
+        rows = [(L.row_data(L.item(k)), L.item(k).data(Qt.UserRole)) for k in range(L.count())]
+        return [sorted((k, str(v)) for k, v in r.items() if k != "open") if r else i for r, i in rows]
+
+    def _group_sets(self) -> tuple:
+        """(parts opened in the reduced list, parts folded in the cards)."""
+        return self.__dict__.setdefault("_open_groups", set()), self.__dict__.setdefault("_folded_groups", set())
+
+    def _group_open(self, gid: str) -> bool:
+        opened, folded = self._group_sets()
+        return gid in opened if self.page_delegate.rows else gid not in folded
+
+    def _toggle_group(self, gid: str, on=None):
+        """Click on the row of a part: its pages are shown or folded."""
+        opened, folded = self._group_sets()
+        on = not self._group_open(gid) if on is None else on
+        if self.page_delegate.rows:
+            (opened.add if on else opened.discard)(gid)
+        else:
+            (folded.discard if on else folded.add)(gid)
+        if not on:
+            # (a page that is no longer seen must not be deleted or read with the selection)
+            cur = self.current_page.index if self.current_page is not None else -1
+            pages = next((r["pages"] for r in map(self.pages_list.row_data, map(self.pages_list.item, range(
+                self.pages_list.count()))) if r.get("gid") == gid), [])
+            for k in range(self.pages_list.count()):
+                it = self.pages_list.item(k)
+                if it.isSelected() and it.data(Qt.UserRole) in pages and it.data(Qt.UserRole) != cur:
+                    it.setSelected(False)
+        self._apply_page_visibility()
+
+    def _reveal_page(self, page):
+        """The displayed page can be seen in the panel: its part is opened, the list scrolls to it."""
+        if page is None:
+            return
+        changed = page.image_file != self.__dict__.get("_revealed")
+        self._revealed = page.image_file
+        for k in range(self.pages_list.count()):
+            it = self.pages_list.item(k)
+            row = self.pages_list.row_data(it)
+            if changed and row.get("kind") == "group" and page.index in row["pages"] and not self._group_open(row["gid"]):
+                self._toggle_group(row["gid"], True)
+            elif it.data(Qt.UserRole) == page.index:
+                if changed and not it.isHidden():
+                    self.pages_list.scrollToItem(it)
+                return
+
+    def _open_page_no(self, i: int):
+        if 0 <= i < len(self.project.pages):
+            self.show_page(self.project.pages[i])
+
+    # ------------------------------------------------ Score panel: place, view, card
+    PANEL_WIDTH = {"source": 300, "": 285}    # default width: Source mode, other modes
+    PANEL_KEY = {"source": "pages_width_source", "": "score_panel_width_2"}   # settings (the width of the user)
+
+    def _panel_width(self, kind: str) -> int:
+        """Width of the panel left by the user, otherwise the default one. The width kept before the panel had
+        its Errors tab is widened as the default one was (260 → 285)."""
+        def kept(key):
+            try:
+                return int(self.settings.value(key, 0) or 0)
+            except (TypeError, ValueError):
+                return 0
+        w = kept(self.PANEL_KEY[kind])
+        if not w and not kind and kept("score_panel_width"):
+            w = kept("score_panel_width") + 25
+        return w or self.PANEL_WIDTH[kind]
+
+    # ------------------------------------------------ Score panel: tabs of Corrections mode
+    def _panel_tab(self) -> str:
+        """Displayed tab: "pages" or "errors"; "" : no tabs (other modes, or list in its own window)."""
+        if self.mode != "edition" or self._issues_detached:
+            return ""
+        return "errors" if self.settings.value("panel_tab", "pages") == "errors" else "pages"
+
+    def _apply_panel_tab(self):
+        tab = self._panel_tab()
+        self.pages_title.set_tab(tab)
+        self.panel_stack.setCurrentIndex(1 if tab == "errors" else 0)
+        if tab == "errors":
+            self._mark_issue()
+        elif self.current_page is not None:
+            self._revealed = None
+            QTimer.singleShot(0, lambda: self._reveal_page(self.current_page))
+
+    def show_panel_tab(self, tab: str):
+        """Tab of the panel chosen by the user, found again at the next opening."""
+        self.settings.setValue("panel_tab", tab)
+        self._apply_panel_tab()
+
+    def _panel_on_right(self) -> bool:
+        return self.dockWidgetArea(self.pages_dock) == Qt.RightDockWidgetArea
+
+    def _panel_moved(self):
+        """Panel put at the left or at the right: the menu follows."""
+        if getattr(self, "pages_side_act", None) is not None:
+            self.pages_side_act.setChecked(self._panel_on_right())
+
+    def _panel_dragged(self, floating: bool):
+        """Panel dragged by its title bar: it keeps its width on the other side, and never stays loose
+        (dropped outside the window)."""
+        if floating:
+            self._panel_w, self._panel_side = self.pages_dock.width(), self._panel_on_right()
+            QTimer.singleShot(300, self._panel_dropped)
+        elif getattr(self, "_panel_w", 0):
+            w, self._panel_w = self._panel_w, 0
+            QTimer.singleShot(0, lambda: self.resizeDocks([self.pages_dock], [w], Qt.Horizontal))
+
+    def _panel_dropped(self, still: int = 0):
+        """Dropped out of reach: Qt leaves the panel loose above the window. Put back on its side, once the
+        end of the drag (and its animation) is over."""
+        if not self.pages_dock.isFloating():
+            return
+        still = 0 if QApplication.mouseButtons() & Qt.LeftButton else still + 1
+        if still < 4:
+            QTimer.singleShot(300, lambda: self._panel_dropped(still))
+        else:
+            # in this order: setFloating alone leaves the panel out of the layout
+            self.removeDockWidget(self.pages_dock)
+            self.dock_score_panel(self._panel_side)
+            self.pages_dock.setFloating(False)
+
+    def dock_score_panel(self, right: bool):
+        """Score panel at the right or at the left of the score, with the same width."""
+        w = self.pages_dock.width()
+        self.addDockWidget(Qt.RightDockWidgetArea if right else Qt.LeftDockWidgetArea, self.pages_dock)
+        self.pages_dock.setVisible(self.mode != "home" and not self._pages_hidden)
+        self.resizeDocks([self.pages_dock], [w], Qt.Horizontal)
+        self._panel_moved()
+
+    def show_score_panel(self, on: bool):
+        """Score panel shown or hidden (View menu), in every mode."""
+        self._keep_panel_width()
+        self._pages_hidden = not on
+        self.settings.setValue("pages_hidden", self._pages_hidden)
+        self.pages_act.setChecked(on)
+        self.pages_dock.setVisible(on and self.mode != "home")
+        if on:
+            self._pages_strip(self.mode)
+        else:
+            self.statusBar().showMessage("Volet Partition masqué : menu Affichage pour le retrouver.", 6000)
+        self._refresh_checks()
+
+    def _panel_menu(self, pos):
+        m = QMenu(self)
+        right = self._panel_on_right()
+        m.addAction("Placer le volet à gauche" if right else "Placer le volet à droite",
+                    lambda: self.dock_score_panel(not right))
+        if self.mode == "edition" and not self._issues_detached:
+            m.addAction("Ouvrir la liste des erreurs dans une fenêtre", self.detach_issues)
+        m.addAction("Masquer le volet", lambda: self.show_score_panel(False))
+        m.exec(pos)
+
+    def _apply_pages_view(self, mode: str):
+        """View of the pages chosen for this mode: cards in Source mode, reduced list elsewhere, by default."""
+        if mode == "home":
+            return
+        rows = str(self.settings.value("pages_view_" + mode, "cards" if mode == "source" else "list")) == "list"
+        if rows != self.page_delegate.rows:
+            self.pages_list.set_rows(rows)
+            self._apply_page_visibility()
+        self.pages_title.set_view(rows)
+
+    def _toggle_pages_view(self):
+        self.settings.setValue("pages_view_" + self.mode, "cards" if self.page_delegate.rows else "list")
+        self._apply_pages_view(self.mode)
+        self._revealed = None
+        QTimer.singleShot(0, lambda: self._reveal_page(self.current_page))
+
+    def _refresh_card(self, states=None):
+        """Card of the Score panel: what matters in the displayed mode."""
+        from .. import page_state as PS
+        if not hasattr(self, "pages_summary") or self.mode in ("", "home"):
+            return
+        states = self.page_states() if states is None else states
+        n, right, filt, hidden = 0, None, "", 0
+        off = self._kinds_off()
+        if hasattr(self, "edition_pane"):
+            self.edition_pane.display_b.set_hidden(len(off))
+        if self.mode == "edition":
+            n = len({(i.part_index, i.measure_index) for i in self._shown_issues()})   # measures
+            if any(self._issue_kind(i) in off for i in getattr(self, "all_issues", None) or []):
+                hidden = len(off)
+            total, bad = self.__dict__.get("_issue_numbers", (0, 0))
+            if total:
+                right = int(100 * max(0, total - bad) // total)
+            if self.timing_filter.currentData():
+                filt = self.timing_filter.currentText().split(" (")[0]
+        card = PS.mode_card(self.mode, states, measures=n, right=right, filter_name=filt, hidden=hidden)
+        what = {PS.CONFIRM: "aux portées à vérifier", PS.REREAD: "à relire", PS.IMAGE: "dont l'image est à vérifier",
+                PS.READY: "à lire", PS.FIX: "à corriger"}
+        if card is None or not card.keys:
+            tips = ("", "")
+        elif card.measures:
+            tips = ("Erreur précédente (Maj+F8)", "Erreur suivante (F8)")
+        else:
+            w = what[card.keys[0]] if len(card.keys) == 1 else "à traiter"
+            tips = (f"Page précédente {w} (Maj+F8)", f"Page suivante {w} (F8)")
+        self.pages_summary.set_card(card, tips)
+        self.pages_title.set_errors(n)
+
+    def panel_step(self, d: int):
+        """Arrows of the card, F8 and Shift+F8: next or previous measure to correct, or page counted by the
+        card. In Recognition mode, one system to confirm after the other."""
+        from .. import page_state as PS
+        self._refresh_card()
+        card = self.pages_summary.card_data
+        if card is None or not card.keys or card.measures:
+            if self.mode == "edition":
+                self.goto_issue(d)
+            return
+        states = self.page_states()
+        cur = self.current_page.index if self.current_page is not None else -1
+        if self.mode == "structure" and card.keys == (PS.CONFIRM,):
+            stops = []
+            for i in sorted(states):
+                if states[i].has((PS.CONFIRM,)):
+                    unsure = sorted(int(s) for s in getattr(self.project.pages[i], "uncertain_systems", None) or [])
+                    stops += [(i, s) for s in unsure] or [(i, -1)]
+            at = self.__dict__.get("_confirm_at") or (-1, -1)
+            if at[0] != cur:
+                at = (cur, -2)
+            if stops:
+                more = [x for x in stops if x > at] if d > 0 else [x for x in stops if x < at]
+                i, si = (more[0] if d > 0 else more[-1]) if more else (stops[0] if d > 0 else stops[-1])
+                self._confirm_at = (i, si)
+                if si >= 0:
+                    self._goto_system(self.project.pages[i], si)
+                else:
+                    self.show_page(self.project.pages[i])
+            return
+        i = PS.next_page(states, cur, card.keys, step=d, more=True)
+        if i is not None:
+            self.show_page(self.project.pages[i])
 
     def _move_pages(self, pages, where):
         """Moves the pages: rank (0: at the start), "up", "down", "ask"."""
@@ -4448,9 +5712,22 @@ class MainWindow(QMainWindow):
 
     def _pages_dragged(self):
         """Pages moved by drag and drop in the panel."""
-        order = [self.pages_list.item(k).data(Qt.UserRole) for k in range(self.pages_list.count())]
+        from .page_list import dropped_order
+        shown = []
+        for k in range(self.pages_list.count()):
+            it = self.pages_list.item(k)
+            row = self.pages_list.row_data(it)
+            if row.get("kind") == "group":
+                shown.append((row["gid"],))
+            elif not row:
+                shown.append(it.data(Qt.UserRole))
         allp = list(self.project.pages)
-        if sorted(order) != list(range(len(allp))) or order == list(range(len(allp))):
+        if sorted(i for i in shown if not isinstance(i, tuple)) != list(range(len(allp))):
+            return
+        order = dropped_order(self.project, shown)
+        if order == list(range(len(allp))):
+            if self._rows_shown() != self.__dict__.get("_rows_sig"):
+                QTimer.singleShot(0, self.refresh_pages)   # (dropped where it changes nothing: list as it was)
             return
         if self._page_locked_msg():
             QTimer.singleShot(0, self.refresh_pages)
@@ -4471,8 +5748,9 @@ class MainWindow(QMainWindow):
         self.refresh_pages()
         for k in range(self.pages_list.count()):
             it = self.pages_list.item(k)
-            pg = self.project.pages[it.data(Qt.UserRole)]
-            it.setSelected(any(pg is q for q in keep_selected))
+            if it.data(Qt.UserRole) >= 0:
+                pg = self.project.pages[it.data(Qt.UserRole)]
+                it.setSelected(any(pg is q for q in keep_selected))
         self.refresh()
         if cur is not None:
             self.show_page(cur)
@@ -4504,32 +5782,31 @@ class MainWindow(QMainWindow):
         if x1 - x0 < 0.05 or y1 - y0 < 0.05:
             self.statusBar().showMessage("Cadre trop petit : rognage annulé.", 4000)
             return
-        if page.read and QMessageBox.question(
+        if page.read and ask(   # (its measures are removed at once: said before)
                 self, "Rogner", "Le résultat de lecture de cette page sera supprimé (la page sera relue)"
-                + self._corrected_text([page]) + ". Continuer ? (Ctrl+Z pour revenir en arrière)") != QMessageBox.Yes:
+                + self._corrected_text([page]) + ". Continuer ? (Ctrl+Z pour revenir en arrière)", yes="Rogner", no="Annuler") != QMessageBox.Yes:
             return
         was_read = page.read
         self._page_undo("Rognage de page", [page])
         self.project.crop_page(page, rect)
         if was_read:
-            page.source_dirty = True   # to re-read (question when leaving Source mode)
+            page.source_dirty = True   # to re-read (state of the page)
         self._editor_after_pages()
         self.refresh_pages()
         self.show_page(page)
         self.refresh()
         self._update_title()
-        if was_read and self.mode != "source" and QMessageBox.question(
-                self, "Rogner", "Page rognée. La relire maintenant ?") == QMessageBox.Yes:
-            self.read_pages([page])
 
     def _split_pages(self, pages, how):
+        if not self.leave_settings():
+            return
         if self._page_locked_msg():
             return
         from ..omr.image import detect_multi_up
         import cv2
-        if any(p.read for p in pages) and QMessageBox.question(
+        if any(p.read for p in pages) and ask(
                 self, "Découper", "Le résultat de lecture de ces pages sera supprimé" + self._corrected_text(pages)
-                + ". Continuer ? (Ctrl+Z pour revenir en arrière)") != QMessageBox.Yes:
+                + ". Continuer ? (Ctrl+Z pour revenir en arrière)", yes="Découper", no="Annuler") != QMessageBox.Yes:
             return
         fixed = {2: [(0, 0, .5, 1), (.5, 0, 1, 1)], "h": [(0, 0, 1, .5), (0, .5, 1, 1)],
                  4: [(0, 0, .5, .5), (.5, 0, 1, .5), (0, .5, .5, 1), (.5, .5, 1, 1)]}
@@ -4560,22 +5837,20 @@ class MainWindow(QMainWindow):
         self._update_title()
         self.statusBar().showMessage(f"{done} feuille(s) découpée(s).", 6000)
 
-    def _rotate_pages(self, pages, k, ask=True):
-        if not pages or self._page_locked_msg():
+    def _rotate_pages(self, pages, k):
+        if not self.leave_settings():
             return
-        if not self._warn_corrected(pages, "Pivoter"):
+        if not pages or self._page_locked_msg():
             return
         self._page_undo("Rotation de page(s)", pages)
         for p in pages:
             if p.read:
-                p.source_dirty = True   # to re-read (question when leaving Source mode)
+                p.source_dirty = True   # to re-read (state of the page)
             self.project.rotate_page(p, k)
         self.refresh_pages()
         self.show_page(pages[0])
-        if not ask or not any(p.read for p in pages):
-            return
-        if QMessageBox.question(self, "Pivoter", "Relire les pages pivotées ?") == QMessageBox.Yes:
-            self.read_pages(pages)
+        self._update_title()
+        self._parts_after_rotation()
 
     # ------------------------------------------------ corrections made on a page
     @staticmethod
@@ -4682,10 +5957,10 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, _tr("Réinitialiser"),
                                     _tr("Aucune correction dans les mesures sélectionnées."))
             return
-        if QMessageBox.question(
+        if ask(
                 self, _tr("Réinitialiser les corrections"),
                 _tr(f"Réinitialiser les {len(todo)} mesure(s) corrigée(s) de la sélection ? Elles reviennent à la "
-                    "lecture d'origine (Ctrl+Z pour revenir en arrière).")) != QMessageBox.Yes:
+                    "lecture d'origine (Ctrl+Z pour revenir en arrière)."), yes="Réinitialiser", no="Annuler", danger=True) != QMessageBox.Yes:
             return
         self.editor._snapshot("Réinitialiser les corrections")
         for q, mi, old in todo:
@@ -4722,10 +5997,10 @@ class MainWindow(QMainWindow):
                                     + (" (Pages lues avec une version précédente : leur état d'origine n'est pas "
                                        "connu.)" if no_copy else ""))
             return
-        if QMessageBox.question(
+        if ask(
                 self, "Réinitialiser les corrections",
                 f"{self.reset_label(pages)} ? {n} mesure(s) corrigée(s) reviennent à la lecture d'origine "
-                "(Ctrl+Z pour revenir en arrière).") != QMessageBox.Yes:
+                "(Ctrl+Z pour revenir en arrière).", yes="Réinitialiser", no="Annuler", danger=True) != QMessageBox.Yes:
             return
         sc = self.project.score
         self.editor._snapshot("Réinitialiser les corrections")
@@ -4769,16 +6044,6 @@ class MainWindow(QMainWindow):
         n = self._corrected_count(pages)
         return f" ({n} mesure(s) corrigée(s) seront perdues)" if n else ""
 
-    def _warn_corrected(self, pages, title: str) -> bool:
-        """Before a retouch (Source mode) of an already corrected page: warn right away."""
-        n = self._corrected_count(pages)
-        if not n:
-            return True
-        return QMessageBox.warning(
-            self, title, f"{'Cette page a' if len(pages) == 1 else 'Ces pages ont'} {n} mesure(s) corrigée(s). "
-            "La retouche obligera à relire la page, ce qui remplacera ces corrections (Ctrl+Z pour revenir en "
-            "arrière). Continuer ?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
-
     def _page_files(self, pages) -> list:
         """Image files of a page (image, retouched original, restored image, thumbnail)."""
         pr = self.project
@@ -4816,11 +6081,13 @@ class MainWindow(QMainWindow):
         self.editor.measure_sel = []
 
     def _delete_pages(self, pages):
+        if not self.leave_settings():
+            return
         if self._page_locked_msg():
             return
-        if QMessageBox.question(self, "Supprimer", f"Supprimer {len(pages)} page(s) et les mesures "
+        if ask(self, "Supprimer", f"Supprimer {len(pages)} page(s) et les mesures "
                                 "reconnues correspondantes" + self._corrected_text(pages)
-                                + " ? (Ctrl+Z pour revenir en arrière)") != QMessageBox.Yes:
+                                + " ? (Ctrl+Z pour revenir en arrière)", yes="Supprimer", no="Annuler", danger=True) != QMessageBox.Yes:
             return
         self._page_undo("Suppression de pages", pages)
         for p in sorted(pages, key=lambda p: -p.index):
@@ -4884,11 +6151,11 @@ class MainWindow(QMainWindow):
         (undoable)."""
         pr = self.project
         if not pr.is_score_parts() or not pr.score.aux_parts:
-            QMessageBox.information(self, "Conducteur + parties", "Aucune partie séparée lue : ajoutez les parties "
-                                    "(mode Source ▸ Ouvrir ▸ « Ajouter comme parties séparées ») et lisez-les.")
+            QMessageBox.information(self, "Conducteur amélioré avec des parties", "Aucune partie séparée lue : ajoutez les parties "
+                                    "(mode Source ▸ Ajouter, puis « Ajouter comme parties séparées ») et lisez-les.")
             return
-        if QMessageBox.question(self, "Conducteur + parties", "Comparer de nouveau tout le conducteur aux parties ? "
-                                "Les mesures corrigées à la main peuvent être modifiées (Ctrl+Z pour annuler).") \
+        if ask(self, "Conducteur amélioré avec des parties", "Comparer de nouveau tout le conducteur aux parties ? "
+                                "Les mesures corrigées à la main peuvent être modifiées (Ctrl+Z pour annuler).", yes="Comparer", no="Annuler") \
                 != QMessageBox.Yes:
             return
         self.editor._snapshot("Correction par les parties")
@@ -4900,16 +6167,32 @@ class MainWindow(QMainWindow):
         self._update_title()
 
     def _apply_page_visibility(self):
-        """Full score + parts: the separate part pages are not offered in Corrections and Export modes
-        (they only serve to correct the full score)."""
+        """Rows of the Score panel shown in this mode. Full score + parts: the separate part pages are not
+        offered in Corrections and Export modes (they only serve to correct the full score). The pages of
+        a folded part are hidden; the ignored pages are in Source mode only."""
         if not hasattr(self, "pages_list"):
             return
-        pr = self.project
-        hide = getattr(self, "mode", "") in ("edition", "export") and pr.is_score_parts()
-        for k in range(self.pages_list.count()):
-            i = self.pages_list.item(k).data(Qt.UserRole)
-            page = pr.pages[i] if isinstance(i, int) and 0 <= i < len(pr.pages) else None
-            self.pages_list.setRowHidden(k, bool(hide and page is not None and pr.is_part_page(page)))
+        pr, L = self.project, self.pages_list
+        mode = getattr(self, "mode", "")
+        hide = mode in ("edition", "export") and pr.is_score_parts()
+        folded: set = set()
+        for k in range(L.count()):
+            it = L.item(k)
+            row = L.row_data(it)
+            if row:
+                if row["kind"] == "group":
+                    on = self._group_open(row["gid"])
+                    if not on:
+                        folded.update(row["pages"])
+                    if row["open"] != on:
+                        it.setData(self.page_delegate.KIND, {**row, "open": on})
+                off = hide if row["kind"] in ("group", "caption") else mode != "source"
+            else:
+                i = it.data(Qt.UserRole)
+                page = pr.pages[i] if isinstance(i, int) and 0 <= i < len(pr.pages) else None
+                off = bool(pr.is_part_page(page) if hide and page is not None else i in folded and not hide)
+            if L.isRowHidden(k) != off:
+                L.setRowHidden(k, off)
 
     def _nav_pages(self):
         pr = self.project
@@ -4919,7 +6202,7 @@ class MainWindow(QMainWindow):
 
     def go_page(self, delta: int):
         pre = self._pre_read_dialog()
-        if pre is not None and hasattr(pre, "step_system") and not os.environ.get("PS_OLDBAR"):
+        if pre is not None and hasattr(pre, "step_system"):
             # before reading: from system to system (and from page to page)
             pre.step_system(self, delta)
             return
@@ -4951,12 +6234,7 @@ class MainWindow(QMainWindow):
         if pre is not None:
             # before reading: all pages can be browsed (preview of the detected staves)
             d_ = None
-            if os.environ.get("PS_OLDBAR"):
-                if k == pre._page:
-                    txt = f"Page {k + 1} / {len(pages)} · 1er système (instruments)"
-                elif k >= 0:
-                    txt = f"Page {k + 1} / {len(pages)} · aperçu des portées"
-            elif k >= 0:
+            if k >= 0:
                 all_ = list(self.project.pages)
                 ii = getattr(pre, "_preview", pre._page)   # page displayed in the window
                 if 0 <= ii < len(all_) and all_[ii] in pages:
@@ -4964,8 +6242,6 @@ class MainWindow(QMainWindow):
                 n_ = pre.system_count(self, ii) if hasattr(pre, "system_count") else 0
                 s_ = int(getattr(pre, "_cur_sys", 0) or 0) + 1
                 txt = f"Page {k + 1}/{len(pages)} · syst. {s_}" + (f"/{n_}" if n_ else "")
-                if ii == pre._page and getattr(pre, "_pv_page", None) is None:
-                    txt += " (modèle)"
         if d_ is not None:
             pos = getattr(d_, "pos_lbl", None)
             try:
@@ -4979,16 +6255,17 @@ class MainWindow(QMainWindow):
             if sys_txt:
                 txt = f"Page {k + 1} · {sys_txt}"
                 po = getattr(d_, "page_of", None)
-                if po is not None and hasattr(d_, "systems") and not os.environ.get("PS_OLDBAR"):
+                if po is not None and hasattr(d_, "systems"):
                     # "Page 3/18 · syst. 2/4": system on the page
                     try:
-                        pg_ = po(d_.k)
-                        js = [j for j in range(len(d_.systems)) if po(j) == pg_]
+                        all_ = d_.pages_of_all() if hasattr(d_, "pages_of_all") else \
+                            [po(j) for j in range(len(d_.systems))]
+                        js = [j for j, pg_ in enumerate(all_) if pg_ == all_[d_.k]]
                         txt = f"Page {k + 1}/{len(pages)} · syst. {js.index(d_.k) + 1}/{len(js)}"
                     except Exception:  # noqa: BLE001
                         pass
         if d_ is None and pre is None and k >= 0 and getattr(self, "mode", "") in ("edition", "export") \
-                and not os.environ.get("PS_OLDBAR"):
+               :
             # page of what? part (parts in sequence) or full score (full score + parts)
             pr_ = self.project
             try:
@@ -5007,7 +6284,7 @@ class MainWindow(QMainWindow):
             if d_ is not None:
                 self.prev_page_act.setEnabled(d_.prev_sys.isEnabled())
                 self.next_page_act.setEnabled(d_.next_sys.isEnabled())
-            elif pre is not None and not os.environ.get("PS_OLDBAR"):
+            elif pre is not None:
                 n_ = pre.system_count(self, getattr(pre, "_preview", pre._page)) \
                     if hasattr(pre, "system_count") else 0
                 s_ = int(getattr(pre, "_cur_sys", 0) or 0)
@@ -5017,12 +6294,24 @@ class MainWindow(QMainWindow):
                 self.prev_page_act.setEnabled(k > 0)
                 self.next_page_act.setEnabled(0 <= k < len(pages) - 1)
 
+    def leave_settings(self) -> bool:
+        """Image settings of Source mode not applied yet: applied or dropped before anything else (False: the user
+        stays on them)."""
+        pane = getattr(self, "source_pane", None)
+        return pane is None or getattr(self, "mode", "") != "source" or pane.leave_settings()
+
     def show_page(self, page, keep_view=False):
+        cur = self.current_page
+        if page is not None and cur is not None and page is not cur and page.image_file != cur.image_file \
+                and any(cur is p for p in self.project.pages) and not self.leave_settings():
+            self._select_page_row(cur)
+            return
+        self.page_states_later()
         self.current_page = page
         self._update_page_nav()
         if getattr(self, "mode", "") == "source":
             self.source_pane.refresh()
-        elif getattr(self, "mode", "") == "structure":
+        elif getattr(self, "mode", "") == "structure" and not (keep_view and getattr(self, "_same_content", False)):
             # the mode bar drives the page: panels of the page, systems window opened on the first system of
             # the page
             from .modes import PartPanel, PartsPanel, ReadingPanel
@@ -5031,17 +6320,22 @@ class MainWindow(QMainWindow):
             if pr_.is_score_parts() and self.bg is None and page is not None and \
                     pr_.is_part_page(page) != isinstance(d_, PartsPanel):
                 QTimer.singleShot(0, self._enter_structure)   # full score ↔ separate parts
+            elif self.bg is not None and isinstance(d_, ReadingPanel):
+                QTimer.singleShot(0, self._structure_follow)   # (page already checked: its instruments)
             elif isinstance(d_, (PartPanel, ReadingPanel)):
                 QTimer.singleShot(0, d_.show_current)
             elif self._pre_read_dialog() is not None and page in self.project.pages:
                 k_ = list(self.project.pages).index(page)
                 sp_ = self.structure_pane
                 ov_ = getattr(sp_, "overview", None)
-                if ov_ is not None and ov_.isVisible():
-                    sp_.show_view("page")   # chosen page (thumbnail, bar): displayed with its staves
-                QTimer.singleShot(0, lambda d=d_, k_=k_: d.preview_page(self, k_))
-            elif self.bg is None and self.project.score.parts:
-                QTimer.singleShot(0, self._enter_structure)
+                all_ = ov_ is not None and ov_.isVisible()
+                if not (keep_view and all_):   # (same page shown again after a change of the list: the overview stays)
+                    if all_:
+                        sp_.show_view("page")   # chosen page (thumbnail, bar): displayed with its staves
+                    QTimer.singleShot(0, lambda d=d_, k_=k_: d.preview_page(self, k_))
+            elif self.project.score.parts and (self.bg is None or self._read_dialog() is not None):
+                same_ = keep_view or page is cur
+                QTimer.singleShot(0, self._enter_structure if same_ else lambda: self._enter_structure(keep=False))
         if page is None:
             self.page_view.show_page(None, None, self.project.score)
             self.page_label.setText("  Original")
@@ -5049,17 +6343,7 @@ class MainWindow(QMainWindow):
             return
         bad = frozenset((i.part_index, i.measure_index) for i in self.issues)
         crashlog.breadcrumb(f"affichage de la page {page.index + 1}")
-        rp = self.project.restored_path(page)
-        has_rest = os.path.exists(rp)
-        if hasattr(self, "restored_btn"):
-            self.restored_btn.setVisible(has_rest)
-            self.restored_btn.blockSignals(True)
-            self.restored_btn.setChecked(getattr(self, "restored_act", None) is not None
-                                         and self.restored_act.isChecked() and has_rest)
-            self.restored_btn.blockSignals(False)
-        want = getattr(self, "restored_act", None) is not None and self.restored_act.isChecked()
-        path = rp if (has_rest and want) else self.project.page_image_path(page)
-        self.page_view.show_page(path, page, self.project.score, bad, keep_view)
+        self.page_view.show_page(self._shown_image(page), page, self.project.score, bad, keep_view)
         if hasattr(self, "_zoom_timer"):
             self._zoom_from_page = True   # page change: small staff-space difference ignored
             self._zoom_timer.start()
@@ -5067,17 +6351,82 @@ class MainWindow(QMainWindow):
                                 f"   (Ctrl+molette : zoom, glisser : déplacer, clic : sélectionner)")
         sel_idx = {it.data(Qt.UserRole) for it in self.pages_list.selectedItems()}
         if not (len(sel_idx) > 1 and page.index in sel_idx):   # selection of several pages kept
-            for i in range(self.pages_list.count()):
-                it = self.pages_list.item(i)
-                it.setSelected(it.data(Qt.UserRole) == page.index)
+            self._select_page_row(page)
+        self._reveal_page(page)
         if self.editor.selection:
             self.page_view.select(self.editor.selection)
         # large score (full score): the recognised score follows the displayed page
+        # (hidden in Source and Recognition modes: engraved on arriving in Corrections mode)
         win = self._score_window()
         if (win is not None and win != getattr(self, "_window", None)) or \
                 self._score_parts() != getattr(self, "_parts_shown", None):
-            self._render_score()
+            if self.mode in ("source", "structure"):
+                self._score_late = True
+            else:
+                self._render_score()
         self._update_overlay()
+        if self.overview():
+            self._overview_follow()
+        if self.__dict__.get("_ahead_of") != (page.index, self.mode):     # (not after each edit of the page)
+            self._ahead_of = (page.index, self.mode)
+            self._ahead_later()
+
+    # ------------------------------------------------------------ neighbouring pages prepared
+    def _ahead_later(self):
+        """The pages where the arrows lead are prepared once the user stops for a moment on this one."""
+        t = self.__dict__.get("_ahead_timer")
+        if t is None:
+            t = self._ahead_timer = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(self._prepare_ahead)
+        self._ahead_todo = None
+        t.start(400)
+
+    def _pages_ahead(self) -> list:
+        """Pages where the user can go from the displayed one: next and previous page with an error, then the
+        pages just after and just before."""
+        here = self.current_page.index
+        errors = {self._issue_page(i.part_index, i.measure_index) for i in self._issue_path()}
+        after, before = [k for k in errors if k > here], [k for k in errors if 0 <= k < here]
+        out = [min(after)] if after else []
+        out += [max(before)] if before else []
+        out += [k for k in (here + 1, here - 1) if 0 <= k < len(self.project.pages)]
+        return list(dict.fromkeys(out))[:3]
+
+    def _prepare_ahead(self):
+        """Corrections mode, full score: image and engraving of the next pages, one page at a time."""
+        pr = self.project
+        if self.mode != "edition" or self.bg is not None or self.current_page is None or not pr.score.parts or \
+                pr.is_parts() or self.overview() or self._score_parts() is not None or self._window is None or \
+                self.player.playing:
+            return
+        if self._ahead_todo is None:
+            self._ahead_todo = self._pages_ahead()
+        if not self._ahead_todo:
+            return
+        k = self._ahead_todo.pop(0)
+        self.page_view.ahead(self._shown_image(pr.pages[k]))
+        w = self._page_window(k)
+        if w:
+            self.score_view.ahead(pr.score, w)
+        self._ahead_timer.start(150)
+
+    def _shown_image(self, page) -> str:
+        """Image of the page displayed in Corrections mode: restored one if it exists and is asked for."""
+        rp = self.project.restored_path(page)
+        want = getattr(self, "restored_act", None) is not None and self.restored_act.isChecked()
+        return rp if want and os.path.exists(rp) else self.project.page_image_path(page)
+
+    def _page_window(self, index: int) -> range | None:
+        """Measures of a page of the original; None: none."""
+        idx = {i for p in self.project.score.parts for i, m in enumerate(p.measures)
+               if m.bbox is not None and m.bbox.page == index}
+        return range(min(idx), max(idx) + 1) if idx else None
+
+    def _select_page_row(self, page):
+        for i in range(self.pages_list.count()):
+            it = self.pages_list.item(i)
+            it.setSelected(it.data(Qt.UserRole) == page.index)
 
     # ============================================================ refresh
     LARGE_SCORE = 1500  # beyond this (staves × measures), only the displayed page is engraved
@@ -5104,8 +6453,6 @@ class MainWindow(QMainWindow):
         idx = [k for k, p in enumerate(sc.parts) if getattr(p, "group", "") == gid]
         return idx or None
 
-    PARTS_FULL = 1600     # parts in sequence: engraved entirely up to this number (staves × measures)
-    PARTS_CELLS = 800     # beyond: excerpt of about this number of staves × measures, which follows the scrolling
     REBUILT_FULL = 1500   # rebuilt full score: engraved entirely up to this number (staves × measures)
 
     def _rebuilt_window(self, sc, n):
@@ -5128,12 +6475,101 @@ class MainWindow(QMainWindow):
         start = max(0, min(n - size, c - size // 3))
         return range(start, start + size)
 
+    # ------------------------------------------------ overview of a part
+    OVERVIEW_ZOOM = 36      # (60 %)
+
+    def overview(self) -> bool:
+        """A single part is shown (list of the Corrections bar, W): all its measures, on lines as wide as the
+        view, whatever the page of the original."""
+        return bool(getattr(self, "_view_ids", None)) and bool(self.project.score.parts)
+
+    def _overview_changed(self, before: bool):
+        """The overview has just been opened or closed: it has a zoom of its own, not linked to the original."""
+        now = self.overview()
+        self._overview_page = self._overview_mi = self._overview_size = None
+        if now == before:
+            return
+        if now:
+            self._zoom_outside = self.score_view.zoom
+            z = int(self.settings.value("overview_zoom", self.OVERVIEW_ZOOM))
+            self.score_view.zoom = max(15, min(ZOOM_MAX, z))
+        else:
+            self.score_view.zoom = self.__dict__.pop("_zoom_outside", None) or self.score_view.zoom
+            self._sync_zoom()
+        self.selection_bar.set_zoom(self.score_view.zoom)
+
+    def _zoom_linked(self) -> bool:
+        return self.zoom_link and not self.overview()
+
+    def _box_of_measure(self, pi: int, mi: int):
+        """Place of a measure on the original; a staff that is not printed there: the measure in another part.
+        Parts in sequence: each part has its own pages, a measure added to line it up with the others (rest that is
+        not printed) is shown at the nearest printed measure of the same part, never on the page of another one."""
+        sc = self.project.score
+        if self.project.is_parts():
+            ms = sc.parts[pi].measures
+            return min(((abs(k - mi), k, m.bbox) for k, m in enumerate(ms) if m.bbox is not None),
+                       key=lambda x: x[:2], default=(0, 0, None))[2]
+        for p in [sc.parts[pi]] + sc.parts:
+            if mi < len(p.measures) and p.measures[mi].bbox is not None:
+                return p.measures[mi].bbox
+        return None
+
+    def _selected_cell(self):
+        """(part, measure) of what is selected, whatever it is (note, measure, marking, clef…)."""
+        ed = self.editor
+        try:
+            loc = ed.locate(ed.selection) if ed.selection else None
+        except Exception:  # noqa: BLE001
+            loc = None
+        if loc:
+            return loc[0], loc[1]
+        ms = ed.selected_measures()
+        if ms:
+            return ms[-1]
+        at = ed.selected_attribute()
+        if at:
+            return at[1], at[2]
+        sd = ed.selected_direction()
+        return (sd[0], sd[1]) if sd else None
+
+    def _overview_follow(self):
+        """Another page of the original chosen by the user: the overview goes to its first measure (or to the
+        selection). Nothing moves when the page changed because of a click in the overview."""
+        import time as _t
+        page = self.current_page
+        idx = page.index if page is not None else None
+        if idx is None or idx == getattr(self, "_overview_page", None):
+            return
+        self._overview_page = idx
+        if _t.time() - getattr(self, "_page_prog_scroll", 0) < 0.4:
+            return
+        sc = self.project.score
+        shown = self._score_parts() or range(len(sc.parts))
+        cell = self._selected_cell()
+        mi = cell[1] if cell and cell[0] in shown else None
+        box = self._box_of_measure(cell[0], mi) if mi is not None else None
+        if box is None or box.page != idx:
+            on_page = [i for p in sc.parts for i, m in enumerate(p.measures) if m.bbox is not None and m.bbox.page == idx]
+            if not on_page:
+                return
+            mi = min(on_page)
+        self._overview_mi = mi
+        self.score_view.scroll_to_measure(mi)
+
+    def _keep_overview_place(self):
+        """Other width or other zoom: the lines are cut elsewhere, the measures that were in view stay there."""
+        size = (self.score_view.width(), self.score_view.zoom)
+        old, self._overview_size = getattr(self, "_overview_size", None), size
+        if old is not None and old != size and getattr(self, "_overview_mi", None) is not None:
+            self.score_view.scroll_to_measure(self._overview_mi)
+
     def _score_window(self):
         sc = self.project.score
         if not sc.parts or not sc.parts[0].measures:
             return None
         n = max(len(p.measures) for p in sc.parts)
-        if self.project.is_parts() and not os.environ.get("PS_PARTSWINDOW"):
+        if self.project.is_parts():
             # parts in sequence: continuous engraving from measure 1 to the end (horizontal scrolling);
             # rebuilt full score: all parts, otherwise the part of the displayed page, without the rests added
             # to equalise the lengths
@@ -5148,33 +6584,17 @@ class MainWindow(QMainWindow):
                 last = max(last, j - 1)
             one_part = bool(getattr(self, "_view_ids", None)) and shown is not None
             end = n if ((self.rebuilt_conductor() and not one_part) or last < 0) else last + 1
-            if len(ks) * end <= self.PARTS_FULL or not os.environ.get("PS_NOCHUNKS"):
-                # (large score: engraved in pieces in the background, see ScoreView)
-                return None if end >= n else range(0, end)
-            # large score: an excerpt of measures (engraved in a few seconds) that follows the horizontal
-            # scrolling and the selection
-            size = max(8, min(end, self.PARTS_CELLS // max(1, len(ks))))
-            c = min(max(0, getattr(self, "_rb_anchor", 0)), end - 1)
-            cur = getattr(self, "_window", None)
-            if isinstance(cur, range) and len(cur) == size and cur.start <= c < cur.stop and cur.stop <= end \
-                    and not getattr(self, "_window_recenter", False):
-                return cur
-            # going back (left edge of the excerpt): the visible measure towards the end of the new excerpt
-            back = getattr(self, "_window_back", False)
-            start = max(0, min(end - size, c - (size * 3 // 4 if back else size // 5)))
-            return range(start, start + size)
+            # (large score: engraved in pieces in the background, see ScoreView)
+            return None if end >= n else range(0, end)
+        if self.overview():
+            return None
         if self.rebuilt_conductor():
             return self._rebuilt_window(sc, n)
         # like PhotoScore: only the music of the displayed page is engraved
         page = self.current_page
-        idx = set()
-        if page is not None:
-            for p in sc.parts:
-                for i, m in enumerate(p.measures):
-                    if m.bbox is not None and m.bbox.page == page.index:
-                        idx.add(i)
-        if idx:
-            return range(min(idx), max(idx) + 1)
+        shown = self._page_window(page.index) if page is not None else None
+        if shown is not None:
+            return shown
         if page is not None and any(m.bbox is not None for p in sc.parts for m in p.measures):
             # page without recognised measures (no staff found, not read yet): nothing engraved, instead
             # of the first measures of the piece
@@ -5186,22 +6606,21 @@ class MainWindow(QMainWindow):
         return range(max(0, c - 6), min(n, c + 6))
 
     def _render_continuous(self) -> bool:
-        """Engraving on a single continuous line (parts in sequence); a single chosen part ("Show"
-        list, W): its systems and page breaks as on the original."""
-        one_part = bool(getattr(self, "_view_ids", None)) and self._parts_shown is not None \
-            and not os.environ.get("PS_PARTCONTINUOUS")
-        return self.project.is_parts() and not one_part
+        """Engraving on a single continuous line (parts in sequence), except for the overview of a part."""
+        return self.project.is_parts() and not self.overview()
 
     def _render_score(self):
+        self._score_late = False
         sc = self.project.score
         prev = getattr(self, "_window", None)
         self._window = self._score_window()
         self._parts_shown = self._score_parts()
-        # a single chosen part ("Show" list, W): its systems and page breaks as on the original, instead of
-        # the continuous line of the rebuilt full score
-        self.score_view.render(sc, self._window, self._parts_shown, self._render_continuous())
-        self.score_view.set_bad(self._bad_cells())
+        self.score_view.render(sc, self._window, self._parts_shown, self._render_continuous(),
+                               overview=self.overview())
+        self._show_bad()
         self.score_view.set_selection(self.editor.selection, False)
+        if self.overview():
+            self._keep_overview_place()
         if self._window != prev or getattr(self, "_force_scroll_sync", False):
             self._force_scroll_sync = False
             self._sync_score_scroll()
@@ -5228,17 +6647,29 @@ class MainWindow(QMainWindow):
         if again is not None:
             QTimer.singleShot(0, lambda: self.refresh(rerender=bool(again)))
 
-    def _compute_checks(self, sc, g_=None):
-        from ..model import attributes_memo
-        with attributes_memo():   # read only: clefs / key signatures computed once (no processEvents here)
-            self.issues = bad_timing(sc)
-        self._gauge(g_, 74, "Vérification des altérations et des armures…")
-        try:
-            from .. import score_checks as _SC
-            self.suspects = _SC.suspects(sc)   # (same table, for the duration of the checks)
-        except Exception:  # noqa: BLE001
-            self.suspects = []
+    def _compute_checks(self, sc, g_=None, edited: bool = False):
+        """edited: only the measures changed by the last edits are checked again, when the editor knows them."""
+        columns = self.editor.take_touched()
+        self.issues, self._all_suspects = self._live_checks.run(sc, columns if edited else None)
         self._gauge(g_, 80, "Gravure de la partition…")
+        self._sort_checks(sc)
+
+    def _sort_checks(self, sc):
+        """Errors found, those declared correct set apart; list of the errors."""
+        from ..page_state import is_ok
+        from ..score_checks import split_accepted
+        parts = sc.parts
+        self.suspects, self.ok_issues = [], []   # ok: declared correct (✓), no longer counted nor marked
+        for i in self._all_suspects:
+            if getattr(i, "conflicts", None):   # (accepted one by one, in all their parts at once)
+                left, done = split_accepted(sc, i)
+            else:
+                ok = is_ok(sc, parts[i.part_index].measures[i.measure_index], self._issue_kind(i))
+                left, done = (None, i) if ok else (i, None)
+            if left is not None:
+                self.suspects.append(left)
+            if done is not None:
+                self.ok_issues.append(done)
         self.all_issues = list(self.issues) + list(self.suspects)
         self._fill_issue_list(sc)
         QTimer.singleShot(0, self._refresh_checks)
@@ -5248,8 +6679,8 @@ class MainWindow(QMainWindow):
         change appears without waiting for them."""
         self._checks_pending = False
         try:
-            self._compute_checks(self.project.score)
-            self.score_view.set_bad(self._bad_cells())
+            self._compute_checks(self.project.score, edited=True)
+            self._show_bad()
         except Exception:  # noqa: BLE001
             traceback.print_exc()
 
@@ -5257,14 +6688,22 @@ class MainWindow(QMainWindow):
         sc = self.project.score
         g_ = getattr(self, "_refresh_gauge", None)
         # edit (note, pitch…): the score is engraved first, the checks follow just after
-        fast = bool(getattr(self, "_fast_refresh", False)) and rerender and not os.environ.get("PS_NOFASTREFRESH")
-        if not fast:
+        fast = bool(getattr(self, "_fast_refresh", False)) and rerender
+        # same score drawn again (zoom, window): nothing to check
+        same = bool(getattr(self, "_same_content", False)) and not getattr(self, "_checks_pending", False) \
+            and self._live_checks.current(sc)
+        if not fast and not same:
             self._compute_checks(sc, g_)
-        if rerender:
+        if rerender and self.mode in ("source", "structure"):
+            self._score_late = True   # (hidden: engraved on arriving in Corrections mode)
+        elif rerender:
             prev = getattr(self, "_window", None)
             self._window = self._score_window()
             self._parts_shown = self._score_parts()
-            self.score_view.render(sc, self._window, self._parts_shown, self._render_continuous(), quick=fast)
+            self.score_view.render(sc, self._window, self._parts_shown, self._render_continuous(), quick=fast,
+                                   overview=self.overview())
+            if self.overview():
+                self._keep_overview_place()
             if self._window != prev or getattr(self, "_force_scroll_sync", False):
                 self._force_scroll_sync = False
                 self._sync_score_scroll()  # other page: realign; modification: the view does not move
@@ -5273,7 +6712,7 @@ class MainWindow(QMainWindow):
                 self._checks_pending = True
                 QTimer.singleShot(60, self._deferred_checks)
         else:
-            self.score_view.set_bad(self._bad_cells())
+            self._show_bad()
         try:
             self._sync_view_combo()
         except Exception:  # noqa: BLE001
@@ -5298,18 +6737,31 @@ class MainWindow(QMainWindow):
         win = getattr(self, "_window", None)
         extrait = (f" — affichage des mesures {win.start + 1} à {win.stop} (page de l'original)"
                    if win is not None and len(win) else "")
-        self.keypad.set_summary(f"{len(sc.parts)} portée(s), {n_meas} mesure(s){extrait}")
-        self.keypad.set_zoom(self.score_view.zoom)
+        self.selection_bar.set_summary(f"{len(sc.parts)} portée(s), {n_meas} mesure(s){extrait}")
+        self.selection_bar.set_zoom(self.score_view.zoom)
 
-    KIND_LABELS = {"rhythm": "Rythme", "repeated_accidental": "Altér. répétée", "accidentals": "Altérations",
-                   "monophonic": "Monodique", "key_signature": "Armure", "range": "Tessiture", "length": "Longueur",
-                   "time_signature": "Chiffrage"}
+    def _issue_page(self, pi: int, mi: int) -> int:
+        """Page of a measure: that of its staff, otherwise that of another one (-1: none)."""
+        parts = self.project.score.parts
+        bb = next((q.measures[mi].bbox for q in [parts[pi]] + list(parts)
+                   if mi < len(q.measures) and q.measures[mi].bbox is not None), None)
+        return bb.page if bb is not None else -1
+
+    def _mark_issue(self, scroll: bool = True):
+        """Row of the selected measure lit in the list of the errors, if it is there."""
+        loc = self.editor.current()
+        r = self.timing_list.row_of(loc[0], loc[1]) if loc else -1
+        if r < 0:
+            self.timing_list.setCurrentItem(None)
+            return
+        self.timing_list.setCurrentRow(r)
+        if scroll:
+            self.timing_list.scrollToItem(self.timing_list.item(r), QAbstractItemView.PositionAtCenter)
 
     def _fill_issue_list(self, sc):
-        """Errors area: gauge, filter chips and list (measures corrected since opening kept, greyed
-        out and ticked)."""
+        """Errors tab: filter and list, page by page, in the order of the arrows and of F8. A measure corrected
+        or declared correct leaves the list, which does not move otherwise."""
         multi = len(sc.parts) > 1
-        total = sum(len(p.measures) for p in sc.parts) if multi else (len(sc.parts[0].measures) if sc.parts else 0)
         # wrong measures, all types combined (gauge, corrected)
         rank = {"": 0, "alt": 1, "oth": 2}
         all_cells: dict = {}
@@ -5320,107 +6772,71 @@ class MainWindow(QMainWindow):
             if key not in all_cells or rank[c_] < rank[all_cells[key]]:
                 all_cells[key] = c_
             kinds_of.setdefault(self._issue_kind(i), set()).add(key)
-        skey = (id(sc), total, len(sc.parts))
-        if getattr(self, "_issue_track_key", None) != skey:
-            self._issue_track_key = skey
-            self._issue_base = len(all_cells)
-            self._issue_prev = dict()
-            self._issue_fixed = {}
-        self._issue_base = max(self._issue_base, len(all_cells))
-        for key, info in self._issue_prev.items():
-            if key not in all_cells:
-                self._issue_fixed[key] = info
-        for key in list(self._issue_fixed):
-            if key in all_cells:
-                del self._issue_fixed[key]
-        fixed_n = max(0, self._issue_base - len(all_cells))
+        from ..stats import counted
+        n_counted = counted(sc, all_cells)
+        total = sum(n_counted) if multi else (n_counted[0] if n_counted else 0)   # (silent measures left out)
+        self._issue_numbers = (total, len(all_cells))
         # displayed list (filter)
+        place = self.timing_list.verticalScrollBar().value()
         self.timing_list.clear()
+        from collections import Counter
+
+        from .issues_panel import short_text
         by_measure: dict = {}
-        for iss in [i for i in self.all_issues if self._issue_shown(i)]:
+        for iss in self._shown_issues():
             by_measure.setdefault((iss.part_index, iss.measure_index), []).append(iss)
-        filt = self.timing_filter.currentData() if getattr(self, "timing_filter", None) is not None else ""
-        rows = {k: False for k in by_measure}
-        if not filt:
-            for k in self._issue_fixed:
-                if k[0] < len(sc.parts) and k[1] < len(sc.parts[k[0]].measures):
-                    rows.setdefault(k, True)
-        mode_ = self.timing_sort.currentData() if getattr(self, "timing_sort", None) is not None else "measure"
-        if mode_ == "kind":
-            kinds_order = ["time_signature", "length", "rhythm", "range", "repeated_accidental", "accidentals", "monophonic", "key_signature"]
-            kof = lambda k: (min((kinds_order.index(self._issue_kind(i)) if self._issue_kind(i) in kinds_order  # noqa: E731
-                                  else 99) for i in by_measure[k]) if k in by_measure else 100)
-            order = sorted(rows, key=lambda k: (kof(k), k[1], k[0]))
-        elif mode_ == "part":
-            order = sorted(rows, key=lambda k: (k[0], k[1]))
-        else:
-            order = sorted(rows, key=lambda k: (k[1], k[0]))
-        prev_info = {}
+        page = {k: self._issue_page(*k) for k in by_measure}
+        order = sorted(by_measure, key=lambda k: (page[k], k[1], k[0]))
+        on_page = Counter(page.values())
+        shown_page = -1
         for pi, mi in order:
+            if page[(pi, mi)] != shown_page:
+                shown_page = page[(pi, mi)]
+                head = QListWidgetItem(_tr(f"Page {shown_page + 1}"))
+                head.setFlags(Qt.NoItemFlags)
+                head.setData(Qt.UserRole + 1, {"page": shown_page + 1, "count": on_page[shown_page]})
+                self.timing_list.addItem(head)
             part = sc.parts[pi]
             m = part.measures[mi]
-            pg = f"{_tr('p.')} {m.bbox.page + 1} · " if m.bbox is not None else ""
             lbl_ = (getattr(part, "display_label", "") or "").strip()
             name = lbl_ or _tr((part.abbreviation or part.name) if multi else (part.name or "Mesure"))
-            if rows[(pi, mi)]:
-                old = self._issue_fixed.get((pi, mi), {})
-                data = dict(old, m=m.number, part=name, fixed=True,
-                            desc=pg + _tr("corrigée") + (f" ({old.get('kind', '').lower()})" if old.get("kind") else ""))
-                it = QListWidgetItem(f"{name} · m. {m.number} (corrigée)")
-                it.setToolTip(_tr("Mesure corrigée depuis l'ouverture"))
-                it.setData(Qt.UserRole, (pi, mi, 1))
-            else:
-                lst = by_measure[(pi, mi)]
-                cats = {self._issue_cat(i) for i in lst}
-                cat = "" if "" in cats else ("alt" if "alt" in cats else "oth")
-                k0 = next((self._issue_kind(i) for i in lst if self._issue_cat(i) == cat), "rhythm")
-                desc = lst[0].describe(sc).split("\n")[0]
-                desc = _tr(desc.split(" : ", 1)[-1])
-                desc = desc[:1].upper() + desc[1:]
-                data = {"m": m.number, "part": name, "desc": pg + desc, "fixed": False,
-                        "kind": _tr(self.KIND_LABELS.get(k0, k0.capitalize())),
-                        "color": self.ISSUE_COLORS[cat].name()}
-                it = QListWidgetItem(f"{name} · m. {m.number} · {data['kind']}")
-                it.setToolTip("\n".join(_tr_issue(i.describe(sc)) for i in lst))
-                it.setData(Qt.UserRole, (pi, mi, lst[0].voice))
-                prev_info[(pi, mi)] = {"kind": data["kind"], "color": data["color"]}
+            lst = by_measure[(pi, mi)]
+            cats = {self._issue_cat(i) for i in lst}
+            cat = "" if "" in cats else ("alt" if "alt" in cats else "oth")
+            first = next(i for i in lst if self._issue_cat(i) == cat)
+            data = {"m": m.number, "part": name, "desc": short_text(first), "color": self.ISSUE_COLORS[cat].name()}
+            it = QListWidgetItem(f"{name} · m. {m.number} · {data['desc']}")
+            it.setToolTip("\n".join(_tr_issue(i.describe(sc)) for i in lst))
+            it.setData(Qt.UserRole, (pi, mi, lst[0].voice))
             it.setData(Qt.UserRole + 1, data)
             self.timing_list.addItem(it)
-        # memory to spot the corrections at the next refresh (all types)
-        for key, c_ in all_cells.items():
-            if key not in prev_info:
-                prev_info[key] = {"kind": "", "color": self.ISSUE_COLORS[c_].name()}
-        self._issue_prev = {k: v for k, v in prev_info.items() if k in all_cells}
-        # jauge
-        n_by = {c_: sum(1 for v in all_cells.values() if v == c_) for c_ in ("", "alt", "oth")}
-        self.timing_gauge.set_values(total, [(self.ISSUE_COLORS[c_], n_by[c_]) for c_ in ("", "alt", "oth")],
-                                     fixed_n, "")
+        self.timing_list.doItemsLayout()
+        self._mark_issue(scroll=False)
+        self.timing_list.verticalScrollBar().setValue(place)
         # "Show" drop-down list: each type with its number of measures, coloured chip
         from .issues_panel import _dot_icon
-        n_susp = len({k for kk, ks in kinds_of.items() if kk != "rhythm" for k in ks})
-        counts = {"": len(all_cells), "*": n_susp}
+        off = self._kinds_off()
+        seen = {kk: ks for kk, ks in kinds_of.items() if kk not in off}
+        counts = {"": len({k for ks in seen.values() for k in ks}),
+                  "*": len({k for kk, ks in seen.items() if kk != "rhythm" for k in ks})}
         counts.update({k: len(v) for k, v in kinds_of.items()})
-        labels = {"": "Toutes les erreurs", "rhythm": "Rythme faux", "*": "À vérifier (tous)",
-                  "repeated_accidental": "Altération répétée", "accidentals": "Altérations entre parties",
-                  "monophonic": "Instrument monodique", "key_signature": "Armure de début de ligne",
-                  "range": "Hors tessiture", "length": "Longueur des parties",
-                  "time_signature": "Chiffrage oublié"}
+        from ..score_checks import KIND_LABELS
+        labels = {"": "Toutes les erreurs", "*": "À vérifier (tous)", **KIND_LABELS}
         cb = self.timing_filter
         cb.blockSignals(True)
         for k_ in range(cb.count()):
             key = cb.itemData(k_)
+            cb.view().setRowHidden(k_, key in off)      # (hidden by the Display button)
             cb.setItemText(k_, f"{_tr(labels.get(key, key))} ({counts.get(key, 0)})")
             cat = None if key in ("", "*") else ("" if key == "rhythm" else
                                                   ("alt" if str(key) in ("accidentals", "repeated_accidental") else "oth"))
             if cat is not None:
                 cb.setItemIcon(k_, _dot_icon(self.ISSUE_COLORS[cat]))
+        # (whole names in the list, even in a narrow panel; room for the dot and the scroll bar)
+        cb.view().setMinimumWidth(60 + max(cb.fontMetrics().horizontalAdvance(cb.itemText(k_)) for k_ in range(cb.count())))
         cb.blockSignals(False)
-        self.timing_dock.setWindowTitle("Mesures à vérifier")
-        self._update_page_stats()
-        ep = getattr(self, "edition_pane", None)
-        if ep is not None:
-            ep.checks.refresh()
-
+        self.timing_dock.setWindowTitle("Erreurs")
+        self._update_page_stats()   # (state of the pages, card)
 
     def _timing_filter_changed(self, *_):
         self.settings.setValue("timing_filter", self.timing_filter.currentData())
@@ -5447,9 +6863,8 @@ class MainWindow(QMainWindow):
         best: dict = {}
         labels: dict = {}
         ids: dict = {}
-        for i in (getattr(self, "all_issues", None) or []):
-            if not self._issue_shown(i):
-                continue
+        shown = self._shown_issues()
+        for i in shown:
             key = (i.measure_index, i.part_index)
             c = self._issue_cat(i)
             if key not in best or rank[c] < rank[best[key]]:
@@ -5461,16 +6876,103 @@ class MainWindow(QMainWindow):
                     labels.setdefault(key, []).append([min(i.voice, 4), ("+" if d > 0 else "−") + value_symbols(d)])
             if c == "alt":
                 ids.setdefault(key, []).extend(getattr(i, "ids", None) or [])
-        if str(self.settings.value("error_marks", "true")).lower() not in ("true", "1"):
-            labels, ids = {}, {}   # (Preferences ▸ Measures to check: indications on the score off)
+        if not self.error_marks_on():
+            labels, ids = {}, {}   # (Display panel, Preferences: indications on the score off)
         out = []
+        # (conflicts of accidentals: each one has its own button, on its line)
+        can = {(i.measure_index, i.part_index) for i in shown if self._can_be_ok(i)
+               and not (self.error_marks_on() and getattr(i, "conflicts", None))}
         for (mi, pi), c in sorted(best.items()):
             lb = sorted(labels.get((mi, pi), [])) if c == "" else []
-            out.append((mi, pi, c, lb, ids.get((mi, pi), [])))
+            out.append((mi, pi, c, lb, ids.get((mi, pi), []), (mi, pi) in can))
         return out
 
+    def _accidental_links(self) -> list:
+        """Conflicts of accidentals displayed: {key, ids of the notes to join by a line}."""
+        if not self.error_marks_on():
+            return []
+        found = {c.key: c for i in self._shown_issues() for c in getattr(i, "conflicts", None) or []}
+        return [{"key": k, "ids": [nid for _, nid in c.notes]} for k, c in found.items()]
+
+    def _show_bad(self):
+        self.score_view.set_bad(self._bad_cells(), self._accidental_links())
+
+    # ------------------------------------------------ "Measure correct"
+    def _can_be_ok(self, i) -> bool:
+        from ..page_state import TIMED_KINDS
+        return self._issue_kind(i) not in TIMED_KINDS
+
+    def measure_errors(self, pi: int, mi: int, ok: bool = False) -> list:
+        """Errors of the measure that can be declared correct; ok: those that were."""
+        src = getattr(self, "ok_issues" if ok else "all_issues", None) or []
+        return [i for i in src if (i.part_index, i.measure_index) == (pi, mi) and
+                (ok or (self._can_be_ok(i) and self._issue_kind(i) not in self._kinds_off()))]
+
+    def declare_measure(self, pi: int, mi: int, ok: bool = True):
+        """"Measure correct": the errors reported on it (never those about its length) are not errors, until
+        the measure is changed or read again. ok False: checked again."""
+        from ..page_state import declare_ok
+        from ..score_checks import accept_conflicts, check_conflicts_again
+        sc = self.project.score
+        found = self.measure_errors(pi, mi, not ok)
+        if not found or not (0 <= pi < len(sc.parts) and 0 <= mi < len(sc.parts[pi].measures)):
+            return
+        m = sc.parts[pi].measures[mi]
+        self.editor._snapshot("Mesure correcte" if ok else "Mesure à contrôler à nouveau", cells=[(pi, mi)])
+        conflicts = [c for i in found for c in getattr(i, "conflicts", None) or []]
+        if ok:
+            declare_ok(sc, m, [self._issue_kind(i) for i in found if not getattr(i, "conflicts", None)])
+            accept_conflicts(sc, conflicts)
+        else:
+            sc.measures_ok.pop(m.id, None)
+            check_conflicts_again(sc, conflicts)
+        self._after_declared("Mesure déclarée correcte : elle sera contrôlée à nouveau si vous la modifiez." if ok
+                             else "La mesure est à nouveau contrôlée.")
+
+    def accept_accidentals(self, key: str):
+        """✓ on the line of a conflict of accidentals: its notes are right, in all the parts concerned."""
+        from ..score_checks import accept_conflicts
+        c = next((c for i in self.all_issues for c in getattr(i, "conflicts", None) or [] if c.key == key), None)
+        if c is None:
+            return
+        self.editor._snapshot("Altérations acceptées", cells=sorted({(pi, c.measure_index) for pi, _ in c.notes}))
+        accept_conflicts(self.project.score, [c])
+        self._after_declared("Altérations acceptées : elles seront contrôlées à nouveau si vous modifiez ces notes.")
+
+    def _after_declared(self, message: str):
+        sc = self.project.score
+        self.project.modified = True
+        self._compute_checks(sc, edited=True)
+        self._show_bad()
+        if self.current_page is not None:
+            self.show_page(self.current_page, keep_view=True)
+        self._update_title()
+        self._update_undo_state()
+        self.statusBar().showMessage(message, 5000)
+
+    def _fill_ok_menu(self, menu, pi: int, mi: int) -> bool:
+        """"Measure correct" at the top of a context menu, when an error is reported there."""
+        done = False
+        if self.measure_errors(pi, mi):
+            self._act(menu, "Mesure correcte ✓", lambda: self.declare_measure(pi, mi))
+            done = True
+        if self.measure_errors(pi, mi, ok=True):
+            self._act(menu, "Contrôler à nouveau cette mesure", lambda: self.declare_measure(pi, mi, False))
+            done = True
+        return done
+
+    def _issue_list_menu(self, pos):
+        it = self.timing_list.itemAt(pos)
+        if it is None or it.data(Qt.UserRole) is None:
+            return
+        pi, mi, voice = it.data(Qt.UserRole)
+        menu = QMenu(self.timing_list)
+        self._act(menu, "Afficher la mesure", lambda: self._timing_activated(it))
+        self._fill_ok_menu(menu, pi, mi)
+        menu.exec(self.timing_list.viewport().mapToGlobal(pos))
+
     def _kinds_off(self) -> set:
-        """Types of measures to check not flagged by default (Preferences ▸ Measures to check)."""
+        """Types of errors that are not shown (Display button of Corrections mode, Preferences)."""
         c = getattr(self, "_kinds_off_cache", None)
         if c is None:
             import json as _json
@@ -5481,26 +6983,46 @@ class MainWindow(QMainWindow):
             self._kinds_off_cache = c
         return c
 
-    def _issue_shown(self, i) -> bool:
-        f = self.timing_filter.currentData() if getattr(self, "timing_filter", None) is not None else ""
-        k = self._issue_kind(i)
-        if not f or f == "*":
-            # (types excluded in the Preferences: shown only if chosen in the list)
-            if k in self._kinds_off():
-                return False
-            return True if not f else k != "rhythm"
-        return k == f
-
-    def _timing_sort_changed(self, *_):
-        self.settings.setValue("timing_sort", self.timing_sort.currentData())
+    def set_kinds_off(self, off) -> None:
+        """Types of errors to hide everywhere: score, list, F8, state of the pages. Kept between sessions."""
+        import json as _json
+        if set(off) == self._kinds_off():
+            return
+        self.settings.setValue("issue_kinds_off", _json.dumps(sorted(off), ensure_ascii=False))
+        self._kinds_off_cache = None
+        if self.timing_filter.currentData() in self._kinds_off():
+            self.timing_filter.blockSignals(True)
+            self.timing_filter.setCurrentIndex(0)
+            self.timing_filter.blockSignals(False)
         self.refresh(rerender=False)
+        self.page_states_later()
+
+    def error_marks_on(self) -> bool:
+        """Durations in excess or missing and wrong accidentals marked on the score."""
+        return str(self.settings.value("error_marks", "true")).lower() in ("true", "1")
+
+    def set_error_marks(self, on: bool) -> None:
+        if bool(on) != self.error_marks_on():
+            self.settings.setValue("error_marks", "true" if on else "false")
+            self._show_bad()
+
+    def _shown_issues(self) -> list:
+        """Errors displayed: types chosen, temporary filter of the list."""
+        f = self.timing_filter.currentData() if getattr(self, "timing_filter", None) is not None else ""
+        off = self._kinds_off()
+        out = []
+        for i in getattr(self, "all_issues", None) or []:
+            k = self._issue_kind(i)
+            if k not in off and (not f or (k != "rhythm" if f == "*" else k == f)):
+                out.append(i)
+        return out
 
     def _update_inspector(self):
         ed = self.editor
         tup = ed.selected_tuplet()
         if tup:
             a, n = tup[0][2].tuplet or (0, 0)
-            self.keypad.set_info(f"<b>N-olet {a}:{n}</b> ({len(tup)} notes) — Suppr : le supprimer ; "
+            self.selection_bar.set_info(f"<b>N-olet {a}:{n}</b> ({len(tup)} notes) — Suppr : le supprimer ; "
                                  "Entrée ou clic droit : le modifier")
             return
         at = ed.selected_attribute()
@@ -5509,32 +7031,43 @@ class MainWindow(QMainWindow):
             part = self.project.score.parts[pi]
             clef, key, time = self.project.score.attributes_at(part, mi)
             txt = {"clef": f"Clé : {clef.label()}", "key": f"Armure : {key:+d}",
-                   "time": f"Chiffrage : {time[0]}/{time[1]}"}[kind]
-            self.keypad.set_info(f"<b>{txt}</b> (mesure {part.measures[mi].number}) — double-clic ou Entrée : "
+                   "time": f"Chiffrage : {time_text(time)}"}[kind]
+            self.selection_bar.set_info(f"<b>{txt}</b> (mesure {part.measures[mi].number}) — double-clic ou Entrée : "
                                  "modifier" + (" ; Suppr : supprimer ce changement" if mi > 0 else ""))
             return
         ids = ed.selected_ids()
         if len(ids) > 1:
-            self.keypad.set_info(f"<b>{len(ids)} éléments sélectionnés</b> — durée, altération, articulation, "
+            self.selection_bar.set_info(f"<b>{len(ids)} éléments sélectionnés</b> — durée, altération, articulation, "
                                  "voix, suppression s'appliquent à tous ; N-olet : regroupe la sélection")
             return
         bl = self.editor.selected_barline()
         if bl is not None:
             m = self.project.score.parts[bl[0]].measures[bl[1]]
-            self.keypad.set_info(f"<b>Barre de mesure</b> — fin de la mesure {m.number}<br>"
+            self.selection_bar.set_info(f"<b>Barre de mesure</b> — fin de la mesure {m.number}<br>"
                                  "Suppr : la supprimer (toutes les portées)<br>"
                                  "Alt+clic sur une note : ajouter une barre après cette note")
             return
+        mk = self.editor.selected_mark()
+        if mk and mk[0] == "tone":
+            from .. import tones as T
+            part = self.project.score.parts[mk[1]]
+            self.selection_bar.set_info(f"<b>{T.change_text(T.tone_at(part, mk[2]))}</b> (mesure "
+                                 f"{part.measures[mk[2]].number}) — double-clic ou Entrée : modifier ; "
+                                 "Suppr : supprimer ce changement")
+            return
         loc = self.editor.current()
         if not loc:
-            self.keypad.set_info("")
+            self.selection_bar.set_info("")
             return
         pi, mi, e, n = loc
         part = self.project.score.parts[pi]
         m = part.measures[mi]
         clef, key, time = self.project.score.attributes_at(part, mi)
-        lines = [f"<b>{part.full_name()}</b> — mesure {m.number}",
-                 f"Clé : {clef.label()} — armure : {key:+d} — {time[0]}/{time[1]}"]
+        from ..shared_staves import spans_on
+        names = next((" / ".join(self.project.score.parts[k].full_name() for k in s.members)
+                      for s in spans_on(self.project.score, mi, mi) if s.host == pi), part.full_name())
+        lines = [f"<b>{names}</b> — mesure {m.number}",
+                 f"Clé : {clef.label()} — armure : {key:+d} — {time_text(time)}"]
         if e is not None:
             lines.append(f"Voix {e.voice} — {e.label()}")
             if n is not None and self.editor.selection == n.id:
@@ -5567,7 +7100,7 @@ class MainWindow(QMainWindow):
             from .layout_dialogs import describe_transposition
             from .. import dictionaries as dic
             lines.insert(1, f"Partie {part.number or '—'} — {dic.display_key(part.instrument_key)} ({describe_transposition(part.transpose_chromatic)})")
-        self.keypad.set_info("<br>".join(lines))
+        self.selection_bar.set_info("<br>".join(lines))
 
     # ============================================================ selection
     def select(self, element_id, scroll_score=True, from_page=False):
@@ -5621,11 +7154,15 @@ class MainWindow(QMainWindow):
         sd = ed.selected_direction()
         ids = ed.selected_ids()
         info = {"ids": ids, "scroll": scroll_score}
-        if tup:
+        ecl = ed.selected_event_clef()
+        if ecl is not None:
+            info = {"eclef": ecl[2].element_ids()[0], "ids": []}
+        elif tup:
             info = {"tuplet": {"tid": self._tuplet_tid, "ids": [e.element_ids()[0] for _, _, e in tup]}}
         elif attr:
             ad = self._attr_display
-            info = {"attr": dict(ad, mi=ad["absmi"] - self.score_view.window_start)} if ad and "absmi" in ad else {}
+            # (absolute measure: set_selection_info converts it to the displayed window)
+            info = {"attr": dict(ad, mi=ad["absmi"])} if ad and "absmi" in ad else {}
         elif len(ed.selected_directions()) > 1:
             ws_ = self.score_view.window_start
             dirs_ = []
@@ -5637,16 +7174,19 @@ class MainWindow(QMainWindow):
         elif sd is not None:
             disp = self._dir_display or self._direction_display(sd[0], sd[1], sd[2])
             info = {"dir": dict(disp, anchor=self._direction_anchor(sd[0], sd[1], sd[2]))} if disp else {}
+        elif (sel or "").startswith("mark:tone:") and ed.selected_mark():
+            info = {"dir": {"mi": ed.selected_mark()[2], "si": ed.selected_mark()[1], "cls": "dir", "k": 0}}
         elif (sel or "").startswith("mark:") and ed.selected_marks():
-            info = {"marks": [{"kind": k, "ids": e.element_ids()} for k, _, _, e in ed.selected_marks()
-                              if e is not None and k != "volta"], "ids": []}
+            info = {"marks": [{"kind": k, "mi": mi} if k == "volta" else {"kind": k, "ids": e.element_ids()}
+                              for k, _, mi, e in ed.selected_marks() if e is not None or k == "volta"], "ids": []}
         elif ed.selected_spanner() is not None:
             kind, a, b = sel.split(":", 2)
             info = {"spanner": {"kind": kind, "start": a, "end": b}}
         elif ed.selected_part() is not None:
             info = {"part": ed.selected_part()}
         self.score_view.set_selection_info(info)
-        page_ids = [e.element_ids()[0] for _, _, e in tup] if tup else ([sel] if sd is not None else ids)
+        page_ids = [e.element_ids()[0] for _, _, e in tup] if tup else \
+            ([sel] if sd is not None or (sel or "").startswith("mark:tone:") else ids)
         primary = page_ids[-1] if page_ids else None
         loc = ed.locate(primary) if primary else None
         if loc:
@@ -5678,13 +7218,29 @@ class MainWindow(QMainWindow):
                     self.page_view.select_many(page_ids, center=not from_page)
                 crashlog.breadcrumb("sélection : original fait")
             else:
-                self.page_view.select(None)
+                self._show_cell_on_page(from_page)
         else:
-            self.page_view.select(None)
+            self._show_cell_on_page(from_page)
         if self.insert_mode:
             self._update_caret()
         self._update_inspector()
         self._update_palette()
+
+    def _show_cell_on_page(self, from_page=False, cell=None):
+        """Selection without a place of its own on the original (marking, clef, staff not printed there…): in the
+        overview of a part and in the rebuilt full score, its measure is framed, on its page; elsewhere, nothing."""
+        shown = (self.overview() or self.rebuilt_conductor()) and not from_page
+        cell = (cell or self._selected_cell()) if shown else None
+        box = self._box_of_measure(*cell) if cell else None
+        if box is None or not 0 <= box.page < len(self.project.pages):
+            self.page_view.select(None)
+            return
+        import time as _t
+        self._page_prog_scroll = _t.time()
+        page = self.project.pages[box.page]
+        if self.current_page is not page:
+            self.show_page(page)
+        self.page_view.select_box(box)
 
     def _update_palette(self):
         """Lights up the palette buttons corresponding to the selection."""
@@ -5750,10 +7306,12 @@ class MainWindow(QMainWindow):
         if bb is not None and 0 <= bb.page < len(self.project.pages):
             page = self.project.pages[bb.page]
             if self.current_page is not page:
+                import time as _t
+                self._page_prog_scroll = _t.time()
                 self.show_page(page)
             self.page_view.select(bar_id, center=not from_page)
         else:
-            self.page_view.select(None)
+            self._show_cell_on_page(from_page, (pi, mi))
         self._update_inspector()
 
     def remove_selected_barline(self):
@@ -5813,8 +7371,11 @@ class MainWindow(QMainWindow):
                 a = self._act(menu, f"{n}.", lambda _=False, n=n: renum(n), checkable=True)
                 a.setChecked(m.ending == n)
             self._act(menu, "Autre numéro…", lambda: self._volta_other(renum, m.ending))
+        elif kind == "tone":
+            menu.addSection("Changement de ton d'instrument")
+            self._act(menu, "Modifier…\tEntrée", self.change_tone)
         menu.addSeparator()
-        self._act(menu, "Supprimer\tSuppr", lambda: self._edit_op(ed.remove_mark))
+        self._act(menu, "Supprimer\tSuppr", self.delete_selection)
         self._popup(menu)
 
     def _volta_other(self, renum, cur):
@@ -5869,6 +7430,7 @@ class MainWindow(QMainWindow):
         if cmd == "select":
             self._dir_display = self._attr_display = None
             self.select(arg or None, scroll_score=False)
+            self._clicked_for_sound(arg)
         elif cmd == "ctrlselect":
             if self.editor.selected_measures():
                 loc = self.editor.locate(arg)
@@ -5894,8 +7456,7 @@ class MainWindow(QMainWindow):
             eid = info.get("id", "")
             if kind == "volta":
                 mi = int(info["mi"]) + self.score_view.window_start
-                p0 = self.project.score.parts[0] if self.project.score.parts else None
-                eid = p0.measures[mi].id if p0 and mi < len(p0.measures) else ""
+                eid = self.editor.volta_at(mi)
             if self.editor.select_mark(kind, eid):
                 self._show_selection(False)
                 names = {"trill": "Trille", "mordent": "Trille courte", "breath": "Respiration",
@@ -5910,13 +7471,24 @@ class MainWindow(QMainWindow):
         elif cmd in ("attr", "attrcontext", "attredit"):
             info = json.loads(arg)
             mi = int(info["mi"]) + self.score_view.window_start
+            if info.get("inlayer") and info.get("kind") == "clef" and info.get("next") \
+                    and self.editor.select_event_clef(info["next"]):
+                # clef change in the middle of the measure (carried by the chord that follows it)
+                self._attr_display = None
+                self._show_selection(False)
+                if cmd in ("attredit", "attrcontext"):
+                    self.change_clef()   # clef palette: replaces it
+                else:
+                    self.statusBar().showMessage("Changement de clé sélectionné : Suppr pour le supprimer, "
+                                                 "double-clic pour le remplacer.", 6000)
+                return
             if info.get("inlayer") and info.get("kind") == "clef":
                 # clef change drawn before the barline: it belongs to the next measure
                 p_ = self.project.score.parts[int(info["si"])] if int(info["si"]) < len(self.project.score.parts) \
                     else None
                 if p_ is not None and mi + 1 < len(p_.measures) and p_.measures[mi + 1].clef is not None:
                     mi += 1
-            elif info.get("kind") in ("time", "key") and not os.environ.get("PS_NOCOURTESYSEL"):
+            elif info.get("kind") in ("time", "key"):
                 # courtesy time or key signature at the end of a system: the change of the next measure (start
                 # of the next system) is selected, to be able to delete it (otherwise the click designated the
                 # time signature at the start of the piece)
@@ -5939,6 +7511,19 @@ class MainWindow(QMainWindow):
             info = json.loads(arg)
             mi = int(info["mi"]) + self.score_view.window_start
             did = self._direction_from_display(int(info["si"]), mi, info["cls"], int(info["k"]))
+            if did and did.startswith("mark:tone:"):
+                # change of key of the instrument ("in F")
+                if self.editor.select_mark("tone", did[10:]):
+                    self._dir_display = self._attr_display = None
+                    self._show_selection(False)
+                    if cmd == "diredit":
+                        self.change_tone()
+                    elif cmd == "dircontext":
+                        self._mark_menu()
+                    else:
+                        self.statusBar().showMessage("Changement de ton sélectionné : Suppr pour le supprimer, "
+                                                     "double-clic pour le modifier.", 6000)
+                return
             multi_ = [d.id for _, _, d in self.editor.selected_directions()]
             if did and cmd == "dirsel" and info.get("ctrl"):
                 # Ctrl+click: marking added to the selected markings (or removed)
@@ -6031,7 +7616,13 @@ class MainWindow(QMainWindow):
                 elif (si, mi) in self.editor.selected_measures():
                     self._measures_menu()
                 else:
+                    self._ctx_measure = (si, mi)
                     self.context_menu()
+        elif cmd == "measureok":
+            mi, si = (int(x) for x in arg.split(","))
+            self.declare_measure(si, mi + self.score_view.window_start)
+        elif cmd == "accidentalsok":
+            self.accept_accidentals(arg)
         elif cmd in ("spanmove",):
             info = json.loads(arg)
             if self._edit_op(self.editor.move_spanner_end, info.get("which"), info.get("id")):
@@ -6222,9 +7813,9 @@ class MainWindow(QMainWindow):
                     self._update_caret()
                 return True
         if alt and not ctrl and k in ("[", "]"):
-            self.keypad.step_grid(-1 if k == "[" else 1)
+            self.selection_bar.step_grid(-1 if k == "[" else 1)
             from ..model import TYPE_LABELS_FR
-            self.statusBar().showMessage(f"Grille rythmique : {TYPE_LABELS_FR.get(self.keypad.grid_value(), '')}",
+            self.statusBar().showMessage(f"Grille rythmique : {TYPE_LABELS_FR.get(self.selection_bar.grid_value(), '')}",
                                          2000)
             return True
         if k in ("ArrowLeft", "Left", "ArrowRight", "Right") and not (shift or ctrl or alt) \
@@ -6450,6 +8041,8 @@ class MainWindow(QMainWindow):
                 self.edit_selected_text()
             elif ed.selected_attribute() is not None:
                 self.edit_selected_attribute()
+            elif (ed.selected_mark() or ("",))[0] == "tone":
+                self.change_tone()
             elif ed.selected_tuplet() is not None:
                 self._tuplet_menu()
             elif not self.insert_mode and has_sel and ed.current() and ed.current()[2] is not None:
@@ -6463,6 +8056,12 @@ class MainWindow(QMainWindow):
             self.show_jump_bar()
         elif act == "play":
             self.toggle_play()
+        elif act == "play_start":
+            self.play(from_start=True)
+        elif act == "play_p":
+            self.toggle_play()
+        elif act == "mixer":
+            self.show_mixer()
         if self.insert_mode:
             self.note_bar.set_insert_mode(True, self.input_dtype, self.input_dots, self.rest_input, self.grace_input)
         self._update_palette()
@@ -6601,12 +8200,23 @@ class MainWindow(QMainWindow):
         self.lyrics_bar.hide()
         self.score_view.setFocus()
 
-    def _after_edit(self):
+    def _refresh_fast(self):
+        """Refresh after an edit: the score first, the checks just after."""
+        self._fast_refresh = True
+        try:
+            self.refresh()
+        finally:
+            self._fast_refresh = False
+
+    def _after_edit(self, fast: bool = False):
         self.project.modified = True
         self._update_title()
         from . import time_recheck
         time_recheck.check_edit(self)
-        self.refresh()
+        if fast:
+            self._refresh_fast()
+        else:
+            self.refresh()
         self._show_selection(False)
 
     # ------------------------------------------------- dynamics, texts, menus
@@ -6658,37 +8268,43 @@ class MainWindow(QMainWindow):
         self._act(menu, "Autre…", lambda: self._ask_text(kind))
         return menu
 
+    TEXT_KINDS = {"tempo": ("tempos", "Tempo"), "technique": ("techniques", "Technique de jeu"),
+                  "text": ("texts", "Texte"), "dyntext": ("dynamic_words", "Nuance en texte")}
+
     def text_entries(self, kinds):
-        """Dictionary terms for the tree choice: [(path, term, function)]."""
+        """Dictionary terms for the "Add a text" window: [(kind, term, function)]."""
         from .. import dictionaries as dic
-        cats = {"tempo": "tempos", "technique": "techniques", "text": "texts", "dyntext": "dynamic_words"}
-        labels = {"tempo": "Tempo", "technique": "Technique de jeu", "text": "Texte libre",
-                  "dyntext": "Nuance en texte"}
-        langs = {"it": "Italien", "fr": "Français", "de": "Allemand", "en": "Anglais"}
-        types = {"relative": "Mouvement", "gradual": "Changement progressif"}
         out = []
-        ed = self.editor
         for kind in kinds:
-            top = labels[kind] if len(kinds) > 1 else None
-            for it in dic.load().get(cats[kind], []):
+            for it in dic.load().get(self.TEXT_KINDS[kind][0], []):
                 term = it if isinstance(it, str) else it.get("term", "")
-                if not term:
-                    continue
-                path = [top] if top else []
-                if isinstance(it, dict) and it.get("lang") in langs:
-                    path.append(langs[it["lang"]])
-                if kind == "tempo" and isinstance(it, dict) and it.get("type") in types:
-                    path.append(types[it["type"]])
-                if kind == "tempo":
-                    fn = (lambda it=it: self.run(ed.add_text, "tempo", it["term"], it.get("type", ""),
-                                                 int(it.get("bpm") or 0)))
-                else:
-                    fn = (lambda k=kind, t=term: self.run(ed.add_text, k, t))
-                out.append((path, term, fn))
+                if term:
+                    args = (it.get("type", ""), int(it.get("bpm") or 0)) if kind == "tempo" else ()
+                    out.append((kind, term, lambda k=kind, t=term, a=args: self._add_term(k, t, *a)))
         return out
 
+    def _add_term(self, kind, term, *tempo):
+        """Text placed on the selected note, and first of the last ones used."""
+        self.run(self.editor.add_text, kind, term, *tempo)
+        last = [(kind, term)] + [x for x in self._recent_texts() if x != (kind, term)]
+        self.settings.setValue("recent_texts", json.dumps(last[:8], ensure_ascii=False))
+
+    def _recent_texts(self) -> list:
+        """[(kind, term)], last used first."""
+        try:
+            return [(str(k), str(t)) for k, t in json.loads(str(self.settings.value("recent_texts", "") or "[]"))
+                    if k in self.TEXT_KINDS]
+        except (ValueError, TypeError):
+            return []
+
+    def add_text_window(self):
+        """Notation ▸ Text… and right-click: the window of the T button, next to it."""
+        b = self.object_bar.buttons.get("tb_text")
+        self.text_picker("tb_text", b if b is not None and b.isVisible() else None)
+
     def text_picker(self, name, button=None):
-        """Texts and tempos: search and tree."""
+        """"Add a text" (T button, menus) or "Add a tempo" window: search field and last terms used."""
+        from ..i18n import tr
         from .text_picker import TextPicker
         last = getattr(self, "_last_menu", None)
         if last is not None and getattr(last, "name", None) == name and not getattr(last, "pinned", False):
@@ -6697,14 +8313,21 @@ class MainWindow(QMainWindow):
                 last.close()
                 self._last_menu = None
                 return
-        if name == "tb_tempo":
-            kinds, title = ["tempo"], "Tempos"
-            extra = [("Autre tempo…", lambda: self._ask_text("tempo"))]
-        else:
-            kinds, title = ["technique", "text", "tempo", "dyntext"], "Textes"
-            extra = [("Autre texte…", lambda: self._ask_text("text")),
-                     ("Modifier le texte sélectionné…", self.edit_selected_text)]
-        pk = TextPicker(self, title, self.text_entries(kinds), extra)
+        only_tempo = name == "tb_tempo"
+        kinds = ["tempo"] if only_tempo else ["tempo", "technique", "text", "dyntext"]
+        found = self.text_entries(kinds)
+        fns = {(k, t): fn for k, t, fn in found}
+
+        def shown(k, t):
+            return (tr(self.TEXT_KINDS[k][1]), t,
+                    fns.get((k, t)) or (lambda: self._add_term(k, t)))   # (typed text: not in the dictionaries)
+        sd = self.editor.selected_direction()
+        extra = [("Modifier le texte sélectionné…", self.edit_selected_text)] \
+            if sd is not None and sd[2].kind != "wedge" else []
+        pk = TextPicker(self, "Ajouter un tempo" if only_tempo else "Ajouter un texte", [shown(k, t) for k, t, _ in found],
+                        [shown(k, t) for k, t in self._recent_texts() if k in kinds],
+                        lambda t: self._add_term("tempo" if only_tempo else "text", t), extra)
+        pk.search.setPlaceholderText("Tapez : allegro, rit, lent…" if only_tempo else "Tapez : rit, sourd, solo…")
         pk.name = name
         pk.on_right = lambda term, n=name: self._text_term_shortcut(n, term)
         if not hasattr(self, "_palettes"):
@@ -6764,6 +8387,9 @@ class MainWindow(QMainWindow):
         if ed.selected_attribute() is not None:
             self._attr_menu()
             return
+        if (ed.selected_mark() or ("",))[0] == "tone":
+            self._mark_menu()
+            return
         menu = QMenu(self)
         sd = ed.selected_direction()
         if sd is not None:
@@ -6776,6 +8402,10 @@ class MainWindow(QMainWindow):
             self._popup(menu)
             return
         loc = ed.current()
+        at_ = getattr(self, "_ctx_measure", None) or (tuple(loc[:2]) if loc else None)
+        self._ctx_measure = None
+        if at_ is not None and not ed.is_multi() and self._fill_ok_menu(menu, *at_):
+            menu.addSeparator()
         if not loc or loc[2] is None:
             self._act(menu, "Remplacer par une pause de mesure", lambda: self.run(ed.set_measure_rest))
             self._act(menu, "Pause de plusieurs mesures…", self.change_multirest)
@@ -6803,6 +8433,14 @@ class MainWindow(QMainWindow):
                 self._lact(menu, "paste", "Coller ici", self.paste_passage)
             self._lact(menu, "repeat", "Répéter après", lambda: self.run(ed.repeat_event))
             menu.addSeparator()
+            if e.is_rest and not e.grace:
+                # silence: the measure as a measure rest, or a rest of several measures
+                m_ = self.project.score.parts[pi].measures[mi]
+                notes_ = any(not x.is_rest for x in m_.events)
+                self._act(menu, "Remplacer la mesure par une pause de mesure"
+                          + (" (efface ses notes)" if notes_ else ""), lambda: self.run(ed.set_measure_rest))
+                self._act(menu, "Pause de plusieurs mesures…", self.change_multirest)
+                menu.addSeparator()
         from . import menus as M
         M.fill_notes_menu(self, menu, e)
         bm = menu.addMenu("Ligatures")
@@ -7178,7 +8816,8 @@ class MainWindow(QMainWindow):
         viewer = PageViewer(lambda i: gray_to_qimage(pr.load_page_gray(pages[i])), len(pages), lay.page,
                             header=False)   # zoom at the bottom, as in Corrections mode
         return ScoreInstrumentsDialog(self, lay.specs, lay.reason, viewer, lay.page, lay.boxes,
-                                      doubts=getattr(lay, "doubts", None) or [])
+                                      doubts=getattr(lay, "doubts", None) or [],
+                                      absent=getattr(lay, "absent", None))
 
     def _page_preview_args(self) -> dict:
         """Preview of the pages for a settings window (full-score instruments)."""
@@ -7193,11 +8832,8 @@ class MainWindow(QMainWindow):
 
     def _ask_layout_before_reading(self, force_dialog: bool = False, kind: str = "") -> bool:
         """Before the first reading: separate part (and number of staves of the instrument) or full
-        score (instruments)? Returns False if cancelled. A single instrument detected: no window
-        here, the next window (instrument and objects to recognise) gives the staves per system
-        and the switch to full score (self._first_layout)."""
+        score (instruments)? Returns False if cancelled. A single instrument detected: no window."""
         pr = self.project
-        self._first_layout = None
         if (pr.score.kind or pr.score.parts) and not force_dialog:
             return True
         lay = getattr(self, "_detected_layout", None) if force_dialog else None
@@ -7209,14 +8845,11 @@ class MainWindow(QMainWindow):
             if prof is not None and not pr.score.quality:
                 pr.set_profile(*prof)
         self._detected_layout = lay
-        if lay.kind == "part" and not force_dialog and not _os_env_flag("PS_ASKLAYOUT") and \
-                str(self.settings.value("confirm_objects", "true")).lower() in ("true", "1"):
+        if lay.kind == "part" and not force_dialog:
             pr.set_layout("part", None, lay.staves)
-            self._first_layout = lay
             return True
         if lay.kind == "score" and not force_dialog and not kind and not getattr(lay, "doubts", None) \
-                and lay.specs and getattr(lay, "boxes", None) and len(lay.specs) == len(lay.boxes) \
-                and str(self.settings.value("confirm_score_layout", "false")).lower() not in ("true", "1"):
+                and lay.specs and getattr(lay, "boxes", None) and len(lay.specs) == len(lay.boxes):
             # no doubt about the staves and instruments: direct reading
             pr.set_layout("score", lay.specs, 0)
             self._remember_detected(lay)
@@ -7275,97 +8908,80 @@ class MainWindow(QMainWindow):
         page.removed_staves = list(getattr(page, "removed_staves", None) or []) + keep_rem
         pr.modified = True
 
-    def edit_page_systems(self, page=None, tool: str = "select", select_y=None, action: str = ""):
-        """Recognition ▸ Systems of the page: correct the systems of a page by hand (system omitted,
-        recognised by mistake, incomplete): add, delete, merge, split a system, enlarge or shrink it,
-        add a staff not detected or ignore one detected by mistake. tool: tool active at the opening
-        (left bar of Recognition mode); select_y: height of the system to select; action: "merge" or
-        "delete" done at once on that system (seen in the window, validated by OK). A page already
-        read is re-read at once: only the systems changed are replaced, the others keep their
-        corrections (a single Ctrl+Z goes back to before the change)."""
-        pr = self.project
-        page = page or self.current_page
-        if pr is None or page is None:
-            self.statusBar().showMessage("Ouvrez d'abord une partition.", 4000)
-            return
-        if self.bg is not None or self.worker is not None:
-            self.statusBar().showMessage("Lecture en cours : modifiez les systèmes à la fin de la lecture.", 5000)
-            return
-        from ..project import page_staves_raw
-        from .page_viewer import gray_to_qimage
-        from .systems_dialog import SystemsDialog
-        try:
-            g, binary, staves, systems = self.run_waiting(lambda: page_staves_raw(pr, page), "Détection des portées…")
-        except Exception as ex:  # noqa: BLE001
-            traceback.print_exc()
-            QMessageBox.warning(self, "Systèmes de la page", f"Détection des portées impossible : {ex}")
-            return
-        old = (list(getattr(page, "manual_systems", None) or []), list(getattr(page, "manual_staves", None) or []),
-               list(getattr(page, "removed_staves", None) or []))
-        dlg = SystemsDialog(self, gray_to_qimage(g), staves, systems, old[0], page.index + 1, manual=old[1],
-                            removed=old[2], binary=binary, select_y=select_y, tool=tool)
-        if action in ("merge", "delete"):
-            if 0 <= dlg.view.selected < len(dlg.view.bands):
-                dlg.action(action)
-            else:
-                dlg._say("Système affiché introuvable sur la page : sélectionnez-le, puis " +
-                         ("Fusionner (F)." if action == "merge" else "Supprimer (Suppr)."))
-        if dlg.exec() != QDialog.Accepted:
-            return
-        manual, removed = dlg.result_staves()
-        new = (dlg.result_bands(), manual, removed)
-        norm = lambda t: [[[int(v) for v in r] for r in x] for x in t]  # noqa: E731
-        if norm(new) == norm(old):
-            return
-        self._page_undo(f"Systèmes de la page {page.index + 1}", [page])
-        page.manual_systems, page.manual_staves, page.removed_staves = new
-        pr.modified = True
-        self._update_title()
-        if not page.read:
-            self.statusBar().showMessage("Systèmes enregistrés : ils seront utilisés à la lecture de la page.", 6000)
-            return
-        self._reread_keeping_systems(page)
-
-    def _reread_keeping_systems(self, page):
+    def _reread_keeping_systems(self, page, plan=None, snap=None, n0=None):
         """Re-read of a page whose systems were changed by hand: the systems that did not change get
         back their measures (corrections included) once the reading is over (_restore_kept_systems);
-        the undo steps of the reading are merged into the one of the change of systems."""
+        the undo steps of the reading are merged into the one of the change of systems. plan: the
+        unchanged systems (system_edits.skip_plan), whose notes are not read again (faster); if one of
+        them cannot be put back, the whole page is read again."""
         from .. import system_edits as SE
-        try:
-            snap = SE.page_snapshot(self.project.score, page)
-        except Exception:  # noqa: BLE001 — re-read without keeping the corrections
-            traceback.print_exc()
-            snap = None
+        if snap is None:
+            try:
+                snap = SE.page_snapshot(self.project.score, page)
+            except Exception:  # noqa: BLE001 — re-read without keeping the corrections
+                traceback.print_exc()
+                snap = None
+        if snap is None:
+            plan = None
+        page.skip_systems = list(plan or [])
         if not hasattr(self, "_keep_systems"):
             self._keep_systems = {}
-        self._keep_systems[page.index] = (snap, len(self.editor.undo_stack))
+        if snap is not None and "checks" not in snap:
+            # checks of the staff assignment: kept for the systems that do not change (_restore_kept_systems)
+            snap["checks"] = [list(e) for e in (getattr(page, "checked_cells", None) or [])]
+        self._keep_systems[page.index] = (snap, len(self.editor.undo_stack) if n0 is None else n0, len(plan or []))
+        self._reread_t0 = __import__("time").time()
         self._skip_read_undo = True
         self.statusBar().showMessage(f"Relecture de la page {page.index + 1} avec les systèmes corrigés…", 6000)
         self.read_pages([page])
         self.__dict__.pop("_skip_read_undo", None)
-        if self.bg is None and self.worker is None:
+        if self.bg is None:
             self._keep_systems.pop(page.index, None)   # reading not started
+            page.skip_systems = []
         self._update_launch()
 
     def _restore_kept_systems(self, idx):
         """End of the re-read of pages whose systems were changed by hand: unchanged systems back
         as they were, a single undo step."""
         keep = getattr(self, "_keep_systems", None) or {}
+        pages = list(self.project.pages)
+        if not idx:
+            for p_ in pages:   # (reading cancelled: no system left aside for the next reading)
+                if getattr(p_, "skip_systems", None):
+                    p_.skip_systems = []
         if not keep:
             return
         from .. import system_edits as SE
-        pages = list(self.project.pages)
         for i in idx:
             ent = keep.pop(i, None)
             if ent is None or not (0 <= i < len(pages)):
                 continue
-            snap, n0 = ent
+            snap, n0, n_skip = (tuple(ent) + (0,))[:3]
+            pages[i].skip_systems = []
             n = 0
             if snap is not None:
                 try:
                     n = SE.restore_unchanged(self.project.score, pages[i], snap)
                 except Exception:  # noqa: BLE001
                     traceback.print_exc()
+            try:
+                from ..crashlog import log as _log
+                _log(f"relecture des systèmes modifiés, page {i + 1} : {n_skip} système(s) non relu(s), {n} remis "
+                     f"en place ; {__import__('time').time() - getattr(self, '_reread_t0', 0):.1f} s")
+            except Exception:  # noqa: BLE001
+                pass
+            from ..shared_staves import restore
+            restore(self.project.score, [i])
+            if n < n_skip and snap is not None:
+                # a system not re-read could not be put back (measures changed since): whole page read again
+                from PySide6.QtCore import QTimer as _QT
+                page_ = pages[i]
+                self.statusBar().showMessage(f"Page {i + 1} : relecture complète (un système inchangé n'a pas pu "
+                                             "être remis en place)…", 8000)
+                _QT.singleShot(0, lambda p_=page_, s_=snap, k_=n0: self._reread_keeping_systems(p_, None, s_, k_))
+                continue
+            if snap is not None:
+                self._restore_checks(pages[i], snap)
             st = self.editor.undo_stack
             if 0 < n0 <= len(st):
                 del st[n0:]    # one Ctrl+Z: back to before the change of systems
@@ -7375,44 +8991,41 @@ class MainWindow(QMainWindow):
                                  " (Ctrl+Z pour revenir en arrière).")
             self.statusBar().showMessage(self._systems_msg, 10000)
 
-    def _page_system_y(self, page):
-        """Height (on the page) of the system shown in Recognition mode, None if unknown."""
-        dlg = getattr(getattr(self, "structure_pane", None), "dialog", None)
-        systems = getattr(dlg, "systems", None)
-        k = getattr(dlg, "k", None)
-        if not systems or k is None or not (0 <= k < len(systems)) or not self.project.score.parts:
-            return None
-        try:
-            key = self._find_system(self._system_key(systems[k]), systems[k])
-            key = self._system_key(key)
-        except Exception:  # noqa: BLE001
-            return None
-        if key is None or key[0] != page.index:
-            return None
-        sp = float(getattr(page, "staff_space", 0.0) or 20.0)
-        return key[1] + 2 * sp
-
-    def system_tool(self, tool: str):
-        """Left bar of Recognition mode: tool on the systems of the displayed page (the system shown is
-        selected)."""
-        page = self.current_page
-        if page is None:
-            self.statusBar().showMessage("Ouvrez d'abord une partition.", 4000)
+    @staticmethod
+    def _restore_checks(page, snap):
+        """After the re-read of the changed systems: the checks made on the systems that did not change
+        (cells checked in the overview) are kept; "Page checked" too when no system of the page is left
+        uncertain."""
+        old = snap.get("checks") or []
+        kept = snap.get("kept") or {}
+        if not old:
             return
-        act = tool if tool in ("merge", "delete") else ""
-        self.edit_page_systems(page, tool="select" if act else tool, select_y=self._page_system_y(page), action=act)
+        cc = [list(e) for e in (getattr(page, "checked_cells", None) or [])]
+        for e in old:
+            if len(e) != 2:
+                continue
+            if e[0] == -1:
+                if not getattr(page, "uncertain_systems", None) and e not in cc:
+                    cc.append(list(e))
+            elif e[0] in kept:
+                e2 = [kept[e[0]], e[1]]
+                if e2 not in cc:
+                    cc.append(e2)
+        page.checked_cells = cc
 
     def realign_on_systems(self):
-        """Edit ▸ Realign the parts on the systems: the measures of each column come back to the
+        """Edit ▸ Staves ▸ Realign the parts on the systems: the measures of each column come back to the
         same system of the page in every part (parts shifted by a re-cut system)."""
         pr = self.project
         if pr is None or not pr.score.parts:
             return
         from .. import system_align
-        if not system_align.applies(pr.score):
-            self.statusBar().showMessage("Réalignement sur les systèmes : conducteur seulement.", 5000)
+        if not system_align.on_systems(pr.score):
+            self.statusBar().showMessage("Réalignement sur les systèmes : conducteur ou instrument sur plusieurs portées "
+                                         "seulement.", 5000)
             return
-        if not system_align.misaligned_columns(pr.score, list(pr.pages)):
+        if not system_align.misaligned_columns(pr.score, list(pr.pages)) \
+                and not system_align.shifted_columns(pr.score, list(pr.pages)):
             self.statusBar().showMessage("Les parties sont déjà alignées sur les systèmes.", 5000)
             return
         self.editor._snapshot("Réaligner les parties sur les systèmes")
@@ -7473,9 +9086,9 @@ class MainWindow(QMainWindow):
                 return
             lost = [(pi, k) for pi in pis for k in range(mi + n, mi)
                     if any(not e_.is_rest for e_ in sc.parts[pi].measures[k].events)]
-            if lost and QMessageBox.question(
+            if lost and ask(
                     self, "Décaler les mesures",
-                    f"{len(lost)} des mesures supprimées contiennent des notes. Les supprimer quand même ?") \
+                    f"{len(lost)} des mesures supprimées contiennent des notes. Les supprimer quand même ?", yes="Supprimer quand même", no="Annuler", danger=True) \
                     != QMessageBox.Yes:
                 return
         if self._edit_op(ed.shift_measures, pis, mi, n):
@@ -7525,8 +9138,10 @@ class MainWindow(QMainWindow):
         pr = self.project
         ids = list(ids) if ids else None
         if pr.is_parts() and not self.rebuilt_conductor():
+            before = self.overview()
             if ids is None:
                 self._view_ids = None
+                self._overview_changed(before)
                 self.set_rebuild_conductor(True)
                 self._sync_view_combo()
                 return
@@ -7536,6 +9151,7 @@ class MainWindow(QMainWindow):
             page = next((pg for pg in sorted(pr.pages, key=lambda q: q.index)
                          if pr.group_of_page().get(pg.index) == gid), None)
             self._view_ids = ids
+            self._overview_changed(before)
             if page is not None and page is not self.current_page:
                 self.show_page(page)
             self._window = None
@@ -7544,7 +9160,9 @@ class MainWindow(QMainWindow):
             return
         if ids == getattr(self, "_view_ids", None):
             return
+        before = self.overview()
         self._view_ids = ids
+        self._overview_changed(before)
         self._window = None
         self._force_scroll_sync = True
         if ids:
@@ -7553,7 +9171,10 @@ class MainWindow(QMainWindow):
                 sc_ = pr.score
                 ks = [k for k, p in enumerate(sc_.parts) if p.id in ids]
                 loc = self.editor.current()
-                mi0 = loc[1] if loc else 0
+                here = self.current_page.index if self.current_page is not None else -1
+                mi0 = loc[1] if loc else 0 if pr.is_parts() else min(
+                    (j for p in sc_.parts for j, m in enumerate(p.measures)
+                     if m.bbox is not None and m.bbox.page == here), default=0)
                 if loc and loc[0] not in ks and ks:
                     # selection in another part: at the same measure of the chosen part (otherwise the
                     # original went back to the page of the selection)
@@ -7563,7 +9184,8 @@ class MainWindow(QMainWindow):
                 pg_ = None
                 for k in ks:
                     ms_ = sc_.parts[k].measures
-                    b_ = next((ms_[j].bbox for j in list(range(min(mi0, len(ms_) - 1), -1, -1))
+                    # (full score: a staff that is not printed at this place does not turn the page)
+                    b_ = (None if pr.is_parts() else self._box_of_measure(k, mi0)) or next((ms_[j].bbox for j in list(range(min(mi0, len(ms_) - 1), -1, -1))
                                + list(range(mi0 + 1, len(ms_))) if 0 <= j < len(ms_) and ms_[j].bbox is not None),
                               None)
                     if b_ is not None:
@@ -7577,7 +9199,7 @@ class MainWindow(QMainWindow):
         self._sync_view_combo()
         if ids:
             names = [p.full_name() for p in pr.score.parts if p.id in ids]
-            self.statusBar().showMessage(f"Partie affichée : {names[0] if names else ''} (W : conducteur).", 4000)
+            self.statusBar().showMessage(f"Vue d'ensemble : {names[0] if names else ''} (W : conducteur).", 4000)
         else:
             self.statusBar().showMessage("Conducteur affiché (W sur une note : sa partie).", 4000)
 
@@ -7701,7 +9323,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Changement de mouvement supprimé.", 4000)
 
     def edit_rehearsal(self):
-        """Edit ▸ Rehearsal mark: letter, digit or measure number at the start of the measure of each
+        """Notation ▸ Rehearsal mark: letter, digit or measure number at the start of the measure of each
         selected part (one note or one measure per part)."""
         from PySide6.QtWidgets import QInputDialog
         ed = self.editor
@@ -7739,7 +9361,7 @@ class MainWindow(QMainWindow):
         for pi, mi in tg.items():
             cur = next((d.value for d in sc.parts[pi].measures[mi].directions if d.kind == "rehearsal"), "") or cur
         clear = None
-        if sc.kind == "score" and len(sc.parts) > 1 and not os.environ.get("PS_REHEARSALALL"):
+        if sc.kind == "score" and len(sc.parts) > 1:
             # full score: the mark is a system mark, written once above the top staff (displayed); the same
             # measure loses it in the other staves
             shown_ = getattr(self, "_parts_shown", None)
@@ -7770,7 +9392,7 @@ class MainWindow(QMainWindow):
         marks = {k: v for k, v in ed.rehearsal_marks().items() if len(v) >= 2}
         if not marks:
             QMessageBox.information(self, "Aligner sur les repères",
-                                    "Aucun repère commun à deux parties : posez-en d'abord (Édition ▸ Repère…), "
+                                    "Aucun repère commun à deux parties : posez-en d'abord (Notation ▸ Repère…), "
                                     "le même texte dans chaque partie.")
             return
         off = [k for k, v in marks.items() if len(set(v.values())) > 1]
@@ -7862,10 +9484,10 @@ class MainWindow(QMainWindow):
         if not ops:
             self.statusBar().showMessage("Les notes sélectionnées sont déjà dans la même mesure.", 5000)
             return
-        if lost and QMessageBox.question(
+        if lost and ask(
                 self, "Réaligner les parties",
                 f"{lost} des mesures à retirer contiennent des notes (pas assez de mesures de silence avant les "
-                "notes sélectionnées). Les retirer quand même ?") != QMessageBox.Yes:
+                "notes sélectionnées). Les retirer quand même ?", yes="Retirer quand même", no="Annuler", danger=True) != QMessageBox.Yes:
             return
         if self._edit_op(ed.apply_align, mode, ops):
             self.project.modified = True
@@ -7961,7 +9583,7 @@ class MainWindow(QMainWindow):
         kind, style, quality = dlg.values()
         if kind != (sc.kind or "part") and sc.parts:
             QMessageBox.information(self, "Profil", "Le type de partition a changé : relisez les pages pour "
-                                    "l'appliquer (Reconnaissance ▸ Relire toutes les pages).")
+                                    "l'appliquer (Reconnaissance ▸ Relire toute la partition).")
         sc.kind = kind
         self.project.set_profile(style, quality)
         self._update_title()
@@ -7985,7 +9607,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Apprentissage",
                                 f"{n} correction(s) intégrée(s) au profil « {self._profile_text()} » : "
                                 f"{added} exemple(s) ajouté(s).\n\nLes prochaines lectures de ce profil en "
-                                "tiendront compte (Reconnaissance ▸ Relire… pour en profiter ici).")
+                                "tiendront compte (Reconnaissance ▸ Relire toute la partition pour en profiter ici).")
 
     def _run_task(self, title, fn, *args, done=None, **kw):
         from .learning_dialogs import Worker
@@ -8117,8 +9739,6 @@ class MainWindow(QMainWindow):
 
     def run(self, op, *args):
         crashlog.breadcrumb(f"édition : {getattr(op, '__name__', op)} {args!r:.80}")
-        if self.worker is not None:
-            return
         if self.bg is not None:
             loc = self.editor.current()
             locked = self._bg_locked()
@@ -8129,7 +9749,7 @@ class MainWindow(QMainWindow):
             if m_ is not None and m_.bbox is not None and m_.bbox.page in locked:
                 self.statusBar().showMessage("Cette page est en cours de reconnaissance.", 4000)
                 return
-        bar_ok = (getattr(op, "__name__", "") in ("set_key", "set_time") and self.editor.attribute_target()) or \
+        bar_ok = (getattr(op, "__name__", "") in ("set_key", "set_time", "set_tone") and self.editor.attribute_target()) or \
             (getattr(op, "__name__", "") == "set_barline"
              and self.editor.selected_barline() is not None)
         if not self.editor.current() and not bar_ok:
@@ -8139,7 +9759,8 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("Sélectionnez d'abord un élément de la partition.", 3000)
             return
         try:
-            if getattr(op, "__name__", "") in MULTI_OPS and self.editor.is_multi():
+            if getattr(op, "__name__", "") in MULTI_OPS and \
+                    (self.editor.is_multi() or self.editor.selected_measures()):
                 changed = self.editor.apply(op, *args)
             else:
                 changed = op(*args)
@@ -8151,16 +9772,17 @@ class MainWindow(QMainWindow):
         if msg_:
             self.editor.last_message = ""
             self.statusBar().showMessage(msg_, 5000)
+        if changed and getattr(op, "__name__", "") in ("move_pitch", "move_chromatic", "set_accidental"):
+            # pitch changed (arrows, accidental): the new note is heard (as a click on it)
+            sel_ = self.editor.selection
+            if sel_ and not self.editor.is_multi():
+                QTimer.singleShot(0, lambda s_=sel_: self.audition(s_))
         if changed:
             self.project.modified = True
             self._update_title()
             from . import time_recheck
             time_recheck.check_edit(self)   # time signature changed: pages already read checked again
-            self._fast_refresh = True
-            try:
-                self.refresh()
-            finally:
-                self._fast_refresh = False
+            self._refresh_fast()
             self._show_selection(True)
         return bool(changed)
 
@@ -8212,8 +9834,17 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(f"{n} mesure(s) supprimée(s) dans toutes les portées (Ctrl+Z pour "
                                              "annuler ; clic droit ▸ Vider pour garder les mesures).", 5000)
             return
+        if ed.selected_event_clef() is not None:
+            if self._edit_op(ed.remove_event_clef):
+                self.statusBar().showMessage("Changement de clé supprimé (les notes gardent leur place sur la "
+                                             "portée).", 4000)
+            return
         if ed.selected_mark() is not None:
-            if self._edit_op(ed.remove_mark):
+            if ed.selected_mark()[0] == "tone":
+                self.run(ed.remove_mark)   # (refused on a page being read)
+                if ed.selected_mark() is None:
+                    self.statusBar().showMessage("Changement de ton supprimé.", 3000)
+            elif self._edit_op(ed.remove_mark):
                 self.statusBar().showMessage("Signe supprimé.", 3000)
             return
         if ed.selected_barline() is not None:
@@ -8252,7 +9883,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Édition", f"Opération impossible : {ex}")
             return False
         if changed:
-            self._after_edit()
+            self._after_edit(fast=True)
         return bool(changed)
 
     # ------------------------------------------------- mode insertion
@@ -8501,20 +10132,16 @@ class MainWindow(QMainWindow):
                                 {a: str(self.settings.value(f"{a}_path", "") or "") for a in self.APPS},
                                 str(self.settings.value("auto_recognize", "true")).lower() in ("true", "1"),
                                 self._exclusions(),
-                                str(self.settings.value("confirm_objects", "true")).lower() in ("true", "1"),
                                 self.edit_instrument_rules,
                                 int(self.settings.value("parallel_pages", 0) or 0),
                                 self._rules_off(), str(self.settings.value("theme", "system") or "system"),
                                 str(self.settings.value("language", "auto") or "auto"),
                                 str(self.settings.value("accent", "") or ""),
                                 str(self.settings.value("net_file", "") or ""),
-                                str(self.settings.value("lowres_file", "") or ""),
-                                confirm_score_layout=str(self.settings.value("confirm_score_layout", "false")).lower()
-                                in ("true", "1"))
+                                str(self.settings.value("lowres_file", "") or ""))
         if dlg.exec() != QDialog.Accepted:
             return
-        self.settings.setValue("confirm_score_layout", "true" if dlg.confirm_score_layout() else "false")
-        self.settings.setValue("system_apply", "" if dlg.ask_system_apply() else "always")
+        restart = False   # a setting changed that is fully applied at the start only
         self.keymap = dlg.result_keymap()
         self.settings.setValue("keymap", self.keymap.to_json())
         self._refresh_key_labels()
@@ -8522,7 +10149,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("musescore_version", dlg.musescore_version())
         if dlg.render_choice() != str(self.settings.value("score_render", "mixte") or "mixte"):
             self.settings.setValue("score_render", dlg.render_choice())
-            self.statusBar().showMessage("Rendu de la partition : pris en compte au prochain démarrage.", 5000)
+            restart = True
         for a, v in dlg.app_paths().items():
             self.settings.setValue(f"{a}_path", v)
         self.settings.setValue("auto_recognize", dlg.auto_recognize())
@@ -8534,16 +10161,8 @@ class MainWindow(QMainWindow):
         if hasattr(dlg, "native_title"):
             self.settings.setValue("native_titlebar", "true" if dlg.native_title.isChecked() else "false")
         self.settings.setValue("split_pages", dlg.split_pages_on())
-        if hasattr(dlg, "error_marks"):
-            on = dlg.error_marks.isChecked()
-            if on != (str(self.settings.value("error_marks", "true")).lower() in ("true", "1")):
-                self.settings.setValue("error_marks", "true" if on else "false")
-                self.score_view.set_bad(self._bad_cells())
-        if hasattr(dlg, "issue_kinds_off") and getattr(dlg, "issue_boxes", None):
-            import json as _json
-            self.settings.setValue("issue_kinds_off", _json.dumps(dlg.issue_kinds_off(), ensure_ascii=False))
-            self._kinds_off_cache = None
-            self.refresh(rerender=False)
+        self.settings.setValue("drop_no_music", dlg.no_music_on())
+        self.settings.setValue("ask_pages_from", dlg.ask_pages_value())
         if hasattr(dlg, "advanced"):
             self.settings.setValue("advanced_mode", "true" if dlg.advanced.isChecked() else "false")
             self._apply_mode_menus(getattr(self, "mode", "") or "home")
@@ -8573,6 +10192,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("lowres_file", dlg.lowres_file())
         from ..omr import restore as _R
         _R.set_lowres_model(dlg.lowres_file())
+        self._set_restore_mode(dlg.restore_mode())
         from .. import parallel_read
         parallel_read.USER_MAX[0] = dlg.parallel_pages()
         self.settings.setValue("cond_rules_off", ",".join(sorted(dlg.rules_off())))
@@ -8584,15 +10204,13 @@ class MainWindow(QMainWindow):
         self.settings.setValue("language", dlg.language_choice())
         from .. import theme as _theme
         _theme.apply(QApplication.instance(), dlg.theme_choice(), dlg.accent_choice() or "#2093fe")
-        if dlg.theme_choice() != old_theme or dlg.accent_choice() != old_accent:
-            self.statusBar().showMessage("Thème appliqué ; les barres d'outils prendront ses couleurs au prochain "
-                                         "lancement de PartiScan.", 8000)
-        if dlg.language_choice() != old_lang:
-            from ..i18n import tr
-            QMessageBox.information(self, "PartiScan",
-                                    tr("Le changement de langue s'applique au prochain lancement de PartiScan."))
+        if self._mixer is not None and self._mixer.isVisible():
+            self._mixer.rebuild()
+        default_ = _theme.ACCENTS[0][1]   # (never chosen: the first colour of the list)
+        if dlg.theme_choice() != old_theme or dlg.language_choice() != old_lang or \
+                (dlg.accent_choice() or default_).lower() != (old_accent or default_).lower():
+            restart = True
         self._load_rules_off()
-        self.settings.setValue("confirm_objects", "true" if dlg.confirm_objects() else "false")
         self.settings.setValue("exclude_objects", ",".join(sorted(dlg.exclusions())))
         tf, mf = dlg.fonts()
         self.settings.setValue("text_font", tf)
@@ -8604,6 +10222,17 @@ class MainWindow(QMainWindow):
         if not self._apply_fonts(tf, mf) and respaced:
             self.refresh()
         self.statusBar().showMessage(f"Préférences enregistrées (raccourcis : modèle {self.keymap.preset}).", 4000)
+        if restart and ask(self, "Redémarrer PartiScan ?", "Le thème, la couleur, la langue et le rendu de la partition "
+                           "s'appliquent entièrement après un redémarrage.", yes="Redémarrer maintenant",
+                           no="Plus tard") == QMessageBox.Yes:
+            self.restart_app()
+
+    def restart_app(self):
+        """Closes PartiScan (usual questions about the unsaved project and the running task) and starts it
+        again on the same project: __main__.relaunch, once everything is closed."""
+        self.restart_wanted = True
+        if not self.close() and not getattr(self, "_close_after_task", False):
+            self.restart_wanted = False   # closing given up
 
     # ------------------------------------------------- export to engraving software
     APPS = {
@@ -8683,10 +10312,7 @@ class MainWindow(QMainWindow):
         if not sc.parts or not any(p.measures for p in sc.parts):
             self.statusBar().showMessage("Rien à exporter.", 3000)
             return
-        if self.issues and QMessageBox.question(
-                self, f"Exporter vers {label}",
-                f"{len(self.issues)} mesure(s) ont un rythme incorrect ; {label} risque de les interpréter "
-                "autrement.\n\nExporter quand même ?") != QMessageBox.Yes:
+        if not self._export_anyway(f"Exporter vers {label}"):
             return
         path = self.export_path(app)
         try:
@@ -8711,7 +10337,7 @@ class MainWindow(QMainWindow):
         if exe is None:
             QMessageBox.information(self, f"Exporter vers {label}",
                                     f"{label} n'a pas été trouvé automatiquement. Indiquez son programme ; "
-                                    "il est retenu pour la suite (Préférences ▸ Chemins et applis).")
+                                    "il est retenu pour la suite (Préférences ▸ Applications).")
             exe, _ = QFileDialog.getOpenFileName(self, f"Programme {label}", app_locator.start_dir(),
                                                  app_locator.file_filter())
             if not exe:
@@ -8751,7 +10377,7 @@ class MainWindow(QMainWindow):
         QApplication.clipboard().setMimeData(md)
         n = max(len(p.measures) for p in sc.parts)
         self.statusBar().showMessage(f"{len(sc.parts)} portée(s), {n} mesures copiées. Dans MuseScore : sélectionnez "
-                                     "la première mesure puis Ctrl+V (version réglée dans Préférences ▸ MuseScore).",
+                                     "la première mesure puis Ctrl+V (version réglée dans Préférences ▸ Applications).",
                                      10000)
 
     def _apply_fonts(self, text_font, music_font, rerender=True):
@@ -8842,6 +10468,11 @@ class MainWindow(QMainWindow):
             for b, t in ((2, 4), (3, 4), (4, 4), (2, 2), (3, 8), (6, 8), (9, 8), (12, 8), (5, 4), (7, 8)):
                 ic(self._act(menu, f"{b}/{t}", lambda _=False, b=b, t=t: self.run(ed.set_time, b, t)),
                    palette_icon("time", (b, t), fg))
+            a = self._act(menu, "X (mesures de longueur libre)", lambda: self.run(ed.set_time, *FREE_TIME))
+            ic(a, palette_icon("time", FREE_TIME, fg))
+            a.setProperty("caption", "X")
+            a.setToolTip("Chiffrage libre, jusqu'au chiffrage suivant : ces mesures n'ont plus de longueur prévue "
+                         "(cadence, récitatif…)")
             self._act(menu, "Autre…", self.change_time)
         elif name == "tb_tempo":
             menu = self.text_menu("tempo")
@@ -8901,7 +10532,7 @@ class MainWindow(QMainWindow):
             self._act(menu, "Supprimer le changement de mouvement", self.remove_movement)
         elif name == "tb_text":
             for kind, label in (("technique", "Technique de jeu"), ("text", "Texte libre"),
-                                ("tempo", "Tempo")):
+                                ("tempo", "Tempo"), ("dyntext", "Nuance en texte")):
                 menu.addMenu(self.text_menu(kind, label, parent=menu))
             menu.addSeparator()
             self._act(menu, "Modifier le texte sélectionné…\tEntrée", self.edit_selected_text)
@@ -8954,15 +10585,15 @@ class MainWindow(QMainWindow):
         else:
             menu.addSection("N-olet à partir de la note sélectionnée")
 
-        def apply(a, n):
+        def apply(a, n, base=""):
             if tup or multi:
-                self._edit_op(ed.set_tuplet_ratio, a, n)
+                self._edit_op(ed.set_tuplet_ratio, a, n, base)
             else:
-                self.run(ed.toggle_tuplet, a, n)
+                self.run(ed.toggle_tuplet, a, n, base)
         for a, n, lbl in TUPLETS:
             # right-click: redefine the shortcut ("tupN" action of the shortcut model)
             self._lact(menu, f"tup{a}", lbl, lambda _=False, a=a, n=n: apply(a, n))
-        self._act(menu, "Autre rapport…", lambda: self._custom_tuplet(apply))
+        self._act(menu, "N-olet personnalisé…", lambda: self._custom_tuplet(apply))
         if tup:
             menu.addSeparator()
             self._act(menu, "Supprimer le n-olet\tSuppr", lambda: self._edit_op(ed.set_tuplet_ratio, None))
@@ -8981,15 +10612,20 @@ class MainWindow(QMainWindow):
             self.run(ed.toggle_tuplet, a, n)
 
     def _custom_tuplet(self, apply):
-        txt, ok = QInputDialog.getText(self, "N-olet", "Rapport (notes jouées : notes normales), ex. 5:4 :", text="5:4")
-        if not ok:
-            return
-        try:
-            a, n = (int(x) for x in txt.replace("/", ":").split(":"))
-        except ValueError:
-            return
-        if a > 0 and n > 0:
-            apply(a, n)
+        """Ratio and note value chosen by the user; the value of the selected note is proposed."""
+        from .tuplet_dialog import TupletDialog
+        ed = self.editor
+        tup = ed.selected_tuplet()
+        if tup:
+            e = tup[0][2]
+        else:
+            loc = ed.locate((ed.selected_ids() or [ed.selection])[0])
+            e = loc[2] if loc else None
+        ratio = tuple(e.tuplet) if e is not None and e.tuplet else (3, 2)
+        base = (e.tuplet_base or e.duration_type) if e is not None else "eighth"
+        dlg = TupletDialog(self, *ratio, base)
+        if dlg.exec():
+            apply(*dlg.values())
 
     # ------------------------------------------------- clef, key signature, time signature
     def _attr_menu(self):
@@ -9073,6 +10709,11 @@ class MainWindow(QMainWindow):
                 return d.kind == "tempo" and d.bpm and d.tempo_type != "gradual"
             dirs = [d for d in dirs if d.kind not in ("dynamic", "dyntext", "wedge", "octave", "rehearsal")
                     and (is_tempo(d) == (cls == "tempo"))]
+            m_ = sc.parts[si].measures[mi]
+            if cls == "dir" and mi > 0 and m_.tone:
+                # change of key of the instrument ("in F"): written before the texts of the measure
+                from types import SimpleNamespace
+                dirs.insert(0, SimpleNamespace(id="mark:tone:" + m_.id))
         return dirs[k].id if 0 <= k < len(dirs) else None
 
     def edit_selected_text(self):
@@ -9121,22 +10762,47 @@ class MainWindow(QMainWindow):
         self._undo_redo(True)
 
     def _undo_redo(self, redo: bool):
-        from ..editing import PageSnap
-        st = self.editor.redo_stack if redo else self.editor.undo_stack
-        if st and isinstance(st[-1][1], PageSnap) and self.bg is not None:
-            self.statusBar().showMessage("Opération sur les pages : à annuler une fois la lecture terminée.", 5000)
+        from . import reading_guard as guard
+        if getattr(self, "mode", "") == "source" and self.source_pane.panel.has_held():
+            self.source_pane.panel.drop()   # settings not applied yet: forgotten first
+            self.statusBar().showMessage("Annulé : réglages non appliqués", 3000)
+            return
+        why = guard.undo_refused(self, redo)
+        if why:
+            self.statusBar().showMessage(why, 6000)
             return
         idx = self.current_page.index if self.current_page is not None else 0
+        d_ = self.structure_pane.dialog if getattr(self, "mode", "") == "structure" else None
+        if d_ is not None and hasattr(d_, "discard"):
+            if not redo and not d_.flush():
+                # ticks waiting (number of staves that does not match): forgotten first
+                d_.discard()
+                key = d_.kept_key() if hasattr(d_, "kept_key") else None
+                if key is not None:
+                    self._drop_kept(key)
+                self._panel_after_undo((getattr(self, "_detected_layout", None),
+                                        self.project.score.__dict__.get("_first_instruments")))
+                self.statusBar().showMessage("Annulé : portées mal attribuées", 3000)
+                return
+            d_.discard()
+        was_ = (getattr(self, "_detected_layout", None), self.project.score.__dict__.get("_first_instruments"))
         self.editor.page_restored = False
-        lbl = self.editor.redo() if redo else self.editor.undo()
+        with guard.score_lock(self):
+            lbl = self.editor.redo() if redo else self.editor.undo()
         if not lbl:
             self._update_undo_state()
             return
         self.project.modified = True
+        if self.bg is not None:
+            if lbl == "Instruments du système":
+                guard.drop(self, ("order", ""))
+            for i in self._bg_locked() - guard.busy(self):
+                guard.keep_edit(self, self.project.pages[i])
         if getattr(self.editor, "page_restored", False):
             # restored pages (new objects): displayed page, caches and detections redone
             pages = list(self.project.pages)
             self.current_page = pages[min(idx, len(pages) - 1)] if pages else None
+            self._sys_group = self._pre_group = None
             self.__dict__.pop("_staff_boxes", None)
             if not self.project.score.parts:
                 self._detected_layout = None
@@ -9148,65 +10814,63 @@ class MainWindow(QMainWindow):
             self.update_modes()
         else:
             self.refresh_pages()
-            self.refresh()
+            if d_ is not None and getattr(self, "_sys_dialog_open", False):
+                self._sys_dialog_dirty = True   # instruments panel displayed: score redrawn when it closes
+            else:
+                self._refresh_fast()
+            if d_ is not None:
+                self._panel_after_undo(was_)
+                from . import names
+                names.refresh(self)
         self._update_undo_state()
         self.statusBar().showMessage(("Rétabli : " if redo else "Annulé : ") + lbl, 3000)
 
     # ============================================================ wrong measures
     def _timing_activated(self, item):
+        if item.data(Qt.UserRole) is None:      # (row of a page)
+            return
         pi, mi, voice = item.data(Qt.UserRole)
-        pop = getattr(self, "issues_popup", None)
-        if pop is not None and pop.isVisible():
-            pop.hide()
         self._select_measure(pi, mi, voice)
 
     def detach_issues(self):
-        """Detached list of measures to check: separate window, which stays open (and can be docked
-        on the left like the old Errors panel)."""
-        pop = getattr(self, "issues_popup", None)
-        tw = getattr(self, "_issues_tw", None)
-        if pop is None or tw is None or self._issues_detached:
+        """List of the errors in a window of its own (second screen…); closed, it goes back to its tab."""
+        if self._issues_detached:
             return
-        pop.hide()
         self._issues_detached = True
-        self.timing_dock.setWidget(tw)
-        self.timing_dock.setWindowTitle("Mesures à vérifier")
+        g = self.panel_stack.mapToGlobal(self.panel_stack.rect().topRight())
+        self.timing_dock.setWidget(self._issues_tw)
+        self._issues_tw.show()
+        self.timing_dock.setWindowTitle("Erreurs")
         self.timing_dock.setFloating(True)
-        g = pop.geometry()
-        self.timing_dock.resize(max(380, g.width()), max(420, g.height()))
-        self.timing_dock.move(g.topLeft())
+        self.timing_dock.resize(380, 600)
+        self.timing_dock.move(g)
         self.timing_dock.show()
         self.timing_dock.raise_()
+        self._apply_panel_tab()
 
-    def show_issues_detached(self):
-        """View menu ▸ List of measures to check: the list, directly as a detached window."""
-        if getattr(self, "issues_popup", None) is None or getattr(self, "_issues_detached", False):
-            self.show_issues_popup()
+    def attach_issues(self):
+        """The list goes back to its tab of the Score panel."""
+        if not self._issues_detached:
             return
-        self.show_issues_popup()
-        self.detach_issues()
+        self._issues_detached = False
+        self.timing_dock.hide()
+        self.panel_stack.insertWidget(1, self._issues_tw)
+        self.timing_dock.setWidget(QWidget())
+        self._apply_panel_tab()
 
-    def show_issues_popup(self, anchor=None):
-        """List of measures to check (old Errors panel), under the counter of the bar."""
-        pop = getattr(self, "issues_popup", None)
-        if pop is None or getattr(self, "_issues_detached", False):
+    def show_issues(self):
+        """View menu ▸ List of measures to correct: Errors tab of the Score panel, shown again if need be."""
+        if self.mode != "edition":
+            self.set_mode("edition")
+            if self.mode != "edition":
+                return
+        if self._issues_detached:
             self.timing_dock.show()
             self.timing_dock.raise_()
             return
-        if anchor is None:
-            anchor = getattr(getattr(getattr(self, "edition_pane", None), "checks", None), "lbl", None)
-        from PySide6.QtCore import QPoint
-        if anchor is not None and anchor.isVisible():
-            pt = anchor.mapToGlobal(QPoint(0, anchor.height() + 2))
-        else:
-            pt = self.mapToGlobal(QPoint(80, 90))
-        scr = self.screen().availableGeometry() if self.screen() is not None else None
-        h = 600 if scr is None else min(600, scr.bottom() - pt.y() - 10)
-        pop.resize(440, max(300, h))
-        if scr is not None and pt.x() + pop.width() > scr.right():
-            pt.setX(scr.right() - pop.width())
-        pop.move(pt)
-        pop.show()
+        if self._pages_hidden:
+            self.show_score_panel(True)
+        self.show_panel_tab("errors")
         self.timing_list.setFocus()
 
     def show_jump_bar(self):
@@ -9226,59 +10890,121 @@ class MainWindow(QMainWindow):
         self.select(evs[0].element_ids()[0] if evs else m.id)
         self.score_view.set_measure_selection([mi, pi])
 
-    def goto_issue(self, direction):
-        allv = [i for i in (getattr(self, "all_issues", None) or self.issues) if self._issue_shown(i)]
-        if not allv:
-            self.statusBar().showMessage("Aucune erreur signalée.", 3000)
+    def _issue_path(self) -> list:
+        """Errors that F8, the arrows and the blue button go through: those of the type chosen in the list,
+        otherwise the ones counted in the state of the pages."""
+        if self.timing_filter.currentData():
+            out = self._shown_issues()
+            if out:
+                return out
+        out = self._counted_issues()
+        if self.overview():         # (the part shown first)
+            shown = self._score_parts() or ()
+            out = [i for i in out if i.part_index in shown] or out
+        return out
+
+    def next_issue_of_page(self, d: int = 1):
+        """"Next error" (blue button, F8, arrows of the Score panel): next measure to correct on the
+        displayed page, then on the next page with some; d -1: the previous one."""
+        sc = self.project.score
+
+        def page_of(i):
+            return self._issue_page(i.part_index, i.measure_index)
+
+        def at(i):
+            return i.measure_index, i.part_index
+        order = sorted((i for i in self._issue_path() if i.part_index < len(sc.parts)),
+                       key=lambda i: (page_of(i), *at(i)), reverse=d < 0)
+        if not order:
             return
+        here = self.current_page.index if self.current_page is not None else -1
         loc = self.editor.current()
         cur = (loc[1], loc[0]) if loc else (-1, -1)
-        order = sorted(allv, key=lambda i: (i.measure_index, i.part_index))
-        if direction > 0:
-            nxt = next((i for i in order if (i.measure_index, i.part_index) > cur), order[0])
+        mine = [i for i in order if page_of(i) == here]
+        if cur not in [at(i) for i in mine] and mine:
+            nxt = mine[0]   # nothing to correct is selected on this page: from its first one (or its last one)
         else:
-            nxt = next((i for i in reversed(order) if (i.measure_index, i.part_index) < cur), order[-1])
+            nxt = next((i for i in mine if (at(i) > cur if d > 0 else at(i) < cur)), None) or \
+                next((i for i in order if (page_of(i) - here) * d > 0), order[0])
         self._select_measure(nxt.part_index, nxt.measure_index, nxt.voice)
-        for r in range(self.timing_list.count()):
-            it = self.timing_list.item(r)
-            if it.data(Qt.UserRole)[:2] == (nxt.part_index, nxt.measure_index):
-                self.timing_list.setCurrentItem(it)
-                break
+        r = self.timing_list.row_of(nxt.part_index, nxt.measure_index)
+        if r >= 0:
+            self.timing_list.setCurrentRow(r)
+
+    def goto_issue(self, direction):
+        if not self._issue_path():
+            self.statusBar().showMessage("Aucune erreur signalée.", 3000)
+            return
+        self.next_issue_of_page(direction)
 
     # ============================================================ dialogues
     def _part_context(self, si, mi):
-        """Right-click on an instrument name: read full score, systems instruments window (tick,
-        number of staves, edit, insert); otherwise edit the instrument."""
+        """Right-click on an instrument name. Read full score: the staff of this system goes to a free
+        instrument just before or after (staff_reassign), or systems instruments window; the instrument can be
+        edited in every case. Not while pages are being read."""
+        if self.bg is not None:
+            from .reading_guard import NAMES_LATER
+            self.statusBar().showMessage(NAMES_LATER, 8000)
+            return
         sc = self.project.score
         ed = self.editor
         sysr = ed.system_of(mi) if mi >= 0 and sc.kind == "score" and len(sc.parts) > 1 else None
-        if sysr and ed.system_staves(*sysr):
-            self.system_instruments(mi)
-            return
         p = sc.parts[si]
         menu = QMenu(self)
-        menu.addSection(p.full_name() if hasattr(p, "full_name") else p.name)
+        if sysr and ed.system_staves(*sysr):
+            if ed.staff_visible(si, *sysr) and not self.project.is_parts():
+                from . import staff_reassign
+                ms = sc.parts[0].measures
+                menu.addSection(f"Portée des mesures {ms[sysr[0]].number} à {ms[sysr[1]].number} : affecter à")
+                staff_reassign.add_choices(self, menu, si, sysr)
+                menu.addSeparator()
+                self._group_entries(menu, p, sysr)
+            else:
+                menu.addSection(p.full_name())
+            self._act(menu, "Instruments du système…", lambda: self.system_instruments(mi))
+        else:
+            menu.addSection(p.full_name())
         self._act(menu, "Modifier l'instrument…", lambda: self.edit_part(si))
         self._popup(menu)
 
+    def _group_entries(self, menu, part, sysr):
+        """Right-click on the name of a staff shared by several instruments."""
+        grp = next((g for g in self._system_groups(sysr) if g[0] is part), None)
+        if grp is None:
+            return
+        host, guests, split = grp
+        menu.addSection(" / ".join(q.full_name() for q in self.project.score.parts if q is host or q in guests))
+        for txt, v in (("Toutes les notes à tous les instruments du groupe", False),
+                       ("Voix du haut / voix du bas", True)):
+            a = self._act(menu, txt, lambda _=False, v_=v: self.group_systems([sysr], host, guests, v_), checkable=True)
+            a.setChecked(split == v)
+        self._act(menu, "Dégrouper", lambda: self.group_systems([sysr], host, guests, on=False))
+        menu.addSeparator()
+
     def system_instruments(self, mi):
         """Instruments present on each system (checkbox window, original page next to it); move from
-        one system to another in the window and each "Apply" changes the score at once."""
+        one system to another in the window; each change is applied at once. While pages are being read: only in
+        Recognition mode."""
+        if self.bg is not None:
+            from .reading_guard import NAMES_LATER
+            self.statusBar().showMessage(NAMES_LATER, 8000)
+            return
         dlg = self._make_system_dialog(mi)
         if dlg is None:
             QMessageBox.information(self, "Instruments du système", "Aucune portée lue.")
             return
+        dlg.own_window = True
         self._sys_dialog_open, self._sys_dialog_dirty = True, False
-        self._added_page = None
+        undo_ = QShortcut(QKeySequence.Undo, dlg)   # (window of its own: the menus cannot be reached)
+        undo_.activated.connect(lambda: (dlg.discard(), self.undo(), dlg._load()))
         try:
             dlg.exec()
+            dlg.leave()
         finally:
             self._sys_dialog_open = False
             if self._sys_dialog_dirty:
                 self.refresh()
-        if getattr(dlg, "reread_requested", False) and self._added_page is not None:
-            # staves added or deleted by hand: the page is re-read with them
-            self.read_pages([self._added_page])
+        self.page_states_later()
 
     def _make_system_dialog(self, mi):
         """Systems instruments window, opened on the system of measure mi (None: no staff read)."""
@@ -9287,7 +11013,8 @@ class MainWindow(QMainWindow):
         from .. import dictionaries as dic
         pr = self.project
         ed = self.editor
-        systems = [r for r in ed.system_ranges() if ed.system_staves(*r)]
+        from .reading_guard import free_systems
+        systems = free_systems(self)   # (without the pages being read)
         if not systems:
             return None
         cur = ed.system_of(mi)
@@ -9303,18 +11030,177 @@ class MainWindow(QMainWindow):
         def cur(k):
             return self._find_system(keys[k], systems[k])
 
+        def cur_fresh(k):
+            # applying: the systems looked for again on the score as it is now (a re-read since the display can
+            # have moved the measures; a stale range covered two systems: "16 staves requested for 32")
+            self._sys_keys_memo = None
+            return cur(k)
+
         def info(k):
             r_ = cur(k)
             d_ = self._system_info(r_, viewer)
             self._sync_page_to(self._system_page(r_))   # mode bar: page of the system
             return d_
+
+        def apply(k, rows, staves=None, groups=None):
+            return self._panel_apply(dlg, cur_fresh(k), keys[k], rows, staves, groups)
+
+        def copy(k, rows, scope, groups=None):
+            r_ = cur_fresh(k)
+            return self._apply_and_verify(r_, rows, scope, groups=groups), self._copy_counts(r_).get(scope, 0)
+
+        def keep(k, rows, n):
+            r_ = cur_fresh(k)
+            self.keep_counts(keys[k], rows, n, self._system_page(r_), self._system_rank(r_))
         dlg = SystemInstrumentsDialog(self, systems, start, info,
-                                      lambda k, rows, allp, added=None, removed=None:
-                                      self._apply_system(cur(k), rows, allp, added, removed),
-                                      viewer, names, edit=lambda q: self.edit_part(pr.score.parts.index(q)),
+                                      apply, viewer, names,
+                                      edit=lambda q: self.edit_part(pr.score.parts.index(q)),
                                       page_of=lambda k: self._system_page(cur(k)),
-                                      delete=self._delete_instrument)
+                                      delete=self._delete_instrument, copy=copy,
+                                      reach=lambda k: self._copy_counts(cur(k)), parts=self._panel_parts,
+                                      keep=keep, kept=lambda k: self.kept_counts(keys[k]), left=self._panel_left)
+        dlg.project_ref, dlg.system_keys = pr, keys
+
+        def pages_of_all():
+            known = self._system_keys()
+            return [self._system_page(self._find_system(k2, r, known)) for k2, r in zip(keys, systems)]
+        dlg.pages_of_all = pages_of_all
+        dlg.alike_fn = lambda k, h, gs, grouped=False: self._alike_systems(cur(k), h, gs, grouped)
+        dlg.group_fn, dlg.cur_range = self.group_systems, cur_fresh
+        dlg.staff_name = lambda k, h: self._staff_name(cur(k), h)
+        dlg.kept_key = lambda k=None: keys[dlg.k if k is None else k]
         return dlg
+
+    def _order_later(self, order):
+        """Order of the instruments chosen in the panel during a reading: kept for its end (the pages being read
+        have the former one)."""
+        from . import reading_guard as guard
+        ids = [q.id for q in order]
+        if [q.id for q in self.project.score.parts if q.id in set(ids)] == ids:
+            guard.drop(self, ("order", ""))
+            return
+
+        def later():
+            ed = self.editor
+            roots = [q for q in (guard.part_of(self, i) for i in ids) if q is not None]
+            cur = [q for q in self.project.score.parts if ed.divisi_root(q.name)[1] == 1]
+            # (instruments that arrived since: under the one they follow now)
+            for k, q in enumerate(cur):
+                if q not in roots:
+                    roots.insert(roots.index(cur[k - 1]) + 1 if k else 0, q)
+            ed._snapshot("Ordre des instruments", marks=True)
+            ed.reorder_parts(roots)
+            self._instruments_changed()
+        if guard.pending(self, ("order", "")) != ids:
+            guard.defer(self, ("order", ""), "ordre des instruments", later, ids)
+
+    def _system_rank(self, r) -> int:
+        """Rank of system r on its page."""
+        pg = self._system_page(r)
+        on = [rr for rr in self.editor.system_ranges() if self.editor.system_staves(*rr) and self._system_page(rr) == pg]
+        return on.index(r) if r in on else 0
+
+    def order_conflict(self, part, before) -> tuple | None:
+        """(page, instrument) where part is printed on the other side of an instrument that it would pass if it
+        went above before (None: at the end) in the list, although it is well placed now; None: no objection."""
+        sc, ed = self.project.score, self.editor
+        bases = [q for q in sc.parts if ed.divisi_root(q.name)[1] == 1]
+        i = bases.index(part)
+        j = len(bases) if before is None else bases.index(before)
+        passed = bases[j:i] if j < i else bases[i + 1:j]
+        for r in ed.system_ranges():
+            order = [sc.parts[k] for k in ed.system_staves(*r)]
+            if any(q is part for q in order):
+                at = next(k for k, q in enumerate(order) if q is part)
+                for k, q in enumerate(order):
+                    if any(q is x for x in passed) and (k < at) == (j < i):
+                        return self._system_page(r), q
+        return None
+
+    def move_instrument(self, part, before) -> bool:
+        """Order of the instruments of the score: part goes above before (None: at the end). Its staves do not
+        change: the order must stay that of the pages. Undoable."""
+        from ..layout import specs_from_score
+        sc, ed = self.project.score, self.editor
+        bad = self.order_conflict(part, before)
+        if bad is not None:
+            above = sc.parts.index(bad[1]) < sc.parts.index(part)
+            self.statusBar().showMessage(
+                f"Page {bad[0] + 1}, « {part.full_name()} » est imprimé "
+                + ("au-dessous" if above else "au-dessus") + f" de « {bad[1].full_name()} » : l'ordre de la liste "
+                "suit celui des pages.", 10000)
+            return False
+        if self.bg is not None:
+            from . import reading_guard as guard
+            a, b = part.id, before.id if before is not None else None
+
+            def later():
+                p_, b_ = guard.part_of(self, a), guard.part_of(self, b)
+                return p_ is not None and (b is None or b_ is not None) and self.move_instrument(p_, b_)
+            guard.defer(self, ("order", a), f"« {part.full_name()} » déplacé dans la liste", later)
+            return False
+        bases = [q for q in sc.parts if ed.divisi_root(q.name)[1] == 1 and q is not part]
+        k = len(bases) if before is None else next(i for i, q in enumerate(bases) if q is before)
+        self._panel_left()
+        ed._snapshot("Ordre des instruments", marks=True)
+        ed.reorder_parts(bases[:k] + [part] + bases[k:])
+        if self.project.specs is not None:
+            self.project.specs = specs_from_score(sc)
+        self._instruments_changed()
+        return True
+
+    def merge_instruments(self, dst, src, ask: bool = True) -> bool:
+        """src and dst are one and the same instrument: dst receives the staves of src (instrument_merge). ask:
+        refusal said in a window (otherwise a message: end of a reading)."""
+        from .. import instrument_merge as IM
+        from ..layout import specs_from_score
+        if self.bg is not None:
+            from . import reading_guard as guard
+            a, b = dst.id, src.id
+            try:
+                IM.check(self.editor, dst, src)
+            except ValueError as ex:
+                QMessageBox.warning(self, "Fusionner deux instruments", str(ex))
+                return False
+
+            def later():
+                d_, s_ = guard.part_of(self, a), guard.part_of(self, b)
+                return d_ is not None and s_ is not None and self.merge_instruments(d_, s_, ask=False)
+            guard.defer(self, ("merge", b), f"« {src.full_name()} » fusionné avec « {dst.full_name()} »", later)
+            return False
+        self._panel_left()
+        try:
+            res = IM.merge(self.editor, dst, src)
+        except ValueError as ex:
+            if ask:
+                QMessageBox.warning(self, "Fusionner deux instruments", str(ex))
+            else:
+                from ..i18n import tr as _tr
+                self.notify("Fusionner deux instruments", f"« {src.full_name()} », « {dst.full_name()} ». " + _tr(str(ex)))
+                self.toast.show_message("« " + src.full_name() + " » : " + _tr(str(ex)), 12000)
+            return False
+        if self.project.specs is not None:
+            self.project.specs = specs_from_score(self.project.score)
+        self._instruments_changed()
+        self.statusBar().showMessage(f"Instruments fusionnés : « {res.name} » a reçu {res.systems} système(s) "
+                                     "(Ctrl+Z pour annuler).", 8000)
+        return True
+
+    def _instruments_changed(self):
+        self._sys_keys_memo = None
+        self.project.modified = True
+        self._update_title()
+        self._update_undo_state()
+        self._refresh_or_panel()
+        self.page_states_later()
+
+    def _refresh_or_panel(self):
+        """Score redrawn; instruments panel displayed: only when it closes (it stays open, on the same system)."""
+        if getattr(self, "_sys_dialog_open", False):
+            self._sys_dialog_dirty = True
+            self.refresh_pages()
+        else:
+            self.refresh()
 
     def _delete_instrument(self, part) -> bool:
         """Instrument created by mistake: its measures merged into another instrument (on the systems
@@ -9338,12 +11224,24 @@ class MainWindow(QMainWindow):
         if not ok:
             return False
         k = choices.index(txt)
-        dst = others[k - 1][0] if k > 0 else None
-        moved, lost = ed.delete_part(pi, dst)
-        self.project.modified = True
-        self._update_title()
-        self._update_undo_state()
-        self.refresh()
+        into = others[k - 1][1] if k > 0 else None
+        if self.bg is not None:
+            from . import reading_guard as guard
+            a, b = part.id, into.id if into is not None else None
+
+            def later():
+                p_, d_ = guard.part_of(self, a), guard.part_of(self, b)
+                return p_ is not None and (b is None or d_ is not None) and self._delete_part(p_, d_)
+            guard.defer(self, ("delete", a), f"« {part.full_name()} » supprimé", later)
+            return False
+        return self._delete_part(part, into)
+
+    def _delete_part(self, part, into=None) -> bool:
+        """Instrument deleted; into: the one that receives its measures (None: deleted as well)."""
+        sc = self.project.score
+        dst = sc.parts.index(into) if into is not None else None
+        moved, lost = self.editor.delete_part(sc.parts.index(part), dst)
+        self._instruments_changed()
         self.statusBar().showMessage(f"Instrument « {part.full_name()} » supprimé"
                                      + (f" : {moved} système(s) fondu(s)" if moved else "")
                                      + (f", {lost} système(s) de mesures supprimé(s)" if lost and dst is not None
@@ -9361,19 +11259,33 @@ class MainWindow(QMainWindow):
                     best = (b.page, b.y)
         return best
 
-    def _find_system(self, key, old):
+    def _find_system(self, key, old, known=None):
         """Current measures of the system found at key (page, top) — the system of the same page whose
-        top is the nearest; old if it cannot be found."""
-        ed = self.editor
-        now = [r for r in ed.system_ranges() if ed.system_staves(*r)]
+        top is the nearest; old if it cannot be found. known: _system_keys(), when many are looked for at once."""
         if key is None:
             return old
         cands = []
-        for r in now:
-            k2 = self._system_key(r)
+        for r, k2 in self._system_keys() if known is None else known:
             if k2 is not None and k2[0] == key[0]:
                 cands.append((abs(k2[1] - key[1]), r))
         return min(cands)[1] if cands else old
+
+    def _system_keys(self) -> list:
+        """[(system, key)] of the score, kept while the score does not change (the systems window
+        looked for every system again at each page change: several seconds on a large score)."""
+        ed = self.editor
+        sc = self.project.score
+        st = ed.undo_stack
+        # (measures replaced by a re-read without an undo step: their ids change)
+        sig = (id(sc), id(sc.parts), tuple((id(p.measures), len(p.measures)) for p in sc.parts),
+               hash(tuple(tuple(map(id, p.measures)) for p in sc.parts)),   # (quick: asked for each system)
+               len(st), id(st[-1]) if st else None, len(ed.redo_stack))
+        memo = self.__dict__.get("_sys_keys_memo")
+        if memo is not None and memo[0] == sig:
+            return memo[1]
+        out = [(r, self._system_key(r)) for r in ed.system_ranges() if ed.system_staves(*r)]
+        self._sys_keys_memo = (sig, out)
+        return out
 
     def _system_page(self, r) -> int:
         """Index of the page where system r (measures m0..m1) is; 0 if unknown."""
@@ -9390,6 +11302,7 @@ class MainWindow(QMainWindow):
         pages = list(self.project.pages)
         if not (0 <= idx < len(pages)) or pages[idx] is self.current_page:
             return
+        self.page_states_later()
         self.current_page = pages[idx]
         self._update_page_nav()
         self.pages_list.blockSignals(True)
@@ -9407,18 +11320,7 @@ class MainWindow(QMainWindow):
         m0, m1 = r
         vis = ed.system_staves(m0, m1)
 
-        def base_of(pi):
-            root, n = ed.divisi_root(sc.parts[pi].name)
-            if n == 1:
-                return pi
-            return next((j for j, q in enumerate(sc.parts) if q.full_name() == root and
-                         ed.divisi_root(q.name)[1] == 1), pi)
-        counts, lus = {}, {}
-        for pi in vis:
-            b = base_of(pi)
-            counts[b] = counts.get(b, 0) + 1
-            lb = ed.staff_label(pi, m0, m1)
-            lus.setdefault(b, []).append(f"« {lb} »" if lb else "")
+        counts, lus = self._system_counts(r)
         rows = [(q, q.full_name(), counts.get(pi, 0), " ".join(x for x in lus.get(pi, []) if x))
                 for pi, q in enumerate(sc.parts) if ed.divisi_root(q.name)[1] == 1]
 
@@ -9434,6 +11336,9 @@ class MainWindow(QMainWindow):
             x0, y0 = min(b.x for b in bbs), min(b.y for b in bbs)
             x1, y1 = max(b.x + b.w for b in bbs), max(b.y + b.h for b in bbs)
             marks.append((x0, y0, x1 - x0, y1 - y0, str(k + 1)))
+        # staves of this system detected but without any measure (their instrument was not found at the
+        # reading): offered in the window as staves to assign (they are read at the re-read)
+        unread = self._unread_staves(r, vis, pages[pidx])
         viewer.show_page(pidx)
         viewer.set_marks(pidx, marks, focus=(marks[0][0], marks[0][1], marks[-1][2],
                                              marks[-1][1] + marks[-1][3] - marks[0][1]))
@@ -9445,8 +11350,214 @@ class MainWindow(QMainWindow):
         after = self._similar_systems(r, "after")
         return {"title": f"Page {pidx + 1}, système {no} (mesures {sc.parts[0].measures[m0].number}"
                          f"–{sc.parts[0].measures[m1].number})",
-                "rows": rows, "n_staves": len(vis), "same": len(same), "same_after": len(after),
-                "same_all": len(alls)}
+                "rows": rows, "groups": self._system_groups(r), "n_staves": len(vis), "same": len(same), "same_after": len(after),
+                "same_all": len(alls), "unread": unread, **self._panel_structure(r, vis, pages[pidx], marks)}
+
+    def _panel_structure(self, r, vis, page, marks) -> dict:
+        """Staves drawn by hand on the page since its reading that belong to system r ("manual": x, y, w, h), and
+        names of the staves already chosen for its next reading ("forced")."""
+        if not getattr(page, "read", False):
+            return {}
+        mids = [(st.lines[0] + st.lines[-1]) / 2 for st in page.staves if len(st.lines) > 1]
+        si = self._staff_system(r, page)
+        out = []
+        for x0, y0, x1, y1 in page.manual_staves or []:
+            m = (y0 + y1) / 2
+            if any(abs(m - v) < (y1 - y0) / 2 for v in mids):
+                continue   # read since
+            near = min((st for st in page.staves if len(st.lines) > 1),
+                       key=lambda st: abs((st.lines[0] + st.lines[-1]) / 2 - m), default=None)
+            if near is not None and near.system == si:
+                out.append([x0, y0, x1 - x0, y1 - y0])
+        forced = next((e[1] for e in (page.forced_systems or []) if e and e[0] == si), None)
+        return {"manual": out, "forced": forced}
+
+    def _staff_system(self, r, page):
+        """System of the reading (StaffInfo.system) of the measures r on the page, or None."""
+        sc = self.project.score
+        sts = list(getattr(page, "staves", None) or [])
+        ids = [sts[m.staff_index].system for pi in self.editor.system_staves(*r)
+               for m in sc.parts[pi].measures[r[0]:r[1] + 1]
+               if m.bbox is not None and m.bbox.page == page.index and 0 <= m.staff_index < len(sts)]
+        return max(set(ids), key=ids.count) if ids else None
+
+    def _remember_forced(self, r):
+        """Instruments of system r as they are now, kept for the next reading of its page."""
+        from ..shared_staves import remember
+        page = self.project.pages[self._system_page(r)]
+        si = self._staff_system(r, page)
+        if si is None:
+            return
+        remember(self.project.score, page, si, *r)
+        groups = self._staff_groups(r)
+        names = []
+        for g in groups:
+            root, n = self.editor.divisi_root(g[0].name)
+            names.append(g[0].full_name() if n == 1 else "+" + root)
+        rest = [e for e in (page.forced_systems or []) if e and e[0] != si]
+        n_read = sum(1 for st in page.staves if st.system == si)
+        # (two instruments on one staff, or a staff without instrument: left to the reading)
+        ok = all(len(g) == 1 for g in groups) and len(names) == n_read
+        page.forced_systems = rest + ([[si, names]] if ok else [])
+
+    def _unread_staves(self, r, vis, page) -> list:
+        """Staves of the page in the system of r that have no measure (x, y, w, h)."""
+        sc = self.project.score
+        m0, m1 = r
+        used = {sc.parts[pi].measures[i].staff_index for pi in vis for i in range(m0, m1 + 1)
+                if sc.parts[pi].measures[i].bbox is not None and sc.parts[pi].measures[i].bbox.page == page.index}
+        staves = list(getattr(page, "staves", None) or [])
+        sys_ids = [staves[k].system for k in used if 0 <= k < len(staves)]
+        if not sys_ids:
+            return []
+        sid = max(set(sys_ids), key=sys_ids.count)
+        out = []
+        for k, st in enumerate(staves):
+            if k in used or st.system != sid or len(st.lines) < 2:
+                continue
+            sp = (st.lines[-1] - st.lines[0]) / max(1, len(st.lines) - 1)
+            out.append([float(st.x0), float(st.lines[0] - sp), float(st.x1 - st.x0),
+                        float(st.lines[-1] - st.lines[0] + 2 * sp)])
+        # staves deleted before the reading and put back since: not among those of the reading
+        from ..page_state import restored_staves
+        mine = [st for st in staves if st.system == sid and len(st.lines) >= 2]
+        for x0, y0, x1, y1 in restored_staves(page):
+            c = (y0 + y1) / 2
+            if mine and min(st.lines[0] for st in mine) - 6 * (y1 - y0) <= c <= \
+                    max(st.lines[-1] for st in mine) + 6 * (y1 - y0) and \
+                    min(staves, key=lambda st: abs(sum(st.lines) / max(1, len(st.lines)) - c)).system == sid:
+                out.append([float(min(st.x0 for st in mine)), float(y0),
+                            float(max(st.x1 for st in mine) - min(st.x0 for st in mine)), float(y1 - y0)])
+        return out
+
+    def _staff_labels(self, r) -> list:
+        """Names read in front of the staves of system r, top to bottom."""
+        sc = self.project.score
+        pages = list(self.project.pages)
+        out = []
+        for pi in self.editor.system_staves(*r):
+            m = next((m for m in sc.parts[pi].measures[r[0]:r[1] + 1] if m.bbox is not None), None)
+            lab = ""
+            if m is not None and 0 <= m.bbox.page < len(pages):
+                sts = getattr(pages[m.bbox.page], "staves", None) or []
+                if 0 <= m.staff_index < len(sts):
+                    lab = sts[m.staff_index].label or ""
+            out.append(lab)
+        return out
+
+    def _wanted_by_labels(self, rr, objs, by_label):
+        """[(part, staves)] for the similar system rr: the staves named like those of the applied system take
+        the same instrument, the others the instrument at their position; None if that gives an instrument
+        twice (position kept)."""
+        sc = self.project.score
+        per_staff = [o for o, c in objs for _ in range(c)]
+        labs = self._staff_labels(rr)
+        if len(labs) != len(per_staff):
+            return None
+        got = []
+        from ..layout import role_key
+        for lb_, o in zip(labs, per_staff):
+            k_ = role_key(lb_) if lb_ else ""
+            got.append(by_label.get(k_, o) if k_ else o)
+        if got == per_staff:
+            return None
+        multi = {id(o) for o, c in objs if c > 1}
+        out = []
+        for o in got:
+            if out and out[-1][0] is o and id(o) in multi:
+                out[-1][1] += 1
+            else:
+                out.append([o, 1])
+        if len({id(o) for o, _ in out}) != len(out):
+            return None
+        return [(sc.parts.index(o), c) for o, c in out]
+
+    def _forced_names(self, objs) -> list:
+        """Names of the staves of a system for PageImage.forced_systems: [(part, number of staves)] → one
+        name per staff, "+name" for the other staves of the same instrument."""
+        out = []
+        for obj, cnt in objs:
+            nm = obj.full_name()
+            out += [nm] + ["+" + nm] * (cnt - 1)
+        return out
+
+    def _staff_groups(self, r) -> list:
+        """Parts of system r grouped by staff, from top to bottom: [[part, …], …] (two instruments
+        sharing a staff: one group)."""
+        ed = self.editor
+        sc = self.project.score
+        out, keys = [], []
+        for pi_ in ed.system_staves(*r):
+            q = sc.parts[pi_]
+            b = next((q.measures[i].bbox for i in range(r[0], min(r[1] + 1, len(q.measures)))
+                      if q.measures[i].bbox is not None), None)
+            k = (b.page, q.measures[next(i for i in range(r[0], r[1] + 1) if q.measures[i].bbox is b)].staff_index) \
+                if b is not None else None
+            if k is not None and k in keys:
+                out[keys.index(k)].append(q)
+            else:
+                keys.append(k)
+                out.append([q])
+        return out
+
+    def _follow_substitutions(self, r, old_staves, respell: bool = True) -> int:
+        """After a change of the instrument of some staves of system r ("Percussion" → "Drum set"): the
+        following systems with as many staves whose staff at the same place still has the old
+        instrument receive the new one too; the other staves stay as they are. respell False: the caller gives the
+        pitches again itself. Returns the number of systems changed."""
+        ed = self.editor
+        self._sys_keys_memo = None
+        new_g = self._staff_groups(r)
+        if len(sum(new_g, [])) != len(old_staves):
+            return 0
+        # old groups: same staves as now (the parts of the window replaced one for one)
+        old_g, k_ = [], 0
+        for g in new_g:
+            old_g.append(old_staves[k_:k_ + len(g)])
+            k_ += len(g)
+        subst = {}
+        for o, n in zip(old_g, new_g):
+            if len(o) == 1 and len(n) == 1 and o[0] is not n[0]:
+                if subst.get(id(o[0]), n[0]) is not n[0]:
+                    return 0   # (an instrument split between two others: no rule to follow)
+                subst[id(o[0])] = (o[0], n[0])
+        if not subst:
+            return 0
+        from . import reading_guard as guard
+        guard.follow_later(self, r, old_g, subst)   # (pages being read: as soon as they are checked)
+        return self._follow_on([rr for rr in ed.system_ranges() if rr[0] > r[0] and ed.system_staves(*rr)
+                                and guard.free(self, rr)], old_g, subst, respell)
+
+    def _follow_on(self, ranges, old_g, subst, respell: bool = True) -> int:
+        """Changes of instruments subst ({id(part): (former, new)}) taken by those of the systems that have as many
+        staves as old_g and still the former instrument at the same place. Returns the number of systems changed."""
+        ed = self.editor
+        sc = self.project.score
+        n_done = 0
+        for rr in ranges:
+            g = self._staff_groups(rr)
+            if len(g) != len(old_g):
+                continue
+            if any(id(q) in subst for h, gs, _sp in self._system_groups(rr) for q in (h, *gs)):
+                continue   # (grouped by hand on that system)
+            flat, changed = [], False
+            for cur, o in zip(g, old_g):
+                if len(cur) == 1 and len(o) == 1 and cur[0] is o[0] and id(o[0]) in subst:
+                    flat.append(subst[id(o[0])][1])
+                    changed = True
+                else:
+                    flat.extend(cur)
+            if not changed or len({id(x) for x in flat}) != len(flat):
+                continue
+            try:
+                ed.set_system_instruments(rr[0], rr[1], [(sc.parts.index(x), 1) for x in flat], record=False,
+                                          respell=respell)
+                self._remember_forced(rr)
+                n_done += 1
+            except ValueError:
+                continue
+        self._sys_keys_memo = None
+        return n_done
 
     def _similar_systems(self, r, scope: str) -> list:
         """Systems similar to r (same number of staves), r excluded: scope "page" (same page),
@@ -9463,8 +11574,9 @@ class MainWindow(QMainWindow):
                          if v and sc.parts[v[0]].measures[i].bbox is not None), None)
         p0 = page_of(r)
         out = []
+        from .reading_guard import free
         for rr in ed.system_ranges():
-            if rr == r or len(ed.system_staves(*rr)) != len(vis):
+            if rr == r or len(ed.system_staves(*rr)) != len(vis) or not free(self, rr):
                 continue
             if scope in ("page", True) and page_of(rr) != p0:
                 continue
@@ -9473,48 +11585,117 @@ class MainWindow(QMainWindow):
             out.append(rr)
         return out
 
-    def _apply_system(self, r, all_rows, page_all: bool, added=None, removed=None) -> str:
-        """Applies the instruments window to system r; returns an error message or "". added: staves
-        added by hand [(rank, page rank, y, h)]; removed: staves detected by mistake [(page rank,
-        x0, y0, x1, y1)] — stored on the page, the re-read ignores them (the score is only changed
-        at the re-read)."""
+    def _named_systems(self, r, scope) -> list:
+        """Systems with another number of staves than r where staves have the same names as in r but another
+        instrument: [(system, [(part, staves)])] (see system_names.plan); scope as in _similar_systems."""
+        from .. import system_names as SN
+        from .reading_guard import free
+        ed = self.editor
+        parts = self.project.score.parts
+        if scope in ("one", "", None, False):
+            return []
+        src = self._staff_groups(r)
+        labs = self._staff_labels(r)
+        if any(len(g) != 1 for g in src) or len(labs) != len(src) or not any(labs):
+            return []
+        src = [g[0] for g in src]
+        page = self._system_page(r)
+        out = []
+        for rr in ed.system_ranges():
+            if rr == r or (scope == "after" and rr[0] < r[0]) or not free(self, rr) or \
+                    (scope in ("page", True) and self._system_page(rr) != page):
+                continue
+            cur = self._staff_groups(rr)
+            if not cur or len(cur) == len(src) or any(len(g) != 1 for g in cur):
+                continue
+            wanted = SN.plan(labs, src, self._staff_labels(rr), [g[0] for g in cur], parts)
+            if wanted is not None:
+                out.append((rr, wanted))
+        return out
+
+    def _copy_counts(self, r) -> dict:
+        """Systems that a copy of the instruments of r would reach, for each choice of the panel."""
+        named = [rr for rr, _w in self._named_systems(r, "all")]
+        page = self._system_page(r)
+        n = {"all": len(named), "after": sum(1 for rr in named if rr[0] > r[0]),
+             "page": sum(1 for rr in named if self._system_page(rr) == page)}
+        return {s: len(self._similar_systems(r, s)) + n[s] for s in ("page", "after", "all")}
+
+    def _copy_by_names(self, r, scope, groups=None) -> list:
+        """Gives the instruments of r to the staves with the same names of the systems that have another number
+        of staves. Returns the names read, to be learned."""
+        ed = self.editor
+        sc = self.project.score
+        read = []
+        for rr, wanted in self._named_systems(r, scope):
+            read += ed.set_system_instruments(rr[0], rr[1], [(sc.parts.index(p), n) for p, n in wanted], record=False)
+            if groups is not None:
+                self._set_system_groups(rr, groups)
+            self._remember_forced(rr)
+        self._sys_keys_memo = None
+        return read
+
+    def _apply_and_verify(self, r, all_rows, page_all: bool, staves=None, learned=None, groups=None) -> str:
+        """Instruments window applied to system r. The page is not considered checked for all that: only the
+        user confirms it (blue button)."""
+        try:
+            page = list(self.project.pages)[self._system_page(r)]
+        except Exception:  # noqa: BLE001
+            page = None
+        n0 = len(self.project.score.parts)
+        new_names = [str(nm) for obj, nm, cnt, _p in all_rows if obj is None]
+        from .reading_guard import score_lock
+        with score_lock(self):
+            err = self._apply_system(r, all_rows, page_all, staves, learned, groups)
+        if not err:
+            if new_names and len(self.project.score.parts) > n0:
+                # new instrument: the following readings take it into account (list of the score's parts)
+                self.project.specs = None
+                if page is not None:
+                    self.project.confirm_named(new_names, (page.index,))
+            self.page_states_later()
+        return err
+
+    def _apply_system(self, r, all_rows, page_all: bool, staves=None, learned=None, groups=None) -> str:
+        """Applies the instruments window to system r; returns an error message or "". page_all: also to the
+        similar systems ("page", "after", "all"). staves: the staves of the system are not those of its reading
+        any more ({"page", "added": drawn [x, y, w, h], "before": those already stored, "removed": [(page, x0,
+        y0, x1, y1)], "n": staves of the panel, "count": how many the reading did not have}) — everything is stored on the page
+        for its next reading, the notes of the score do not change. learned: list that receives the
+        names to learn (learned at once otherwise). groups: instruments that share the staff of another one,
+        [(rank of the host in all_rows, ranks of its guests, upper / lower voices)]; None: as they are."""
         from .. import dictionaries as dic
         from ..layout import spec_from_label, specs_from_score
         pr = self.project
         sc = pr.score
         ed = self.editor
+        from . import reading_guard as guard
+        if not guard.free(self, r):
+            return guard.PAGE_BUSY
         m0, m1 = r
         vis = ed.system_staves(m0, m1)
-        if removed:
-            pages_ = list(pr.pages)
-            xs = [sc.parts[pi_].measures[i_].bbox for pi_ in vis for i_ in range(m0, m1 + 1)
-                  if sc.parts[pi_].measures[i_].bbox is not None]
-            for pg, x0_, y0_, x1_, y1_ in removed:
-                if 0 <= pg < len(pages_):
-                    rs_ = getattr(pages_[pg], "removed_staves", None)
-                    if rs_ is None:
-                        pages_[pg].removed_staves = rs_ = []
-                    rs_.append([int(x0_), int(y0_), int(x1_), int(y1_)])
-                    self._added_page = pages_[pg]
-            for rk, pg, y, h in (added or []):
-                if 0 <= pg < len(pages_):
-                    x0_ = min(b.x for b in xs) if xs else 0
-                    x1_ = max(b.x + b.w for b in xs) if xs else pages_[pg].width
-                    ms_ = getattr(pages_[pg], "manual_staves", None)
-                    if ms_ is None:
-                        pages_[pg].manual_staves = ms_ = []
-                    ms_.append([int(x0_), int(y), int(x1_), int(y + h)])
-            pr.modified = True
-            self._update_title()
-            return ""
+        old_staves = [sc.parts[pi_] for pi_ in vis]   # (before a new instrument shifts the ranks)
+        # parts of the window taken again from the score by their identifier: an undo (refused application,
+        # Ctrl+Z) replaces the part objects by copies, the window kept the old ones — equal in value, they were
+        # put in the score a second time (all the staves doubled: "9 staves requested for 17")
+        ids_ = {id(p) for p in sc.parts}
+        by_id = {getattr(p, "id", None): p for p in sc.parts}
+        all_rows = [((by_id.get(getattr(o, "id", None), o) if o is not None and id(o) not in ids_ else o),
+                     n, c, (by_id.get(getattr(pv, "id", None), pv) if pv is not None and id(pv) not in ids_
+                            else pv)) + tuple(rest)
+                    for o, n, c, pv, *rest in all_rows]
         # other systems: similar ones on the page (page_all=True / "page"), following ones, all
         same = self._similar_systems(r, "page" if page_all is True else page_all) if page_all else []
-        ed._snapshot("Instruments du système")
+        # instruments grouped or ungrouped, nothing else: the staves are not given again
+        only_groups = groups is not None and not staves and not page_all and self._same_as_score(r, all_rows)
+        ed._snapshot("Instruments du système", marks=True)
         batch, ed._batch = ed._batch, True
-        learned = []
+        names_read = []
         try:
             objs, order = [], []
             prev_obj = None
+            from ..tones import piece_keys
+            piece = piece_keys(sc)
             for obj, name, cnt, _prev in all_rows:
                 if obj is None:
                     sp = spec_from_label(name, name)
@@ -9527,43 +11708,130 @@ class MainWindow(QMainWindow):
                     part.number, part.instrument, part.instrument_key, part.octave = (sp.number, sp.instrument,
                                                                                 sp.instrument_key, sp.octave)
                     part.transpose_chromatic, part.transpose_diatonic = tc, td
+                    st_ = getattr(name, "settings", None)
+                    if st_:
+                        # settings of the Instrument window: transposition, label (character), keys
+                        from .. import dictionaries as _dic
+                        part.transpose_chromatic, part.transpose_diatonic = st_["chromatic"], st_["diatonic"]
+                        tk_ = next(((t, o) for t in _dic.TRANSPOSING_KEYS for o in range(-3, 4)
+                                    if _dic.transposition_of(t, o) == (st_["chromatic"], st_["diatonic"])), None)
+                        if tk_ is not None:
+                            part.instrument_key, part.octave = tk_
+                        part.display_label = st_.get("label", "") or ""
+                        part.tones = [dict(t) for t in st_.get("tones") or []]
+                        part.no_key = bool(st_.get("no_key"))
+                    from .. import tones as _T
+                    _T.follow_piece(sc, part, piece)
                     obj = part
                 prev_obj = obj
                 order.append(obj)
                 if cnt:
                     objs.append((obj, cnt))
             # order of the list (instruments moved by dragging) kept in the score
-            ed.reorder_parts(order)
-            pages_ = list(pr.pages)
-            add_ = [(rk, pages_[pg].index, y, h) for rk, pg, y, h in (added or []) if 0 <= pg < len(pages_)]
-            # stored on the page: a re-read takes them into account (not detected otherwise)
-            for rk, pg, y, h in (added or []):
-                if 0 <= pg < len(pages_):
-                    xs = [sc.parts[pi_].measures[i_].bbox for pi_ in vis for i_ in range(m0, m1 + 1)
-                          if sc.parts[pi_].measures[i_].bbox is not None]
-                    x0_ = min(b.x for b in xs) if xs else 0
-                    x1_ = max(b.x + b.w for b in xs) if xs else pages_[pg].width
-                    ms_ = getattr(pages_[pg], "manual_staves", None)
-                    if ms_ is None:
-                        pages_[pg].manual_staves = ms_ = []
-                    ms_.append([int(x0_), int(y), int(x1_), int(y + h)])
-            self._added_page = pages_[added[0][1]] if added and 0 <= added[0][1] < len(pages_) else None
-            for rr in [r] + same:
+            if self.bg is None:
+                ed.reorder_parts(order)
+            else:
+                self._order_later(order)
+            grouped = None if groups is None else [(order[h], [order[g] for g in gs], sp) for h, gs, sp in groups]
+            if staves:
+                self._store_structure(r, staves, objs, grouped)
+            from ..layout import role_key
+            by_label = None
+            if same and not staves:
+                # similar systems: each staff goes to the instrument of the staff with the same name here ("1 Not."
+                # → the first notary), by position only when its name is not one of this system's names
+                per_staff = [o for o, c in objs for _ in range(c)]
+                labs_r = self._staff_labels(r)
+                if len(labs_r) == len(per_staff):
+                    cnt_ = {}
+                    for lb_, o in zip(labs_r, per_staff):
+                        k_ = role_key(lb_) if lb_ else ""
+                        if k_:
+                            cnt_.setdefault(k_, set()).add(id(o))
+                    by_label = {}
+                    single = {id(o) for o, c in objs if c == 1}
+                    for lb_, o in zip(labs_r, per_staff):
+                        k_ = role_key(lb_) if lb_ else ""
+                        if k_ and len(cnt_[k_]) == 1 and id(o) in single:
+                            by_label[k_] = o
+            same_keys = [self._system_key(x) for x in same]
+            skipped = []
+            for rr, key_ in zip([r] + same, [None] + same_keys) if not staves else ():
+                if rr != r:
+                    # the systems are looked for again (place on the original): applying the previous ones can
+                    # change the measure ranges of the systems, and a stale range covered two systems ("15 staves
+                    # requested for 28")
+                    self._sys_keys_memo = None
+                    rr = self._find_system(key_, rr)
+                    if len(ed.system_staves(*rr)) != sum(c for _o, c in objs):
+                        skipped.append(rr)
+                        continue
                 wanted = [(sc.parts.index(o), c) for o, c in objs]
-                learned += ed.set_system_instruments(rr[0], rr[1], wanted, record=False,
-                                                     added=add_ if rr == r else None)
+                before = [[q.id for q in g] for g in self._staff_groups(rr)] if rr != r else []
+                if rr != r and by_label:
+                    w2 = self._wanted_by_labels(rr, objs, by_label)
+                    if w2 is not None:
+                        wanted = w2
+                self._applying_rr = rr
+                try:
+                    if not only_groups:
+                        names_read += ed.set_system_instruments(rr[0], rr[1], wanted, record=False, respell=rr[0] < m0)
+                    if grouped is not None:
+                        self._set_system_groups(rr, grouped)
+                    self._remember_forced(rr)
+                    if rr != r:
+                        self._copied_by_position(rr, before, by_label or {}, self._staff_labels(r))
+                except ValueError as ex_:
+                    if rr == r:
+                        raise
+                    skipped.append(rr)   # similar system that is not one after all: left as it is
+                    try:
+                        crashlog.log(f"système semblable ignoré : {ex_} ; mesures {rr[0]}–{rr[1]}")
+                    except Exception:  # noqa: BLE001
+                        pass
+            if page_all and not staves:
+                names_read += self._copy_by_names(r, "page" if page_all is True else page_all, grouped)
+            if skipped:
+                self.statusBar().showMessage(
+                    f"{len(skipped)} système(s) semblable(s) laissé(s) tel(s) quel(s) : nombre de portées différent.",
+                    8000)
+            elif not page_all and not staves and not only_groups:
+                n_f = self._followed_n = self._follow_substitutions(r, old_staves, respell=False)   # (_finish below)
+                if n_f:
+                    self.statusBar().showMessage(
+                        f"Changement d'instrument repris sur {n_f} système(s) suivant(s) semblable(s) où la portée "
+                        "avait le même instrument (Ctrl+Z pour annuler).", 10000)
         except ValueError as ex:
             ed._batch = batch
             ed.undo()
+            try:
+                vis_ = ed.system_staves(*r)
+                rr_ = getattr(self, "_applying_rr", None) or r
+                crashlog.log(f"instruments du système refusés : {ex} ; mesures {r[0]}–{r[1]} (refus sur "
+                             f"{rr_[0]}–{rr_[1]}, portées {[sc.parts[i].full_name() for i in ed.system_staves(*rr_)]}, "
+                             f"systèmes {ed.system_ranges()[:40]}) ; portées "
+                             f"{[sc.parts[i].full_name() for i in vis_]} ; demandées "
+                             f"{[(getattr(o, 'name', n), c) for o, n, c, *_ in all_rows if c]} ; {staves or ''}")
+            except Exception:  # noqa: BLE001
+                pass
             return str(ex)
         finally:
             ed._batch = batch
         for pi in range(len(sc.parts)):
             ed._finish(pi, range(m0, len(sc.parts[pi].measures)))
-        for lb, pi in dict.fromkeys(learned):   # one application = one assignment
+        if self.bg is not None and not staves:
+            now = [q for g in self._staff_groups(r) for q in g]
+            changed = {q.id for a, b in zip(old_staves, now) if a is not b for q in (a, b)} \
+                if len(now) == len(old_staves) else {q.id for q in old_staves} ^ {q.id for q in now}
+            if changed:
+                guard.by_hand(self, changed, (self._system_page(r),))
+        for lb, pi in dict.fromkeys(names_read):   # one application = one assignment
             q = sc.parts[pi]
             if ed.divisi_root(q.name)[1] == 1:
-                dic.learn_label(lb, q.instrument or q.name)
+                if learned is None:
+                    dic.learn_label(lb, q.instrument or q.name)
+                else:
+                    learned.append((lb, q.instrument or q.name))
         if pr.specs is not None and len(pr.specs) != len(sc.parts):
             pr.specs = specs_from_score(sc)
         elif pr.specs:
@@ -9577,9 +11845,57 @@ class MainWindow(QMainWindow):
         else:
             self.refresh()
         self._update_title()
-        self.statusBar().showMessage("Instruments du système mis à jour.", 5000)
+        self._update_undo_state()
+        self.statusBar().showMessage("Noté sur la page, repris à sa relecture (bouton bleu)." if staves else
+                                     "Instruments du système mis à jour.", 5000)
         return ""
 
+    def _copied_by_position(self, rr, before, by_label, src_labels=None):
+        """System rr received a copy: a staff whose instrument changed without its name being read there is only
+        likely (same place) — the page is to confirm."""
+        from ..layout import role_key
+        from ..system_names import match_names
+        now = [[q.id for q in g] for g in self._staff_groups(rr)]
+        labs = self._staff_labels(rr)
+        named = match_names(src_labels or [], labs)
+        if len(now) == len(before) == len(labs) and not any(
+                a != b and role_key(lb or "") not in by_label and named[k] != k
+                for k, (a, b, lb) in enumerate(zip(before, now, labs))):
+            return
+        page = self.project.pages[self._system_page(rr)]
+        why = f"Instruments copiés sans nom lu (système {self._system_rank(rr) + 1})"
+        if why not in page.confirm:
+            page.confirm = list(page.confirm) + [why]
+
+    def _store_structure(self, r, staves: dict, objs, groups=None):
+        """Staves drawn, deleted or read without instrument: kept on the page with the instruments chosen, for
+        its next reading."""
+        from ..page_state import structure
+        page = self.project.pages[staves["page"]]
+
+        def box(b):
+            x, y, w, h = b
+            return [int(x), int(y), int(x + w), int(y + h)]
+        old = [box(b) for b in staves["before"]]
+        page.manual_staves = [b for b in (page.manual_staves or []) if [int(v) for v in b] not in old] + \
+            [box(b) for b in staves["added"]]
+        page.removed_staves = list(page.removed_staves or []) + \
+            [[int(v) for v in b[1:]] for b in staves["removed"]]
+        si = self._staff_system(r, page)
+        if si is not None:
+            page.forced_systems = [e for e in (page.forced_systems or []) if e and e[0] != si] + \
+                [[si, self._forced_names(objs)]]
+            if groups is not None:
+                from ..shared_staves import set_page_groups
+                set_page_groups(page, si, [[h.full_name(), [g.full_name() for g in gs], sp, 0.0]
+                                           for h, gs, sp in groups])
+        ys = [m.bbox.y + m.bbox.h / 2 for pi in self.editor.system_staves(*r)
+              for m in self.project.score.parts[pi].measures[r[0]:r[0] + 1] if m.bbox is not None]
+        seen = dict(page.reread or {})
+        if staves["count"] and not staves["removed"]:
+            seen.update(kind="staves", n=int(staves["count"]), struct=structure(page))
+        seen["ys"] = list(seen.get("ys", [])) + ([float(min(ys))] if ys else [])
+        page.reread = seen
 
     def show_learned_labels(self):
         """Staff labels learned by reassignment ("Vons" → Violon…)."""
@@ -9593,9 +11909,9 @@ class MainWindow(QMainWindow):
                                     "les autres partitions.")
             return
         lines = "\n".join(f"{k}  →  {v}" for k, v in sorted(d.items()))
-        r = QMessageBox.question(self, "Noms d'instruments appris",
+        r = ask(self, "Noms d'instruments appris",
                                  f"{len(d)} nom(s) appris :\n\n{lines}\n\nTout oublier ?",
-                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No, yes="Tout oublier", no="Garder")
         if r == QMessageBox.Yes:
             dic.forget_labels()
 
@@ -9613,17 +11929,47 @@ class MainWindow(QMainWindow):
             return
         p = sc.parts[pi]
         from .. import tones as _T
-        r = dialogs.ask_part(self, p.name, p.transpose_chromatic, p.transpose_diatonic,
-                             getattr(p, "display_label", "") or "", _T.part_tones(p) if p.tones else None,
-                             bool(getattr(p, "no_key", False)))
+        _T.declare_changes(p)   # changes of key found by the reading: shown in the window, and removable there
+        snd = dict(getattr(p, "sound", None) or {})
+        from . import reading_guard as guard
+        now = (p.name, p.transpose_chromatic, p.transpose_diatonic, getattr(p, "display_label", "") or "",
+               _T.part_tones(p) if p.tones else None, bool(getattr(p, "no_key", False)))
+        r = dialogs.ask_part(self, *(guard.pending(self, ("part", p.id)) or now), sound=snd, part=p,
+                             preview=lambda s_, p_=p: self.preview_part_sound(p_, s_),
+                             preset_names=self.player.preset_names)
+        self.player.stop()
+        # (pages read while the window was open: the instrument may have another rank, or be a copy)
+        p = guard.part_of(self, p.id)
+        if p is None:
+            return
+        pi = self.project.score.parts.index(p)
+        if r is not None and snd != (getattr(p, "sound", None) or {}):
+            p.sound = snd
+            self.project.modified = True
+            if self._mixer is not None and self._mixer.isVisible():
+                self._mixer.rebuild()
+        if r and self.bg is not None:
+            # name, transposition: at the end (the pages being read have the former ones)
+            if (*r[:4], r[4] or None, *r[5:]) == now:
+                guard.drop(self, ("part", p.id))
+                return
+
+            def later(i=p.id):
+                q = guard.part_of(self, i)
+                if q is None or not self.editor.set_part(self.project.score.parts.index(q), *r):
+                    return False
+                self._instruments_changed()
+            guard.defer(self, ("part", p.id), f"« {p.full_name()} » devient « {r[0]} »" if r[0] != p.name else
+                        f"réglages de « {p.full_name()} »", later, tuple(r))
+            return
         if r and self.editor.set_part(pi, *r):
             self.project.modified = True
-            self.refresh()
+            self._refresh_or_panel()
             self._update_title()
 
     def edit_info(self, detected: str = "", note: str = ""):
-        """Project information: title, composer… and project type (part, parts in sequence, full
-        score, full score + parts)."""
+        """Project information: title, composer… and project type (part, full score, full score
+        rebuilt from parts, full score improved with parts)."""
         sc = self.project.score
         if not detected and not sc.parts:
             lay = getattr(self, "_detected_layout", None)
@@ -9632,21 +11978,14 @@ class MainWindow(QMainWindow):
         if not r:
             return
         meta, ptype = r
-        rebuild = meta.pop("rebuild_conductor", None)
         self.editor.set_metadata(**meta)
-        if rebuild is not None:
-            self.project.score.rebuild_conductor = bool(rebuild)
-            self._window = None
-        if not sc.parts and ptype != getattr(sc, "project_type", ""):
-            sc.project_type = ptype
-            self.source_pane._override = "score" if ptype in ("score", "score_parts") else "part"
         self.project.modified = True
+        if not sc.parts and ptype != getattr(sc, "project_type", ""):
+            self._apply_project_type(ptype)
         self.refresh()
-        self.refresh_pages()   # page groups (parts in sequence) displayed or removed
+        self.refresh_pages()
         self._update_title()
         self.update_modes()
-        if ptype in ("parts", "score_parts"):
-            QTimer.singleShot(0, self.detect_parts)
 
     def _need_selection(self):
         loc = self.editor.current()
@@ -9698,7 +12037,7 @@ class MainWindow(QMainWindow):
         p = sc.parts[loc[0]]
         mi = loc[1]
         r = dialogs.ask_tone(self, T.part_tones(p), T.tone_at(p, mi - 1 if mi > 0 else 0),
-                             bool(getattr(p, "no_key", False)))
+                             T.no_key_at(p, mi), T.tone_at(p, mi) if mi > 0 and p.measures[mi].tone else None)
         if r:
             self.run(ed.set_tone, *r)
 
@@ -9740,7 +12079,27 @@ class MainWindow(QMainWindow):
             except (ValueError, TypeError):
                 return {}
         self._menu_sc = load("menu_shortcuts")
+        # menu entries renamed (0.54.0) or moved to another menu (0.60.1): shortcuts set by right-click follow them
+        renamed = (("capture d'écran", "copie d'écran"), ("Un fichier par instrument", "Un fichier par partie"),
+                   ("Ajouter une section (mouvement)", "Ajouter un mouvement"),
+                   ("Parties exportées/Toutes", "Parties exportées/Tout cocher"),
+                   ("Parties exportées/Aucune", "Parties exportées/Tout décocher")) + MOVED_ENTRIES
+        moved = {}
+        for pid_, seq_ in self._menu_sc.items():
+            new_ = pid_
+            for a_, b_ in renamed:
+                new_ = new_.replace(a_, b_)
+            moved[new_] = seq_
+        if moved != self._menu_sc:
+            self._menu_sc = moved
+            self.settings.setValue("menu_shortcuts", json.dumps(moved, ensure_ascii=False))
         self._user_sc = load("user_shortcuts")
+        # lists of terms of the Notation menu, now in the "Add a text" window: same terms, same shortcuts
+        old_ = "menu:Notation/Textes/"
+        if any(k.startswith(old_) for k in self._user_sc):
+            self._user_sc = {("panel:tb_text/" + k[len(old_):] if k.startswith(old_) else k): v
+                             for k, v in self._user_sc.items()}
+            self.settings.setValue("user_shortcuts", json.dumps(self._user_sc, ensure_ascii=False))
         self.keymap.set_extra({"user:" + k: v for k, v in self._user_sc.items()})
         for pid, a in self._menubar_actions():
             if pid in self._menu_sc and not a.property("km"):
@@ -9749,13 +12108,14 @@ class MainWindow(QMainWindow):
 
     def _menubar_actions(self):
         """[(identifier, action)] of all entries of the menu bar."""
+        from .reading_commands import shortcut_name
         out = []
 
         def walk(menu, path):
             for a in menu.actions():
                 if a.isSeparator() or a.data() == "header":
                     continue
-                t = _atext(a).replace("&", "").split("\t")[0]
+                t = shortcut_name(a)
                 if a.menu() is not None:
                     walk(a.menu(), path + [t])
                 else:
@@ -9800,7 +12160,8 @@ class MainWindow(QMainWindow):
             return
         in_bar = any(x == root.menuAction() for x in self.menuBar().actions())
         if in_bar:
-            pid = "menu:" + "/".join(titles + [text])
+            from .reading_commands import shortcut_name
+            pid = "menu:" + "/".join(titles + [shortcut_name(a)])
             if lazy:
                 self._edit_user_shortcut(pid, text)
             else:
@@ -9832,8 +12193,8 @@ class MainWindow(QMainWindow):
         if other == own or (other is None and qt_other is None):
             return True
         name = (LABELS.get(other) or other.split("/", 1)[-1]) if other else qt_other[0].split("/")[-1]
-        r = QMessageBox.question(self, "Raccourci déjà utilisé",
-                                 f"« {seq} » est déjà utilisé par « {name} ».\nLe lui retirer ?")
+        r = ask(self, "Raccourci déjà utilisé",
+                                 f"« {seq} » est déjà utilisé par « {name} ».\nLe lui retirer ?", yes="Le lui retirer", no="Annuler")
         if r != QMessageBox.Yes:
             return False
         if other and other.startswith("user:"):
@@ -9864,7 +12225,7 @@ class MainWindow(QMainWindow):
     def _edit_menu_shortcut(self, pid, a, label):
         from .shortcut_dialog import ask_shortcut
         cur = a.shortcut().toString(QKeySequence.PortableText)
-        seq = ask_shortcut(self, label, cur)
+        seq = ask_shortcut(self, label, cur, menu=True)
         if seq is None or not self._ask_free(seq, pid):
             return
         a.setShortcut(QKeySequence(seq))
@@ -9944,7 +12305,7 @@ class MainWindow(QMainWindow):
         return None
 
     def move_note(self, d: int):
-        """Moves the note within its measure by the grid value (like Dorico)."""
+        """Moves the note within its measure, or all the selected notes, by the grid value (like Dorico)."""
         if not self._edit_op(self.editor.move_note, d * self.grid_quarters()):
             self.statusBar().showMessage("Déplacement impossible (bord de la mesure, n-olet ou pause de mesure).",
                                          3000)
@@ -10010,7 +12371,7 @@ class MainWindow(QMainWindow):
         side, original on the left ("side")."""
         key = "side" if key == "side" else "stacked"
         orient = Qt.Horizontal if key == "side" else Qt.Vertical
-        self.keypad.set_layout(key)
+        self.selection_bar.set_layout(key)
         if not init:
             self.settings.setValue("view_layout", key)
         if self.splitter.orientation() == orient:
@@ -10026,30 +12387,27 @@ class MainWindow(QMainWindow):
         if len(sz) == 2 and sum(sz) > 100:
             self.settings.setValue(self._split_key(), round(sz[0] / sum(sz), 3))
 
-    PAGES_STRIP = 128   # Pages panel outside Source mode: a column of small thumbnails
-
     def _pages_strip(self, mode: str):
-        """Pages panel: wide in Source mode (where pages are worked on), narrow one-column strip
-        elsewhere; header buttons reduced to the essentials."""
-        if self.mode != mode or not self.pages_dock.isVisible():
+        """Width of the Score panel: one for Source mode (where pages are worked on), another one for the
+        other modes; each is kept as the user leaves it."""
+        if self.mode != mode or self.pages_dock.isHidden():
             return
-        narrow = mode != "source" and not os.environ.get("PS_WIDEPAGES")
-        w_now = self.pages_dock.width()
-        prev = getattr(self, "_pages_narrow", None)
-        if prev is False and narrow:
-            self._pages_wide_w = w_now   # width chosen in Source mode, restored when returning to it
-        for b_ in (self.select_all_button, self.legend_button):
-            b_.setVisible(not narrow)
-        self.info_button.setToolButtonStyle(Qt.ToolButtonIconOnly if narrow else Qt.ToolButtonTextBesideIcon)
-        if narrow:
-            if prev is not True or abs(w_now - self.PAGES_STRIP) > 40 and prev is None:
-                self.resizeDocks([self.pages_dock], [self.PAGES_STRIP], Qt.Horizontal)
-        elif prev is True:
-            self.resizeDocks([self.pages_dock], [int(getattr(self, "_pages_wide_w", 0) or 440)], Qt.Horizontal)
-        self._pages_narrow = narrow
+        kind = "source" if mode == "source" else ""
+        self._pages_kind = kind
+        self.resizeDocks([self.pages_dock], [self._panel_width(kind)], Qt.Horizontal)
+        self._panel_got = -1
+        QTimer.singleShot(0, lambda: setattr(self, "_panel_got", self.pages_dock.width()))
+
+    def _keep_panel_width(self):
+        """Keeps the width chosen by the user, not the one a mode that needs more room has left to it."""
+        kind = getattr(self, "_pages_kind", None)
+        if kind is not None and not self.pages_dock.isHidden() and \
+                self.__dict__.get("_panel_got", -1) not in (-1, self.pages_dock.width()):
+            self._panel_got = self.pages_dock.width()
+            self.settings.setValue(self.PANEL_KEY[kind], self.pages_dock.width())
 
     def toggle_concentration(self, on=None):
-        """Focus mode (Corrections): the score and the palettes only; Pages and Errors panels, mode
+        """Focus mode (Corrections): the score and the palettes only; Score and Errors panels, mode
         bar and original hidden. Back: same command."""
         cur = bool(getattr(self, "_concentration", None))
         on = (not cur) if on is None else bool(on)
@@ -10103,7 +12461,7 @@ class MainWindow(QMainWindow):
         size, the recognised score follows."""
         page = self.current_page
         sp = getattr(page, "staff_space", 0.0) if page is not None else 0.0
-        if self.zoom_link and sp:
+        if self._zoom_linked() and sp:
             target = v * 0.18 / sp
             cur = self.page_view.scale_factor() or 1.0
             if abs(target / cur - 1) > 0.01:
@@ -10112,11 +12470,13 @@ class MainWindow(QMainWindow):
         v = min(ZOOM_MAX, int(v))
         if v != self.score_view.zoom:
             self.score_view.zoom = int(v)
+            if self.overview():
+                self.settings.setValue("overview_zoom", int(v))
             self._schedule_render()
 
     def grid_quarters(self):
         from ..model import TYPE_QUARTERS
-        return TYPE_QUARTERS.get(self.keypad.grid_value(), Fraction(1, 2))
+        return TYPE_QUARTERS.get(self.selection_bar.grid_value(), Fraction(1, 2))
 
     def zoom_fit(self, _again: bool = True):
         """Zoom of the recognised score such that the whole displayed page fits in the view (the
@@ -10135,7 +12495,7 @@ class MainWindow(QMainWindow):
             z = int(max(15, min(ZOOM_MAX, z)))
             if abs(z - self.score_view.zoom) <= 1:
                 return
-            self.keypad.set_zoom(z)
+            self.selection_bar.set_zoom(z)
             self._zoom_slider(z)
             if _again:  # 2nd adjustment once the page is re-engraved
                 QTimer.singleShot(1500, lambda: self.zoom_fit(False))
@@ -10143,11 +12503,13 @@ class MainWindow(QMainWindow):
             "(function(){const p=document.getElementById('pages');return p?p.scrollHeight:0;})()", 0, got)
 
     def zoom_score(self, f):
-        if self.zoom_link and self._linked_zoom() is not None:
+        if self._zoom_linked() and self._linked_zoom() is not None:
             self.page_view.zoom_by(f)  # both views keep the same scale
             return
         self.score_view.zoom = max(15, min(ZOOM_MAX, int(self.score_view.zoom * f)))
-        self.keypad.set_zoom(self.score_view.zoom)
+        self.selection_bar.set_zoom(self.score_view.zoom)
+        if self.overview():
+            self.settings.setValue("overview_zoom", self.score_view.zoom)
         self._schedule_render()
 
     def _schedule_render(self):
@@ -10160,7 +12522,15 @@ class MainWindow(QMainWindow):
 
     def _render_after_zoom(self):
         self._force_scroll_sync = True
-        self.refresh()
+        self._refresh_view()
+
+    def _refresh_view(self, **kw):
+        """Same content drawn again (window resized, zoom): the panels of Recognition mode stay as they are."""
+        self._same_content = True
+        try:
+            self.refresh(**kw)
+        finally:
+            self._same_content = False
 
     def _page_zoom_limit(self):
         """Maximum scale of the original in linked zoom: the one giving 200% to the recognised
@@ -10184,19 +12554,23 @@ class MainWindow(QMainWindow):
         self._zoom_timer.start()
 
     def _sync_zoom(self):
-        if not self.zoom_link:
+        if not self._zoom_linked():
             return
         z = self._linked_zoom()
         cur = self.score_view.zoom
+        if getattr(self, "_zoom_from_page", False) and getattr(self.player, "playing", False):
+            # page turned by the playback: the recognised score keeps its zoom (a second engraving at each page
+            # with another staff space made the score jump while listening)
+            return
         if getattr(self, "_zoom_from_page", False) and z is not None and cur and \
-                abs(z - cur) <= max(1, 0.08 * cur) and not os.environ.get("PS_ZOOMEXACT"):
+                abs(z - cur) <= max(1, 0.08 * cur):
             # another page with a barely different staff space: no new engraving (long for a large score, and
             # the recognised score lost its place)
             return
         if z is not None and z != self.score_view.zoom:
             crashlog.breadcrumb(f"zoom lié : {self.score_view.zoom} → {z}")
             self.score_view.zoom = z
-            self.keypad.set_zoom(z)
+            self.selection_bar.set_zoom(z)
             self._schedule_render()
 
     def toggle_zoom_link(self):
@@ -10221,6 +12595,11 @@ class MainWindow(QMainWindow):
         """The recognised score follows the scrolling of the original (same first measure visible on
         the left; full score: same staff at the top)."""
         import time as _t
+        if self.overview():
+            self._overview_follow()
+            return
+        if getattr(self, "_play_turning", False):
+            return  # page turned by the playback: the score is placed by the notes heard
         if _t.time() - getattr(self, "_page_prog_scroll", 0) < 0.4:
             return  # scrolling of the original driven by the recognised score
         if not hasattr(self, "_scroll_timer"):
@@ -10231,6 +12610,8 @@ class MainWindow(QMainWindow):
         self._scroll_timer.start(60)
 
     def _do_sync_score_scroll(self):
+        if self.overview():
+            return self._overview_follow()
         page = self.current_page
         sc = self.project.score
         if page is None or not sc.parts:
@@ -10291,29 +12672,10 @@ class MainWindow(QMainWindow):
             fy = float(parts_[3]) if len(parts_) > 3 else 0.0
         except ValueError:
             return
+        if self.overview():
+            self._overview_mi = mi      # (the original only follows the clicks)
+            return
         self.score_view.note_view(mi)   # engraving in pieces: the one in view first
-        w_ = getattr(self, "_window", None)
-        if self.project.is_parts() and isinstance(w_, range) and len(w_) > 4:
-            # engraved excerpt of a large score: near its edge, it moves forward (or back)
-            size = len(w_)
-            n_ = max(len(p.measures) for p in self.project.score.parts)
-            if (mi >= w_.start + 0.55 * size and w_.stop < n_) or (mi <= w_.start + 0.03 * size and w_.start > 0):
-                self._rb_anchor = mi
-                # near the edge of the excerpt: it is recentred on the visible measure (otherwise, the measure
-                # still being in the excerpt, it stayed in place: impossible to go back to the first measures)
-                self._window_recenter = True
-                self._window_back = mi <= w_.start + 0.03 * size
-                try:
-                    new_w = self._score_window()
-                    if new_w != w_:
-                        self._render_score()
-                finally:
-                    self._window_recenter = self._window_back = False
-                if new_w != w_:
-                    t_ = getattr(self, "_scroll_timer", None)
-                    if t_ is not None:
-                        t_.stop()   # no realignment on the original: the view stays where it is
-                    self.score_view.scroll_to_measure(mi, frac, None)
         page = self.current_page
         sc = self.project.score
         if page is None or not sc.parts:
@@ -10329,15 +12691,14 @@ class MainWindow(QMainWindow):
             if loc_ and loc_[0] < len(sc.parts) and mi < len(sc.parts[loc_[0]].measures) \
                     and sc.parts[loc_[0]].measures[mi].bbox is not None:
                 si, fy = loc_[0], 0.0
-            if not os.environ.get("PS_NOSTAYPAGE"):
-                # a part whose measure is on the displayed page keeps it: otherwise the original went from the
-                # page of one part to that of another at each scroll, and the recognised score, which follows
-                # it, sent it back (the original "trembled")
-                here = [k_ for k_, p in enumerate(sc.parts) if mi < len(p.measures)
-                        and (shown_ is None or k_ in shown_)
-                        and p.measures[mi].bbox is not None and p.measures[mi].bbox.page == page.index]
-                if here and si not in here:
-                    si, fy = here[0], fy if si is None else 0.0
+            # a part whose measure is on the displayed page keeps it: otherwise the original went from the
+            # page of one part to that of another at each scroll, and the recognised score, which follows
+            # it, sent it back (the original "trembled")
+            here = [k_ for k_, p in enumerate(sc.parts) if mi < len(p.measures)
+                    and (shown_ is None or k_ in shown_)
+                    and p.measures[mi].bbox is not None and p.measures[mi].bbox.page == page.index]
+            if here and si not in here:
+                si, fy = here[0], fy if si is None else 0.0
             if shown_ is not None and si not in shown_:
                 # a single part displayed: the original is always its own
                 si = next((k_ for k_ in shown_ if k_ < len(sc.parts) and mi < len(sc.parts[k_].measures)
@@ -10368,7 +12729,7 @@ class MainWindow(QMainWindow):
         self._page_prog_scroll = _t.time()
         hs, vs = self.page_view.horizontalScrollBar(), self.page_view.verticalScrollBar()
         k = self.page_view.transform().m11() or 1.0
-        dead = 0 if os.environ.get("PS_NOSCROLLDEAD") else 6   # small rounding differences: no back and forth
+        dead = 6   # small rounding differences: no back and forth
 
         def _move(bar, delta):
             if abs(delta) > dead:
@@ -10410,12 +12771,12 @@ class MainWindow(QMainWindow):
         if not keys or self.settings.value("profiles_checked_version", "") == __version__:
             return
         self.settings.setValue("profiles_checked_version", __version__)
-        r = QMessageBox.question(
+        r = ask(
             self, "Apprentissage",
             f"PartiScan a été mis à jour. {len(keys)} profil(s) d'apprentissage ont été créés avec une version "
             "précédente du moteur : ils peuvent maintenant faire lire moins bien.\n\nLes vérifier sur leurs "
             "partitions de référence (lecture avec et sans le profil, quelques minutes) ? Un profil qui fait "
-            "lire moins bien est désactivé (réactivable dans Apprentissage ▸ Gérer).")
+            "lire moins bien est désactivé (réactivable dans Apprentissage ▸ Gérer).", yes="Vérifier les profils", no="Plus tard")
         if r != QMessageBox.Yes:
             return
 
@@ -10456,10 +12817,19 @@ class MainWindow(QMainWindow):
         if getattr(self, "_grips", None):
             from .titlebar import place_grips
             place_grips(self, self._grips)
+        self._redraw_resized()
+
+    def _score_resized(self):
+        """Splitter, panel shown or hidden: the lines of the overview follow the width of the view."""
+        old = getattr(self, "_overview_size", None)
+        if old is not None and self.overview() and old[0] != self.score_view.width():
+            self._redraw_resized()
+
+    def _redraw_resized(self):
         if not hasattr(self, "_resize_timer"):
             self._resize_timer = QTimer(self)
             self._resize_timer.setSingleShot(True)
-            self._resize_timer.timeout.connect(lambda: self._render_score() or self.refresh(rerender=False))
+            self._resize_timer.timeout.connect(lambda: self._render_score() or self._refresh_view(rerender=False))
         self._resize_timer.start(400)
 
     # ============================================================ playback
@@ -10469,21 +12839,251 @@ class MainWindow(QMainWindow):
         else:
             self.play()
 
-    def play(self, from_selection=False):
+    def play(self, from_selection=True, from_start=False, parts=None):
+        """Plays the recognised score: from the selected element (note, rest, measure), otherwise from
+        the start."""
         sc = self.project.score
         if not sc.parts:
+            self.statusBar().showMessage("Rien à lire : la partition reconnue est vide.", 4000)
             return
+        from ..playback import perform
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            perf = perform(sc, self.tempo, self.player.speed, fixed=self.player.fixed_tempo)
+        finally:
+            QApplication.restoreOverrideCursor()
         start = 0.0
-        if from_selection and self.editor.current():
-            from ..midi_export import performance_events
-            _, starts = performance_events(sc)
-            mi = self.editor.current()[1]
-            start = starts[mi] if mi < len(starts) else 0.0
-        self.player.play(sc, start, self.tempo)
+        if from_selection and not from_start:
+            if parts is None:
+                parts = self._play_parts()
+            if parts and len(parts) < len(sc.parts):
+                from ..shared_staves import spans_on
+                at = self._play_anchor()
+                for s in spans_on(sc, at[1], at[1]) if at is not None else ():
+                    if s.host in parts:   # (the staff of a group is that of all its instruments)
+                        parts = set(parts) | set(s.guests)
+                perf = perf.only(parts)     # selected measures or notes: only their staves are heard
+            anchor = self._play_anchor()
+            if anchor is not None:
+                start = perf.time_of(anchor[2], anchor[1]) if anchor[2] else perf.time_of_measure(anchor[1])
+        self._play_window = getattr(self, "_window", None)
+        self._followed_measure = None
+        self._playing_parts = {n.part for n in perf.notes} if parts else None
+        self.score_view.play_start()
+        self.player.play(sc, start, self.tempo, perf=perf)
+        try:
+            self.transport.set_tempo(perf.bpm_at(start))
+        except Exception:  # noqa: BLE001 — display only
+            pass
+
+    def _replay_here(self):
+        """Speed or fixed tempo changed during playback: playback goes on from the measure being played
+        with the new tempo."""
+        pl = self.player
+        if not pl.playing or getattr(pl, "perf", None) is None:
+            return
+        mi = getattr(pl, "current_measure", None)
+        sc = self.project.score
+        from ..playback import perform
+        perf = perform(sc, self.tempo, pl.speed, fixed=pl.fixed_tempo)
+        parts = getattr(self, "_playing_parts", None)
+        if parts:
+            perf = perf.only(parts)
+        start = perf.time_of_measure(mi) if mi is not None else 0.0
+        pl.play(sc, start, self.tempo, perf=perf)
+
+    def _clicked_for_sound(self, element_id):
+        """Click on a note or an object: during playback, playback restarts from it; otherwise the
+        clicked note is heard."""
+        if not element_id:
+            return
+        if self.player.playing:
+            # the staves already heard stay the same (whole score, or the staves of the selection)
+            self.play(parts=getattr(self, "_playing_parts", None) or set(range(len(self.project.score.parts))))
+        else:
+            self.audition(element_id)
+
+    def audition(self, element_id):
+        """Click on a note: it is heard (the clicked note, or the whole chord when the stem or the
+        chord is clicked), with the sound of its instrument; not during playback."""
+        if not element_id or self.player.playing or \
+                not self.settings.value("playback/click_note", True, type=bool):
+            return
+        from .. import playback as PB
+        try:
+            loc = self.project.score.find(element_id)
+            if not loc or loc[2] is None:
+                return
+            pi, mi, e, n = loc
+            note = n if n is not None and n.id == element_id else None
+            keys = PB.element_keys(self.project.score, pi, mi, e, note)
+            if not keys:
+                return
+            part = self.project.score.parts[pi]
+            snd = PB.sound_of(part)
+            self.player.preview(PB.program_of(part), PB.unpitched(part), [tuple(keys)], int(snd["volume"]),
+                                int(snd["pan"]), dur=0.7, quiet=True)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _play_anchor(self):
+        """(part, measure, element id | None) where playback starts: the selected note, rest or chord,
+        or the selected object (dynamic, text, hairpin, slur, tuplet, articulation, clef / key / time
+        signature, barline: the measure after it, measure); None: nothing selected."""
+        ed = self.editor
+        sc = self.project.score
+        sel = ed.selection
+        try:
+            ms = ed.selected_measures()
+        except Exception:  # noqa: BLE001
+            ms = []
+        if ms:
+            return min(ms, key=lambda x: (x[1], x[0])) + (None,)
+        if not sel:
+            return None
+        try:
+            if sel.startswith("part:"):
+                return int(sel[5:]), 0, None
+            if sel.startswith("bar:"):
+                loc = sc.find(sel[4:])
+                if not loc:
+                    return None
+                nxt = loc[1] + 1
+                return (loc[0], nxt, None) if nxt < len(sc.parts[loc[0]].measures) else (loc[0], loc[1], None)
+            if sel.startswith("attr:"):
+                ref = sel.split(":", 2)[2]
+            elif sel.startswith(("mark:", "slur:", "tie:")):
+                ref = sel.split(":")[2] if sel.startswith("mark:") else sel.split(":")[1]
+            elif sel.startswith("tup:"):
+                ref = sel[4:].split(",")[0]
+            else:
+                ref = sel
+            loc = sc.find(ref)
+            if not loc:
+                return None
+            pi, mi, e, n = loc
+            if e is not None:
+                return pi, mi, (n.id if n is not None and n.id == ref else e.id)
+            for dr in sc.parts[pi].measures[mi].directions:
+                if dr.id == ref:      # dynamic, text, tempo, hairpin: from the event it is attached to
+                    return pi, mi, dr.event_id
+            return pi, mi, None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _play_parts(self) -> set[int]:
+        """Parts (staves) heard: those of the selected measures or of several selected notes; empty (all
+        staves): nothing selected, or a single note or object."""
+        ed = self.editor
+        try:
+            ms = ed.selected_measures()
+        except Exception:  # noqa: BLE001
+            ms = []
+        if ms:
+            return {pi for pi, _mi in ms}
+        out = set()
+        if not ed.extra:
+            return out      # a single note or object: playback from it, all staves
+        try:
+            ids = ed.selected_ids() if ed.selection else []
+        except Exception:  # noqa: BLE001
+            ids = []
+        for i in ids:
+            loc = self.project.score.find(i)
+            if loc:
+                out.add(loc[0])
+        return out
+
+    def _play_speed(self, pct: int):
+        self.player.speed = max(0.25, pct / 100)
+        self.settings.setValue("playback/speed", int(pct))
+        self._replay_soon()
+
+    def _play_fixed(self, bpm: int):
+        self.player.fixed_tempo = int(bpm or 0)
+        self.settings.setValue("playback/fixed", int(bpm or 0))
+        self._replay_soon()
+
+    def _replay_soon(self):
+        t = self.__dict__.get("_replay_timer")
+        if t is None:
+            t = self._replay_timer = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(self._replay_here)
+        t.start(250)   # (slider dragged: once it stops)
 
     def _on_play_position(self, ids):
         self.score_view.set_playing(ids)
+        if not ids or not self.player.playing:
+            return
+        # the music heard is outside the engraved excerpt (large score, page by page): the score follows,
+        # once per measure, without touching the selection
+        mi = getattr(self.player, "current_measure", None)
+        if mi is None or mi == getattr(self, "_followed_measure", None):
+            return
+        self._followed_measure = mi
+        w = getattr(self, "_window", None)
+        if self.overview():
+            # (every measure is engraved: only the original has to turn its page)
+            shown = self._score_parts() or [0]
+            bb = self._box_of_measure(shown[0], mi)
+            if bb is not None and 0 <= bb.page < len(self.project.pages) \
+                    and self.project.pages[bb.page] is not self.current_page:
+                import time as _t
+                self._page_prog_scroll = _t.time()
+                self.show_page(self.project.pages[bb.page], keep_view=True)
+                self.score_view.set_playing(ids)
+            return
+        if not isinstance(w, range) or mi in w:
+            return
+        sc = self.project.score
+        perf = self.player.perf
+        parts = sorted({n.part for n in perf.notes}) if perf is not None and perf.notes else [0]
+        pi = parts[0] if parts and parts[0] < len(sc.parts) else 0
+        import time as _t
+        self._play_turning = True
+        try:
+            bb = self._box_of_measure(pi, mi)     # (first staff not printed on this page: another one)
+            pages = self.project.pages
+            if bb is not None and 0 <= bb.page < len(pages) and pages[bb.page] is not self.current_page \
+                    and not self.project.is_parts():
+                self.show_page(pages[bb.page], keep_view=True)
+            self._rb_anchor = mi
+            if self._score_window() != getattr(self, "_window", None):
+                self._render_score()
+        except Exception:  # noqa: BLE001
+            return
+        finally:
+            self._play_turning = False
+            self._page_prog_scroll = _t.time()
+        self.score_view.set_playing(ids)
 
+    def show_mixer(self):
+        from .mixer import MixerWindow
+        if self._mixer is None:
+            self._mixer = MixerWindow(self)
+        else:
+            self._mixer.rebuild()
+        self._mixer.show()
+        self._mixer.raise_()
+        self._mixer.activateWindow()
+        self.player.warm_up()
+
+    def preview_part_sound(self, part, sound: dict | None = None):
+        """Audition of the sound of a part (mixer, Instrument window): sound: settings being chosen."""
+        from .. import playback as PB
+        saved = getattr(part, "sound", None)
+        if sound is not None:
+            part.sound = sound
+        try:
+            snd = PB.sound_of(part)
+            drum = PB.unpitched(part)
+            ok = self.player.preview(PB.program_of(part), drum, PB.preview_keys(part), int(snd["volume"]),
+                                     int(snd["pan"]))
+        finally:
+            part.sound = saved
+        if not ok:
+            self.statusBar().showMessage("Écoute impossible : aucune banque de sons n'est installée.", 5000)
 
     def show_manual(self, chapter: str = ""):
         """Opens the HTML user manual (partiscan/manual/index.html) in the default browser."""
@@ -10499,9 +13099,13 @@ class MainWindow(QMainWindow):
             url.setFragment(chapter)
         QDesktopServices.openUrl(url)
 
-    def show_recognition_help(self):
-        from .help_dialog import show_help
-        show_help(self)
+    def open_project_page(self):
+        """Opens the public page of PartiScan (versions, source code, discussions, problems) in the browser."""
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from ..third_party import SOURCE_URL
+        if not QDesktopServices.openUrl(QUrl(SOURCE_URL)):
+            self.statusBar().showMessage(SOURCE_URL, 10000)
 
     def about(self):
         from .about_dialog import show_about
@@ -10558,5 +13162,10 @@ def _tc_acc(variant: int = 0) -> str:
 
 
 def _app_icon() -> QIcon:
-    path = os.path.join(os.path.dirname(__file__), "icon.png")
-    return QIcon(path) if os.path.exists(path) else QIcon()
+    """icon.png, with its simplified drawings for the small sizes (title bar, taskbar)."""
+    ic = QIcon()
+    for name in ("icon_16", "icon_20", "icon_24", "icon_32", "icon_40", "icon_48", "icon"):
+        path = os.path.join(os.path.dirname(__file__), name + ".png")
+        if os.path.exists(path):
+            ic.addFile(path)
+    return ic

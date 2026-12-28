@@ -2,11 +2,11 @@ from partiscan import dictionaries as D
 
 
 def test_one_letter_misread_by_ocr():
-    # "Grosse calsse" (i read l) on page 1 of La Périchole: unnamed staff, later renamed Triangle
+    # "Grosse calsse" (i read l) on page 1 of La Meunière: unnamed staff, later renamed Triangle
     assert D.match_instrument("Grosse calsse")[0]["name"] == "Bass Drum"
     assert D.match_instrument("Flâte 1")[0]["name"] == "Flute"
     # character names of an opera stay unknown
-    assert D.match_instrument("Guadalena 1e cousine")[0] is None
+    assert D.match_instrument("Rosalba 1e cousine")[0] is None
     assert D.match_instrument("Caisse")[0] is None
 
 

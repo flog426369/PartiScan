@@ -35,7 +35,7 @@ def _scanned_page_image(doc, pg, dpi: int):
         obj = ""
     import re
     if "/ImageMask true" in obj or re.search(r"/Decode\s*\[", obj):
-        # 1-bit mask (e.g. IMSLP scans) or inverted decoding: the raw image reads as a negative; rendered by
+        # 1-bit mask (e.g. old scans) or inverted decoding: the raw image reads as a negative; rendered by
         # the PDF engine
         return None
     try:
@@ -91,10 +91,16 @@ def render_pdf_thumbnail(path: str, page: int, dpi: int = 24) -> np.ndarray:
         return img.copy()
 
 
+def read_bytes(path: str) -> np.ndarray:
+    """Bytes of a file (not np.fromfile: it needs a C FILE* stream, refused on Windows once the C
+    runtime's streams are all taken by a library of the process)."""
+    with open(path, "rb") as f:
+        return np.frombuffer(f.read(), dtype=np.uint8)
+
+
 def load_image(path: str) -> np.ndarray:
     """Loads an image (Unicode paths accepted on Windows)."""
-    data = np.fromfile(path, dtype=np.uint8)
-    img = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+    img = cv2.imdecode(read_bytes(path), cv2.IMREAD_GRAYSCALE)
     if img is None:
         raise ValueError(f"Impossible de lire l'image {os.path.basename(path)}")
     return img
@@ -166,8 +172,8 @@ def keep_pale_staff_lines(gray: np.ndarray, binary: np.ndarray) -> np.ndarray:
     falls between the black of the signs and that grey and erases all the lines. The threshold
     is then raised step by step towards the paper; the step that reveals the most staves
     provides the lines, barlines and stems; the other signs keep the drawing of the original
-    threshold. Normal page: nothing changes (PS_NOPALELINES=1: disabled)."""
-    if os.environ.get("PS_NOPALELINES") or gray.ndim != 2 or min(gray.shape) < 200:
+    threshold. Normal page: nothing changes."""
+    if gray.ndim != 2 or min(gray.shape) < 200:
         return binary
     from .staves import detect_staves
     try:
@@ -319,12 +325,6 @@ def prepare(gray: np.ndarray, deskew: bool = True, pale: bool = True):
     return gray, (keep_pale_staff_lines(gray, b) if pale else b), angle
 
 
-def single_detect() -> bool:
-    """A single staff detection per page (PS_TRIPLEDETECT=1: as before 0.49.19, where the page
-    was detected twice more just to search for faint lines)."""
-    return not os.environ.get("PS_TRIPLEDETECT")
-
-
 def prepare_with_staves(gray: np.ndarray, deskew: bool = True):
     """prepare() followed by staff detection, without doing it twice: prepare() already detects
     the staves to know whether the page has faint lines, then the caller used to detect them
@@ -339,7 +339,7 @@ def prepare_with_staves(gray: np.ndarray, deskew: bool = True):
             gray = rotate(gray, angle)
             b = binarize(gray)
     ps = detect_staves(b)
-    if not ps.staves and not os.environ.get("PS_NOPALELINES"):
+    if not ps.staves:
         b2 = keep_pale_staff_lines(gray, b)
         if b2 is not b:
             b, ps = b2, detect_staves(b2)

@@ -27,20 +27,33 @@ def history_file() -> str:
     return os.path.join(base, "partiscan", "statistics.json")
 
 
+def silent(measure) -> bool:
+    """Measure without any note (whole rest, rests only)."""
+    return all(e.is_rest for e in measure.events)
+
+
+def counted(score, bad) -> list:
+    """Measures of each part taken into account in the rates: those with notes, and the silent ones that have an
+    error (bad: {(part, measure)}). The long rests of a full score made every rate look better."""
+    return [sum(1 for mi, m in enumerate(p.measures) if (pi, mi) in bad or not silent(m))
+            for pi, p in enumerate(score.parts)]
+
+
 def score_stats(score, issues) -> dict:
-    """Score figures (issues: result of timing.bad_timing)."""
+    """Score figures (issues: result of timing.bad_timing). counted: see counted()."""
     bad = {(i.part_index, i.measure_index) for i in issues}
+    n_counted = counted(score, bad)
     parts = []
-    pages: dict = defaultdict(lambda: [0, 0])  # page → [measures, wrong ones]
-    tot = dict(measures=0, bad=0, notes=0, rests=0, chords=0, mrests=0)
+    pages: dict = defaultdict(lambda: [0, 0])  # page → [counted measures, wrong ones]
+    tot = dict(measures=0, counted=0, bad=0, notes=0, rests=0, chords=0, mrests=0)
     for pi, p in enumerate(score.parts):
         row = dict(name=p.full_name() if hasattr(p, "full_name") else p.name, measures=len(p.measures),
-                   bad=0, notes=0, rests=0, chords=0, mrests=0)
+                   counted=n_counted[pi], bad=0, notes=0, rests=0, chords=0, mrests=0)
         for mi, m in enumerate(p.measures):
             b = (pi, mi) in bad
             row["bad"] += b
             if m.bbox is not None:
-                pages[m.bbox.page][0] += 1
+                pages[m.bbox.page][0] += b or not silent(m)
                 pages[m.bbox.page][1] += b
             for e in m.events:
                 if getattr(e, "measure_rest", False):
@@ -58,7 +71,7 @@ def score_stats(score, issues) -> dict:
 
 
 def rate(bad: int, measures: int) -> float:
-    """Share of measures with a correct rhythm (in %)."""
+    """Share of measures with nothing to report (in %)."""
     return 100.0 * (1 - bad / measures) if measures else 0.0
 
 
@@ -103,7 +116,7 @@ def record(score, issues, seconds: float = 0.0, restore: str = "") -> dict | Non
         return None
     rec = dict(date=time.strftime("%Y-%m-%d %H:%M"), source=source_of(score), title=score.title or "",
                kind=score.kind or "part", style=score.style or "modern", quality=score.quality or "good",
-               pages=st["n_pages"], parts=st["n_parts"], measures=st["measures"], bad=st["bad"],
+               pages=st["n_pages"], parts=st["n_parts"], measures=st["measures"], counted=st["counted"], bad=st["bad"],
                notes=st["notes"], seconds=round(float(seconds), 1), restore=restore, net=net_name())
     try:
         recs = [r for r in load_history() if r.get("source") != rec["source"]]
@@ -112,6 +125,11 @@ def record(score, issues, seconds: float = 0.0, restore: str = "") -> dict | Non
     except OSError:
         return None
     return rec
+
+
+def counted_of(rec: dict) -> int:
+    """Measures counted in the rate of a line of the history (older lines: all of them)."""
+    return rec.get("counted", rec.get("measures", 0)) or 0
 
 
 def clear_history() -> None:
@@ -127,8 +145,9 @@ def aggregate(records: list, keys=("kind", "style", "quality")) -> list:
     acc: dict = {}
     for r in records:
         k = tuple(r.get(x, "") for x in keys)
-        a = acc.setdefault(k, dict(scores=0, pages=0, measures=0, bad=0, notes=0, seconds=0.0))
+        a = acc.setdefault(k, dict(scores=0, pages=0, measures=0, counted=0, bad=0, notes=0, seconds=0.0))
         a["scores"] += 1
         for f in ("pages", "measures", "bad", "notes", "seconds"):
             a[f] += r.get(f, 0) or 0
+        a["counted"] += counted_of(r)
     return sorted(acc.items(), key=lambda kv: -kv[1]["measures"])

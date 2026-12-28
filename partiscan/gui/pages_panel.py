@@ -1,13 +1,26 @@
-"""Pages panel: drop-down recognition button, notifications (recognition remarks) and
-thumbnails as cards (progress in the background, information overlaid, result badge)."""
+"""Score panel ("Partition"): drop-down recognition button, notifications (recognition remarks) and how
+a page is drawn, as a card (large thumbnail) or as a row of the reduced list. The top of the panel is in
+score_panel, the list itself and its rows in page_list."""
 from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMenu, QStyle, QStyledItemDelegate,
                                QTextBrowser, QToolButton, QVBoxLayout)
+
+# state of a page (page_state) → (colour, sign): "check", "redo", "staff" are drawn, "fix" shows its number,
+# no sign: plain square
+STATE_LOOK = {
+    "reading": ("#1f6fe0", ""), "queued": ("#5f6875", ""), "analysis": ("#5f6875", ""),
+    "reread": ("#c9303a", "redo"), "image": ("#a86f00", "?"), "confirm": ("#8250df", "staff"),
+    "ready": ("#5f6875", ""), "fix": ("#bd4f00", ""), "clean": ("#1f8240", "check"), "used": ("#1f8240", "check"),
+    "nomusic": ("#7a8494", "–"),
+}
+
+# no badge on the pages in these states: the progress of the reading is already seen on them
+NO_BADGE = ("reading", "queued", "analysis")
 
 
 def _c():
@@ -15,23 +28,42 @@ def _c():
     return colors()
 
 
+def put_back_text() -> str:
+    """"Rétablir" (an ignored page). In the other languages the entry of that name is Edit ▸ Redo."""
+    from .. import i18n
+    return "Rétablir" if i18n.LANG[0] == "fr" else i18n.tr("Rétablir cette page")
+
+
 class PageDelegate(QStyledItemDelegate):
-    """Page thumbnail as a card: the recognition progress fills the page from left to right,
-    number and information overlaid in a band at the bottom, result badge at the top right
-    (waiting, recognised, number of errors) and a purple "?" at the top left if the staff
-    assignment needs to be confirmed."""
+    """How a page is drawn, in one of the two views of the panel:
+
+    - cards: the recognition progress fills the page from left to right, number and state of the page
+      overlaid in a band at the bottom, badges at the top right;
+    - rows: number, small thumbnail, state, badges; the progress is a thin line below the state.
+
+    One badge per thing left to do on the page (page_state), by its colour and its sign or number; the
+    state of the page is the one at the right edge. The other rows (parts, ignored pages) are described
+    by their data (KIND, see page_list.panel_rows)."""
 
     CARD_MIN = 135   # target width of a thumbnail column
+    ROW_H = 54       # height of a page in the reduced list
+    MINI_W, MINI_H = 34, 47   # image of the page in the reduced list
+    BADGE = 24       # size of a badge, the same everywhere: a square with rounded corners
+    RADIUS = 6
+    NARROW = 150     # below this width: number, thumbnail and one badge only
+    KIND = Qt.UserRole + 3   # data of the rows that are not pages
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.progress: dict[int, float] = {}   # page → progress (0..1)
         self.waiting: set[int] = set()          # pages waiting
         self.stage: dict[int, str] = {}         # page → current stage
-        # display variant: "" (all indications), "source" (a tick if the page is recognised, marker on
-        # modified pages), "structure" (staff or instrument detection anomalies only)
-        self.simple = ""
-        self.stats: dict[int, tuple] = {}       # page → (measures, wrong measures)
+        self.preparing: dict[int, float] = {}  # page whose image is being prepared → share done (prep_progress)
+        self.to_prepare: set[int] = set()       # pages whose image is waiting to be prepared
+        self.states: dict = {}                  # page → page_state.PageState
+        self.show_prep = False                  # Source mode: mark of the prepared images
+        self.rows = False                       # reduced list instead of the cards
+        self.hot = None                         # what the mouse is on: (page, state of the badge or "image")
         self._view = parent
         self._pm_cache: dict = {}
 
@@ -40,9 +72,14 @@ class PageDelegate(QStyledItemDelegate):
         self.waiting = set(waiting)
         self._update()
 
-    def set_stats(self, stats: dict):
-        if stats != self.stats:
-            self.stats = dict(stats)
+    def set_preparing(self, preparing: dict, waiting: set):
+        if preparing or waiting or self.preparing or self.to_prepare:
+            self.preparing, self.to_prepare = dict(preparing), set(waiting)
+            self._update()
+
+    def set_states(self, states: dict):
+        if states != self.states:
+            self.states = dict(states)
             self._update()
 
     def _update(self):
@@ -50,22 +87,33 @@ class PageDelegate(QStyledItemDelegate):
             self._view.viewport().update()
 
     # ------------------------------------------------------------- dimensions
-    def _card_width(self) -> int:
+    def _view_width(self) -> int:
         # panel width minus a scroll bar that is always counted: otherwise the bar appearing / disappearing
         # changes the width of the cards, hence their height, hence the bar… and the display flickers
         v = self._view
         if v is None:
-            vw = 160
-        else:
-            sb = v.style().pixelMetric(QStyle.PM_ScrollBarExtent, None, v)
-            vw = v.width() - 2 * v.frameWidth() - sb
-        vw = max(100, vw - 6)
+            return 160
+        return v.width() - 2 * v.frameWidth() - v.style().pixelMetric(QStyle.PM_ScrollBarExtent, None, v)
+
+    def _card_width(self) -> int:
+        vw = max(100 if self._view is not None else 160, self._view_width() - 6)
         cols = max(1, vw // self.CARD_MIN)
         return max(96, vw // cols - 1)
 
     def sizeHint(self, option, index):
+        kind = (index.data(self.KIND) or {}).get("kind", "page")
+        full = max(60, self._view_width() - 2)
+        if kind == "group":
+            return QSize(full, 32)
+        if kind == "caption":
+            return QSize(full, 26)
+        if kind == "ignored":
+            return QSize(full, 58 if full < 260 else 50)
+        if self.rows:
+            return QSize(full, self.ROW_H)
         w = self._card_width()
-        return QSize(w, int((w - 14) * 1.36) + 14)
+        h = int((w - 14) * 1.36) + 14
+        return QSize(w, h + 20 if kind == "ignored_page" else h)
 
     # ------------------------------------------------------------- dessin
     def _pixmap(self, icon, w, h):
@@ -82,9 +130,9 @@ class PageDelegate(QStyledItemDelegate):
 
     @staticmethod
     def _badge(painter, rect, fill, text=None, draw=None):
-        painter.setPen(QPen(QColor("white"), 2))
+        painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(fill))
-        rad = rect.height() / 2
+        rad = PageDelegate.RADIUS * rect.height() / PageDelegate.BADGE
         painter.drawRoundedRect(rect, rad, rad)
         if draw is not None:
             draw(rect)
@@ -96,16 +144,146 @@ class PageDelegate(QStyledItemDelegate):
             painter.setPen(QColor("white"))
             painter.drawText(rect, Qt.AlignCenter, text)
 
+    def state_of(self, idx) -> tuple:
+        """(key, PageState or None) shown for this page: the progress of the reading first."""
+        from .. import page_state as PS
+        st = self.states.get(idx)
+        if idx in self.progress:
+            return PS.READING, st
+        if idx in self.waiting:
+            return PS.QUEUED, st
+        if idx in self.preparing:
+            return PS.ANALYSIS, st
+        if idx in self.to_prepare:
+            return PS.QUEUED, st
+        return (st.key, st) if st is not None else (PS.READY, None)
+
+    def badge_rects(self, font, right: float, top: float, items: list, limit: float = 1e9) -> list:
+        """[(state, count, rectangle)] of the badges [(state, count)] side by side, the first one at the right
+        edge; those that would go beyond "limit" (width) are left out."""
+        x, out = right, []
+        for k, (key, count) in enumerate(items):
+            w = self.badge_width(font, key, count)
+            if k and right - (x - w) > limit:
+                break
+            out.append((key, count, QRectF(x - w, top, w, self.BADGE)))
+            x -= w + 4
+        return out
+
+    def badges(self, painter, rects: list, hot: str = "") -> float:
+        """Draws the badges of badge_rects; hot: state of the one under the mouse. Returns the left edge
+        (None: no badge)."""
+        for key, count, r in rects:
+            self.state_badge(painter, r.right(), r.top(), key, count, hot=key == hot)
+        return rects[-1][2].left() - 4 if rects else None
+
+    @classmethod
+    def badge_width(cls, font, key: str, count: int) -> float:
+        if key != "fix":
+            return cls.BADGE
+        f = QFont(font)
+        f.setPixelSize(12)
+        f.setBold(True)
+        return max(cls.BADGE, QFontMetrics(f).horizontalAdvance(str(count) if count < 1000 else "999+") + 14)
+
+    # where things are in the rectangle of a page: the same places for the painter and for the mouse
+    def _row_x(self, font) -> tuple:
+        """(width of the number, left edge of the image) in the reduced list."""
+        f = QFont(font)
+        f.setPixelSize(13)
+        f.setBold(True)
+        fm = QFontMetrics(f)
+        nw = max(fm.horizontalAdvance("88"), fm.horizontalAdvance("8" * len(str(max(1, len(self.states))))))
+        return nw, 2 + 4 + nw + 8
+
+    def image_rect(self, rect, font) -> QRectF:
+        """Image of the page in a row of the reduced list."""
+        return QRectF(rect.left() + self._row_x(font)[1], QRectF(rect).center().y() - self.MINI_H / 2,
+                      self.MINI_W, self.MINI_H)
+
+    def page_badges(self, rect, idx, font) -> list:
+        """badge_rects of the page idx, drawn in rect."""
+        if idx in self.progress and not self.rows:
+            return []
+        items = self._badge_items(*self.state_of(idx))
+        if self.rows:
+            r = QRectF(rect).adjusted(2, 1, -2, -1)
+            narrow = r.width() < self.NARROW - 20
+            return self.badge_rects(font, r.right() - 6, r.center().y() - self.BADGE / 2, items,
+                                    0 if narrow else r.width() * 0.45)
+        r = QRectF(rect).adjusted(7, 7, -7, -7)
+        return self.badge_rects(font, r.right() - 6, r.top() + 6, items, r.width() - 40)
+
+    def set_hot(self, hot):
+        if hot != self.hot:
+            self.hot = hot
+            self._update()
+
+    def _hot_badge(self, idx) -> str:
+        return self.hot[1] if self.hot is not None and self.hot[0] == idx else ""
+
+    def state_badge(self, painter, right: float, top: float, key: str, count: int = 0, d: int = 24, hot: bool = False):
+        """Badge of a state, its right edge at "right": colour, and a sign or a number (never the colour
+        alone); hot: under the mouse, a click opens the page where this is dealt with."""
+        color, sign = STATE_LOOK[key]
+        if hot:
+            color = QColor(color).lighter(128).name()
+        rect = QRectF(right - d, top, d, d)
+        if key == "fix":
+            t = str(count) if count < 1000 else "999+"
+            f = QFont(painter.font())
+            f.setPixelSize(12)
+            f.setBold(True)
+            painter.setFont(f)
+            w_ = max(d, painter.fontMetrics().horizontalAdvance(t) + 14)
+            self._badge(painter, QRectF(right - w_, top, w_, d), color, t)
+        elif sign == "staff":
+            def staff(rc):
+                painter.setPen(QPen(QColor("white"), 1.4, Qt.SolidLine, Qt.FlatCap))
+                for k in range(-2, 3):          # (five lines, on the pixels)
+                    y = rc.center().y() + 2.6 * k
+                    painter.drawLine(QPointF(rc.left() + 6, y), QPointF(rc.right() - 6, y))
+            self._badge(painter, rect, color, draw=staff)
+        elif sign == "check":
+            def check(rc):
+                painter.setPen(QPen(QColor("white"), 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                painter.setBrush(Qt.NoBrush)
+                x, y = rc.left(), rc.top()
+                painter.drawPolyline([QPointF(x + 6.5, y + 12.5), QPointF(x + 10.5, y + 16.5),
+                                      QPointF(x + 18, y + 8)])
+            self._badge(painter, rect, color, draw=check)
+        elif sign == "redo":
+            def redo(rc):
+                painter.setPen(QPen(QColor("white"), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                painter.setBrush(Qt.NoBrush)
+                c0 = rc.center()
+                painter.drawArc(QRectF(c0.x() - 6, c0.y() - 6, 12, 12), 30 * 16, 290 * 16)
+                painter.drawPolyline([QPointF(c0.x() + 6.5, c0.y() - 6.5), QPointF(c0.x() + 5.5, c0.y() - 1.5),
+                                      QPointF(c0.x() + 1, c0.y() - 3)])
+            self._badge(painter, rect, color, draw=redo)
+        else:
+            self._badge(painter, rect, color, sign)
+
     def paint(self, painter, option, index):
         from PySide6.QtGui import QIcon, QLinearGradient, QPainterPath
+        from ..page_state import ANALYSIS, QUEUED, SHORT
         from ..theme import accent
+        row = index.data(self.KIND)
+        if row:
+            {"group": self._paint_group, "caption": self._paint_caption, "ignored": self._paint_ignored,
+             "ignored_page": self._paint_ignored_page}[row["kind"]](painter, option, index, row)
+            return
+        if self.rows:
+            self._paint_row(painter, option, index)
+            return
         idx = index.data(Qt.UserRole)
         info = index.data(Qt.UserRole + 2) or {}
-        doubt = index.data(Qt.UserRole + 1)
+        key, state = self.state_of(idx)
         sel = bool(option.state & QStyle.State_Selected)
         hover = bool(option.state & QStyle.State_MouseOver)
         reading = idx in self.progress
-        waiting = idx in self.waiting and not reading
+        preparing = key == ANALYSIS and idx in self.preparing
+        waiting = key == QUEUED
         read = bool(info.get("read")) and not reading and not waiting
         ac = QColor(accent())
         r = QRectF(option.rect).adjusted(7, 7, -7, -7)
@@ -129,8 +307,8 @@ class PageDelegate(QStyledItemDelegate):
                 tw, th = pr.width() * sc_, pr.height() * sc_
                 painter.drawPixmap(QRectF(r.center().x() - tw / 2, r.top() + (r.height() - th) / 2, tw, th),
                                    pm, pr)
-        f = max(0.0, min(1.0, self.progress.get(idx, 0.0)))
-        if reading:
+        f = self._share(idx, reading)
+        if reading or preparing:
             painter.fillRect(r, QColor(255, 255, 255, 150))
             fr = QRectF(r.left(), r.top(), r.width() * f, r.height())
             c = QColor(ac)
@@ -138,23 +316,11 @@ class PageDelegate(QStyledItemDelegate):
             painter.fillRect(fr, c)
             if f > 0:
                 painter.fillRect(QRectF(fr.right() - 3, r.top(), 3, r.height()), ac)
-        elif waiting and not self.simple:
+        elif waiting:
             painter.fillRect(r, QColor(110, 118, 130, 100))
-        elif not read and not self.simple:
+        elif not read:
             painter.fillRect(r, QColor(110, 118, 130, 45))
-        if self.simple:
-            painter.setClipping(False)
-            if self.simple == "structure":
-                if doubt and not reading:
-                    self._badge(painter, QRectF(r.right() - 30, r.top() + 6, 24, 24), "#8250df", "?")
-            else:
-                self._marks_simple(painter, r, read, bool(info.get("dirty")))
-                self._prep_badge(painter, r, bool(info.get("prep")), bool(info.get("prepping")))
-            self._group_mark(painter, r, info.get("group"))
-            self._outline(painter, r, sel, reading, hover, ac)
-            painter.restore()
-            return
-        # bandeau d'informations
+        # band: number and state
         band = QRectF(r.left(), r.bottom() - 36, r.width(), 36)
         g = QLinearGradient(band.topLeft(), band.bottomLeft())
         g.setColorAt(0, QColor(20, 24, 30, 0))
@@ -175,14 +341,10 @@ class PageDelegate(QStyledItemDelegate):
             st = _t(self.stage.get(idx) or "") if self.stage.get(idx) not in (None, "", "start", "end") else ""
             lbl = st[:1].upper() + st[1:] if st else _t("Lecture")
             txt = f"{lbl} · {int(f * 100)} %"
-        elif waiting:
-            txt = _t("En attente")
-        elif read:
-            m = (self.stats.get(idx) or (0, 0))[0]
-            n_st = info.get("staves", 0)
-            txt = _t(f"{m} mes.") if m else _t(f"{n_st} portée(s)")
+        elif preparing:
+            txt = _t("Préparation")
         else:
-            txt = _t("Non lue")
+            txt = _t(SHORT[key])
         fi = QFont(painter.font())
         fi.setPixelSize(12)
         fi.setBold(False)
@@ -190,113 +352,294 @@ class PageDelegate(QStyledItemDelegate):
         txt = painter.fontMetrics().elidedText(txt, Qt.ElideRight, int(nr.width() - nw))
         painter.drawText(nr, Qt.AlignRight | Qt.AlignBottom, txt)
         painter.setClipping(False)
-        # pastilles
-        d = 24
-        br = QRectF(r.right() - d - 6, r.top() + 6, d, d)
-        if waiting:
-            def clock(rc):
-                painter.setPen(QPen(QColor("white"), 2, Qt.SolidLine, Qt.RoundCap))
-                painter.setBrush(Qt.NoBrush)
-                c0 = rc.center()
-                painter.drawEllipse(c0, 6.5, 6.5)
-                painter.drawLine(c0, c0 + QPoint(0, -4))
-                painter.drawLine(c0, c0 + QPoint(3, 2))
-            self._badge(painter, br, "#6e7781", draw=clock)
-        elif read:
-            bad = (self.stats.get(idx) or (0, 0))[1]
-            if bad:
-                t = str(bad) if bad < 1000 else "999+"
-                fb = QFont(painter.font())
-                fb.setPixelSize(12)
-                fb.setBold(True)
-                painter.setFont(fb)
-                w_ = max(d, painter.fontMetrics().horizontalAdvance(t) + 14)
-                self._badge(painter, QRectF(r.right() - w_ - 6, r.top() + 6, w_, d), "#c25400", t)
-            else:
-                def check(rc):
-                    from PySide6.QtCore import QPointF
-                    painter.setPen(QPen(QColor("white"), 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-                    painter.setBrush(Qt.NoBrush)
-                    x, y = rc.left(), rc.top()
-                    painter.drawPolyline([QPointF(x + 6.5, y + 12.5), QPointF(x + 10.5, y + 16.5),
-                                          QPointF(x + 18, y + 8)])
-                self._badge(painter, br, "#1a7f37", draw=check)
-        if doubt and not reading:
-            self._badge(painter, QRectF(r.left() + 6, r.top() + 6, d, d), "#8250df", "?")
-        if info.get("dirty"):
-            self._dirty_badge(painter, r, d, left=not (doubt and not reading))
-        self._group_mark(painter, r, info.get("group"))
-        self._outline(painter, r, sel, reading, hover, ac)
+        if not reading:
+            self.badges(painter, self.page_badges(option.rect, idx, painter.font()), self._hot_badge(idx))
+        if state is not None and state.weak and key != "image":
+            self.weak_badge(painter, r.left() + 6, r.top() + 6)
+        if self.show_prep and info.get("prep"):
+            self._prep_badge(painter, r)
+        self._outline(painter, r, sel, reading or preparing, hover, ac)
         painter.restore()
 
-    GROUP_COLORS = ("#2f80ed", "#27ae60", "#d35400", "#8e44ad", "#c0392b", "#16a085", "#b7950b", "#2c3e50")
+    def _share(self, idx, reading: bool) -> float:
+        """Part of the page filled by the reading, or by the preparation of its image."""
+        return max(0.0, min(1.0, (self.progress if reading else self.preparing).get(idx, 0.0)))
 
-    def _group_mark(self, painter, r, grp):
-        """Several parts in sequence: stripe in the part's colour on the left of the card; on the
-        first page of a part, its number and name in a band."""
-        if not grp:
-            return
-        k, name, start = grp
-        col = QColor(self.GROUP_COLORS[k % len(self.GROUP_COLORS)])
-        painter.save()
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(col)
-        painter.drawRect(QRectF(r.left(), r.top(), 5, r.height()))
-        if start:
-            f = QFont(painter.font())
-            f.setPixelSize(11)
-            f.setBold(True)
-            painter.setFont(f)
-            txt = f"Partie {k + 1}" + (f" · {name}" if name else "")
-            fm = painter.fontMetrics()
-            w = min(r.width() - 16, fm.horizontalAdvance(txt) + 14)
-            txt = fm.elidedText(txt, Qt.ElideRight, int(w - 12))
-            band = QRectF(r.left() + 8, r.top() + 34, w, 20)
-            painter.setBrush(col)
-            painter.drawRoundedRect(band, 10, 10)
-            painter.setPen(QColor("white"))
-            painter.drawText(band, Qt.AlignCenter, txt)
-        painter.restore()
+    @staticmethod
+    def _badge_items(key: str, state) -> list:
+        """[(state, count)] of the badges of a page: its state, then what else is left to do."""
+        if key in NO_BADGE:
+            return []
+        if state is None or state.key != key:
+            return [(key, 0)]
+        return [(key, state.count)] + [(k, n) for k, n, _why in state.more]
 
-    def _check(self, painter, rect):
-        from PySide6.QtCore import QPointF
+    # ------------------------------------------------------------- reduced list
+    @staticmethod
+    def _font(painter, px: int, bold: bool = False):
+        f = QFont(painter.font())
+        f.setPixelSize(px)
+        f.setBold(bold)
+        painter.setFont(f)
+        return painter.fontMetrics()
 
-        def check(rc):
-            painter.setPen(QPen(QColor("white"), 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            painter.setBrush(Qt.NoBrush)
-            x, y = rc.left(), rc.top()
-            painter.drawPolyline([QPointF(x + 6.5, y + 12.5), QPointF(x + 10.5, y + 16.5), QPointF(x + 18, y + 8)])
-        self._badge(painter, rect, "#1a7f37", draw=check)
+    def _row_back(self, painter, r, sel: bool, hover: bool):
+        if sel or hover:
+            c = QColor(_c()["select"]) if sel else QColor(128, 128, 128, 38)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(c)
+            painter.drawRoundedRect(r, 5, 5)
 
-    def _dirty_badge(self, painter, r, d, left=True):
-        """Page read then modified in Source mode (to be read again): orange circular arrow."""
-        from PySide6.QtCore import QPointF
+    def _mini(self, painter, index, box: QRectF, veil=None, outline: str = ""):
+        """Small thumbnail of a page, on its sheet of paper; outline: colour, the mouse is on it."""
+        icon = index.data(Qt.DecorationRole)
+        pm = None
+        if icon is not None and not icon.isNull():
+            dpr = painter.device().devicePixelRatioF() if painter.device() is not None else 1.0
+            pm = self._small(icon, box.size() * dpr)
+        w, h = box.width(), box.height()
+        if pm is not None and not pm.isNull():
+            k = min(box.width() / pm.width(), box.height() / pm.height())
+            w, h = pm.width() * k, pm.height() * k
+        r = QRectF(box.center().x() - w / 2, box.center().y() - h / 2, w, h)
+        painter.fillRect(r, QColor("white"))
+        if pm is not None and not pm.isNull():
+            painter.drawPixmap(r, pm, QRectF(pm.rect()))
+        if veil is not None:
+            painter.fillRect(r, veil)
+        painter.setBrush(Qt.NoBrush)
+        if outline:
+            painter.setPen(QPen(QColor(outline), 2))
+            painter.drawRect(r.adjusted(-1, -1, 1, 1))
+        else:
+            painter.setPen(QPen(QColor(128, 128, 128, 130), 1))
+            painter.drawRect(r)
 
-        def redo(rc):
-            painter.setPen(QPen(QColor("white"), 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            painter.setBrush(Qt.NoBrush)
-            c0 = rc.center()
-            painter.drawArc(QRectF(c0.x() - 6, c0.y() - 6, 12, 12), 30 * 16, 290 * 16)
-            painter.drawPolyline([QPointF(c0.x() + 6.5, c0.y() - 6.5), QPointF(c0.x() + 5.5, c0.y() - 1.5),
-                                  QPointF(c0.x() + 1, c0.y() - 3)])
-        x = r.left() + 6 if left else r.left() + 6 + d + 4
-        self._badge(painter, QRectF(x, r.top() + 6, d, d), "#d9730d", draw=redo)
+    def _small(self, icon, size):
+        """Thumbnail scaled smoothly once (kept): the reduced list is redrawn at each move of the mouse."""
+        w, h = max(1, round(size.width())), max(1, round(size.height()))
+        key = (icon.cacheKey(), w, h)
+        pm = self._pm_cache.get(key)
+        if pm is None:
+            sizes = icon.availableSizes()
+            pm = icon.pixmap(sizes[0] if sizes else QSize(150, 200))
+            if not pm.isNull():
+                pm.setDevicePixelRatio(1)
+                pm = pm.scaled(w, h, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            if len(self._pm_cache) > 400:
+                self._pm_cache.clear()
+            self._pm_cache[key] = pm
+        return pm
 
-    def _marks_simple(self, painter, r, read, dirty):
-        d = 24
-        if read and not dirty:
-            self._check(painter, QRectF(r.right() - d - 6, r.top() + 6, d, d))
-        if dirty:
-            self._dirty_badge(painter, r, d)
-
-    def _prep_badge(self, painter, r, prep, busy):
-        """Image prepared in Source mode (✦), or automatic preparation in progress (⋯)."""
-        if not (prep or busy):
-            return
-        d = 22
-        rect = QRectF(r.left() + 6, r.bottom() - d - 6, d, d)
+    def _paint_row(self, painter, option, index):
+        from ..i18n import tr as _t   # text drawn by the painter: not translated by the widget hooks
+        from ..page_state import ANALYSIS, QUEUED, SHORT, TODO
         from ..theme import accent
-        self._badge(painter, rect, "#7a8494" if busy else accent(), "⋯" if busy else "✦")
+        idx = index.data(Qt.UserRole)
+        info = index.data(Qt.UserRole + 2) or {}
+        key, state = self.state_of(idx)
+        c = _c()
+        reading = idx in self.progress
+        preparing = key == ANALYSIS and idx in self.preparing
+        f = self._share(idx, reading)
+        r = QRectF(option.rect).adjusted(2, 1, -2, -1)
+        narrow = r.width() < self.NARROW - 20
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        self._row_back(painter, r, bool(option.state & QStyle.State_Selected),
+                       bool(option.state & QStyle.State_MouseOver))
+        # number, aligned on the right whatever the number of digits
+        self._font(painter, 13, True)
+        painter.setPen(QColor(c["text"]))
+        painter.drawText(QRectF(r.left() + 4, r.top(), self._row_x(painter.font())[0], r.height()),
+                         Qt.AlignRight | Qt.AlignVCenter, str(idx + 1))
+        box = self.image_rect(option.rect, painter.font())
+        self._mini(painter, index, box, QColor(110, 118, 130, 100) if key == QUEUED else None,
+                   accent() if self._hot_badge(idx) == "image" else "")
+        x = box.right() + 9
+        # badges, from the right edge
+        left = self.badges(painter, self.page_badges(option.rect, idx, painter.font()), self._hot_badge(idx))
+        if left is None:
+            left = r.right() - 6
+        if narrow:
+            painter.restore()
+            return
+        if state is not None and state.weak and key != "image":
+            left = self._small_sign(painter, left, r, "≈", c["dim"])
+        if self.show_prep and info.get("prep"):
+            left = self._small_sign(painter, left, r, "✦", accent())
+        txt = _t("Lecture") + f" {int(f * 100)} %" if reading else _t("Préparation" if preparing else SHORT[key])
+        fm = self._font(painter, 13)
+        painter.setPen(QColor(c["text"] if key in TODO or reading or preparing or option.state & QStyle.State_Selected
+                              else c["dim"]))
+        tr_ = QRectF(x, r.top(), max(0.0, left - x - 2), r.height())
+        self._draw_two_lines(painter, fm, tr_, txt)
+        if reading or preparing:
+            line = QRectF(x, r.bottom() - 9, max(10.0, r.right() - 5 - x), 2)
+            painter.fillRect(line, QColor(128, 128, 128, 70))
+            painter.fillRect(QRectF(line.left(), line.top(), line.width() * f, 2), QColor(accent()))
+        painter.restore()
+
+    @staticmethod
+    def _draw_two_lines(painter, fm, rect, text: str):
+        """Text on one line, or on two when it is too long and its words fit ("Portées / à vérifier")."""
+        w, words = int(rect.width()), text.split(" ")
+        cut = next((k for k in range(1, len(words)) if fm.horizontalAdvance(" ".join(words[:k])) <= w and
+                    fm.horizontalAdvance(" ".join(words[k:])) <= w), 0)
+        if fm.horizontalAdvance(text) <= w or not cut:
+            painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, fm.elidedText(text, Qt.ElideRight, w))
+        else:
+            painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter,
+                             " ".join(words[:cut]) + "\n" + " ".join(words[cut:]))
+
+    def _small_sign(self, painter, right: float, r, sign: str, color: str) -> float:
+        fm = self._font(painter, 13, True)
+        w = fm.horizontalAdvance(sign) + 2
+        painter.setPen(QColor(color))
+        painter.drawText(QRectF(right - w, r.top(), w, r.height()), Qt.AlignCenter, sign)
+        return right - w - 3
+
+    # ------------------------------------------------------------- rows that are not pages
+    def _paint_group(self, painter, option, index, row):
+        """A part (or the full score): name, pages, the most urgent badge of its pages; a click folds it."""
+        from ..i18n import tr as _t
+        c = _c()
+        r = QRectF(option.rect).adjusted(2, 1, -2, -1)
+        narrow = r.width() < self.NARROW - 20
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        self._row_back(painter, r, False, bool(option.state & QStyle.State_MouseOver))
+        # chevron
+        painter.setPen(QPen(QColor(c["dim"]), 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        x, y = r.left() + 9, r.center().y()
+        pts = [(-3.5, -2), (0, 1.8), (3.5, -2)] if row["open"] else [(-2, -3.5), (1.8, 0), (-2, 3.5)]
+        painter.drawPolyline([QPointF(x + a, y + b) for a, b in pts])
+        x += 10
+        key, n = self.group_badge(row["pages"])
+        left = r.right() - 6
+        if key:
+            left = self.badges(painter, self.badge_rects(painter.font(), left, y - self.BADGE / 2, [(key, n)])) - 2
+        fm = self._font(painter, 12)
+        pg = "" if narrow else _t(row["span"])
+        pw = fm.horizontalAdvance(pg) + 6 if pg else 0
+        fb = QFont(painter.font())
+        fb.setPixelSize(13)
+        fb.setBold(True)
+        full = QFontMetrics(fb).horizontalAdvance(_t(row["name"]))
+        if left - x - pw < min(full, 60):
+            pg, pw = "", 0   # (little room: the name first)
+        painter.setPen(QColor(c["text"]))
+        fm = self._font(painter, 13, True)
+        name = fm.elidedText(_t(row["name"]), Qt.ElideRight, int(max(0, left - x - pw)))
+        painter.drawText(QRectF(x, r.top(), left - x, r.height()), Qt.AlignLeft | Qt.AlignVCenter, name)
+        if pg:
+            nx = x + fm.horizontalAdvance(name) + 6
+            self._font(painter, 12)
+            painter.setPen(QColor(c["dim"]))
+            painter.drawText(QRectF(nx, r.top(), left - nx, r.height()), Qt.AlignLeft | Qt.AlignVCenter, pg)
+        painter.restore()
+
+    def group_badge(self, pages) -> tuple:
+        """(state, count) shown on the row of a part: the most urgent of its pages; for the measures to
+        correct, their total. "": nothing but pages being read."""
+        from .. import page_state as PS
+        keys, fix = set(), 0
+        for i in pages:
+            k, st = self.state_of(i)
+            keys.add(k)
+            if st is not None and st.key == k:
+                keys.update(m for m, _n, _why in st.more)
+                fix += sum(n for m, n in st.todo() if m == PS.FIX)
+        order = (PS.REREAD, PS.IMAGE, PS.CONFIRM, PS.FIX, PS.READY, PS.USED, PS.CLEAN, PS.NOMUSIC)
+        key = next((k for k in order if k in keys), "")
+        return key, fix if key == PS.FIX else 0
+
+    def _paint_caption(self, painter, option, index, row):
+        from ..i18n import tr as _t
+        painter.save()
+        r = QRectF(option.rect).adjusted(6, 4, -4, 0)
+        fm = self._font(painter, 12)
+        painter.setPen(QColor(_c()["dim"]))
+        painter.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, fm.elidedText(_t(row["name"]), Qt.ElideRight, int(r.width())))
+        painter.restore()
+
+    def _link(self, painter, r, text: str, align) -> None:
+        from ..theme import accent
+        self._font(painter, 12)
+        painter.setPen(QColor(accent()))
+        painter.drawText(r, align | Qt.AlignVCenter, text)
+
+    def _paint_ignored(self, painter, option, index, row):
+        """Ignored pages: heading of the section, with "Put them all back"."""
+        from ..i18n import tr as _t
+        c = _c()
+        painter.save()
+        r = QRectF(option.rect).adjusted(6, 6, -6, -2)
+        painter.setPen(QColor(c["border"]))
+        painter.drawLine(QPointF(r.left(), r.top() - 2), QPointF(r.right(), r.top() - 2))
+        painter.setPen(QColor(c["text"]))
+        fm = self._font(painter, 13, True)
+        from ..plurals import plurals
+        from .. import i18n
+        head = plurals(_t(f"{row['n']} page(s) ignorée(s)"), i18n.LANG[0])
+        painter.drawText(QRectF(r.left(), r.top(), r.width(), 22), Qt.AlignLeft | Qt.AlignVCenter,
+                         fm.elidedText(head, Qt.ElideRight, int(r.width())))
+        painter.setPen(QColor(c["dim"]))
+        fm = self._font(painter, 11)
+        painter.drawText(QRectF(r.left(), r.top() + 20, r.width(), 14), Qt.AlignLeft | Qt.AlignVCenter,
+                         fm.elidedText(_t("Sans musique : ni lues, ni comptées"), Qt.ElideRight, int(r.width())))
+        rect = self.link_rect(option.rect, row)
+        self._link(painter, QRectF(rect), _t("Tout rétablir"),
+                   Qt.AlignRight if rect.top() == option.rect.top() + 6 else Qt.AlignLeft)
+        painter.restore()
+
+    def _paint_ignored_page(self, painter, option, index, row):
+        """Ignored page: greyed thumbnail, its number in the original file, "Put back"."""
+        from ..i18n import tr as _t
+        c = _c()
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        grey = QColor(110, 118, 130, 130)
+        if self.rows:
+            r = QRectF(option.rect).adjusted(2, 1, -2, -1)
+            box = self.image_rect(option.rect, painter.font())
+            self._mini(painter, index, box, grey)
+            text = QRectF(box.right() + 9, r.top(), r.right() - box.right() - 15, r.height())
+        else:
+            r = QRectF(option.rect).adjusted(7, 7, -7, -7)
+            self._mini(painter, index, QRectF(r.left(), r.top(), r.width(), r.height() - 20), grey)
+            text = QRectF(r.left(), r.bottom() - 18, r.width(), 18)
+        self._font(painter, 12)
+        painter.setPen(QColor(c["dim"]))
+        painter.drawText(text, Qt.AlignLeft | Qt.AlignVCenter, _t(f"p. {row['number']}"))
+        self._link(painter, text, put_back_text(), Qt.AlignRight)
+        painter.restore()
+
+    def link_rect(self, rect: QRect, row) -> QRect:
+        """Where the link of a row can be clicked (nothing: empty rectangle)."""
+        if row["kind"] == "ignored":
+            if rect.width() < 260:
+                return QRect(rect.left() + 6, rect.bottom() - 17, rect.width() - 12, 17)
+            return QRect(rect.right() - 126, rect.top() + 6, 120, 22)
+        if row["kind"] == "ignored_page":
+            half = rect.width() // 2
+            if self.rows:
+                return QRect(rect.left() + half, rect.top(), rect.width() - half, rect.height())
+            return QRect(rect.left() + half - 10, rect.bottom() - 28, rect.width() - half + 10, 28)
+        return QRect()
+
+    def weak_badge(self, painter, x: float, y: float):
+        """Poor scan, whatever the state of the page: small grey sign."""
+        self._badge(painter, QRectF(x, y, 20, 20), "#7a8494", "≈")
+
+    def _prep_badge(self, painter, r):
+        """Image prepared in Source mode (✦)."""
+        d = 22
+        rect = QRectF(r.left() + 6, r.bottom() - d - 34, d, d)
+        from ..theme import accent
+        self._badge(painter, rect, accent(), "✦")
 
     def _outline(self, painter, r, sel, reading, hover, ac):
         # outline: selection, page being read, hover
@@ -312,27 +655,22 @@ class PageDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(r.adjusted(-3, -3, 3, 3), 9, 9)
 
 
-HELP_ICON = ('<circle cx="12" cy="12" r="9.5"/><path d="M9.3 9.2a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4.1"/>'
-             '<circle cx="12" cy="17.6" r=".6" fill="currentColor"/>')
-
-# thumbnail legend, per mode: [(badge, text)]
-LEGEND_ITEMS = {
-    "source": [("check", "Page reconnue"), ("dirty", "Page retouchée après sa lecture : à relire"),
-               ("prep", "Image préparée (redressée, recadrée, nettoyée…)"),
-               ("prepping", "Préparation automatique en cours")],
-    "structure": [("check", "Page sans erreur signalée"), ("count", "Nombre de mesures à vérifier"),
-                  ("doubt", "Portées ou instruments à confirmer"), ("dirty", "Page retouchée : à relire"),
-                  ("waiting", "En attente de lecture"), ("reading", "Lecture en cours (le fond avance)")],
-    "edition": [("check", "Page sans erreur signalée"), ("count", "Nombre de mesures à vérifier"),
-                ("doubt", "Instruments à confirmer"), ("dirty", "Page retouchée : à relire"),
-                ("waiting", "En attente de lecture"), ("reading", "Lecture en cours (le fond avance)")],
-    "export": [("check", "Page sans erreur signalée"), ("count", "Nombre de mesures à vérifier")],
-}
+# thumbnail legend, in this order (each mode shows only what is on its pages): [(badge, text)]
+LEGEND_ITEMS = [
+    ("clean", "Rien à signaler : page lue, rien à vérifier ni à corriger"),
+    ("fix", "À corriger : nombre d'erreurs"),
+    ("ready", "À lire"),
+    ("confirm", "Portées à vérifier : portées ou instruments douteux"),
+    ("image", "Image à vérifier : scan de faible qualité"),
+    ("reread", "À relire : image, portées ou systèmes modifiés après la lecture"),
+    ("nomusic", "Sans musique : ni à lire ni à corriger"),
+    ("weak", "Scan de faible qualité"),
+    ("prep", "Image préparée (redressée, recadrée, nettoyée…), en mode Source"),
+]
 
 
-def legend_pixmap(delegate, kind: str, size: int = 30):
-    """Badge of a thumbnail, drawn as on the card (legend)."""
-    from PySide6.QtCore import QPointF
+def legend_pixmap(delegate, kind: str, size: int = 30, count: int = 12):
+    """Badge of a thumbnail, drawn as on the card (legend, summary of the panel)."""
     from PySide6.QtGui import QPixmap
     from ..theme import accent
     dpr = 2
@@ -343,50 +681,21 @@ def legend_pixmap(delegate, kind: str, size: int = 30):
     p.setRenderHint(QPainter.Antialiasing)
     d = 24
     o = (size - d) / 2
-    rect = QRectF(o, o, d, d)
-    card = QRectF(o - 6, o - 6, size, size)   # fake card: badge at the top left
-    if kind == "check":
-        delegate._check(p, rect)
-    elif kind == "dirty":
-        delegate._dirty_badge(p, card, d)
-    elif kind in ("prep", "prepping"):
-        delegate._badge(p, QRectF(o + 1, o + 1, d - 2, d - 2), "#7a8494" if kind == "prepping" else accent(),
-                        "⋯" if kind == "prepping" else "✦")
-    elif kind == "doubt":
-        delegate._badge(p, rect, "#8250df", "?")
-    elif kind == "count":
-        delegate._badge(p, QRectF(o - 3, o, d + 6, d), "#c25400", "12")
-    elif kind == "waiting":
-        def clock(rc):
-            p.setPen(QPen(QColor("white"), 2, Qt.SolidLine, Qt.RoundCap))
-            p.setBrush(Qt.NoBrush)
-            c0 = rc.center()
-            p.drawEllipse(c0, 6.5, 6.5)
-            p.drawLine(c0, c0 + QPointF(0, -4))
-            p.drawLine(c0, c0 + QPointF(3, 2))
-        delegate._badge(p, rect, "#6e7781", draw=clock)
-    elif kind == "reading":
-        ac = QColor(accent())
-        fr = QRectF(o - 2, o + 1, d + 4, d - 2)
-        p.setPen(QPen(QColor(128, 128, 128, 160), 1))
-        p.setBrush(QColor("white"))
-        p.drawRoundedRect(fr, 3, 3)
-        c = QColor(ac)
-        c.setAlpha(70)
-        p.setPen(Qt.NoPen)
-        p.setBrush(c)
-        p.drawRect(QRectF(fr.left() + 1, fr.top() + 1, fr.width() * 0.6, fr.height() - 2))
-        p.setBrush(ac)
-        p.drawRect(QRectF(fr.left() + fr.width() * 0.6 - 2, fr.top() + 1, 3, fr.height() - 2))
+    if kind == "prep":
+        delegate._badge(p, QRectF(o + 1, o + 1, d - 2, d - 2), accent(), "✦")
+    elif kind == "weak":
+        delegate.weak_badge(p, o + 2, o + 2)
+    else:
+        delegate.state_badge(p, o + d + (3 if kind == "fix" else 0), o, kind, count)
     p.end()
     return pm
 
 
-def show_legend(delegate, mode: str, anchor):
-    """Thumbnail legend: drawn badges and their meaning, under the "?" button."""
+def show_legend(delegate, anchor, shown=None):
+    """Thumbnail legend: drawn badges and their meaning, under the "?" button; shown: kinds to explain (all)."""
     from PySide6.QtWidgets import QGridLayout
     c = _c()
-    items = LEGEND_ITEMS.get(mode) or LEGEND_ITEMS["edition"]
+    items = [it for it in LEGEND_ITEMS if shown is None or it[0] in shown]
     fr = QFrame(anchor, Qt.Popup)
     fr.setObjectName("legend")
     fr.setStyleSheet(f"QFrame#legend{{background:{c['bar']};border:1px solid {c['bar_hover_border']};"
@@ -395,8 +704,8 @@ def show_legend(delegate, mode: str, anchor):
     lay = QVBoxLayout(fr)
     lay.setContentsMargins(14, 10, 16, 12)
     lay.setSpacing(8)
-    t = QLabel("Légende des miniatures")
-    t.setStyleSheet("font-weight:700;font-size:14px;")
+    t = QLabel("Légende des pages")
+    t.setStyleSheet("font-weight:700;font-size:15px;")
     lay.addWidget(t)
     g = QGridLayout()
     g.setHorizontalSpacing(12)
@@ -408,7 +717,8 @@ def show_legend(delegate, mode: str, anchor):
         g.addWidget(ic, k, 0)
         g.addWidget(QLabel(text), k, 1)
     lay.addLayout(g)
-    tip = QLabel("Survolez une miniature pour le résumé de la page.")
+    tip = QLabel("Plusieurs pastilles : tout ce qui reste à faire sur la page, en commençant par celle de droite.\n"
+                 "Un clic sur une pastille ouvre la page dans le mode où cela se traite.")
     tip.setStyleSheet("color:rgba(160,160,160,230);font-size:12px;")
     lay.addWidget(tip)
     fr.adjustSize()
@@ -480,7 +790,7 @@ class NotificationButton(QToolButton):
         p.setRenderHint(QPainter.Antialiasing)
         t = str(min(self.unseen, 99))
         f = QFont(self.font())
-        f.setPixelSize(10)
+        f.setPixelSize(11)
         f.setBold(True)
         p.setFont(f)
         w = max(16, p.fontMetrics().horizontalAdvance(t) + 8)
@@ -532,12 +842,12 @@ class NotificationButton(QToolButton):
 
 
 def read_button(parent, actions, default_action) -> QToolButton:
-    """Drop-down "Start recognition" button: click = default action; arrow = choice (all pages,
+    """Drop-down "Read" button: click = default action; arrow = choice (all pages,
     from the selected page…)."""
     from ..theme import accent, accent_hover
     from .icons import flat_icon
     b = QToolButton(parent)
-    b.setText("Lancer la reconnaissance")
+    b.setText("Lire")
     b.setIcon(flat_icon("play", "#ffffff") or b.icon())
     b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
     b.setPopupMode(QToolButton.MenuButtonPopup)

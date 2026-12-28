@@ -4,18 +4,30 @@ A project is saved in a .psproj file (zip archive containing score.json and the 
 images)."""
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections import Counter
 import os
 import re
 
 
+_FIELDS: dict = {}
+
+
 def _json_plain(o):
-    """numpy values (bool, integers, floats) slipped into the score: converted to Python types
+    """Elements of the score: their fields, one after the other (same file as from Score.to_dict, which first copied
+    the whole score). numpy values (bool, integers, floats) slipped into the score: converted to Python types
     (otherwise saving fails)."""
+    cls = type(o)
+    names = _FIELDS.get(cls)
+    if names is None and dataclasses.is_dataclass(cls):
+        names = _FIELDS[cls] = [f.name for f in dataclasses.fields(cls)]
+    if names is not None:
+        return {k: getattr(o, k) for k in names}
     if hasattr(o, "item"):
         return o.item()
     raise TypeError(f"{type(o).__name__} non enregistrable")
+import threading
 import time
 import shutil
 import tempfile
@@ -24,7 +36,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from .model import Event, Measure, PageImage, Part, Score, renumber, respell_measure
+from .model import Event, Measure, PageImage, Part, Score, attributes_once, renumber, respell_measure, respell_measures
 from .omr.image import IMAGE_EXTS, load_image, prepare_capture, render_pdf_page, save_png
 
 PROJECT_EXT = ".psproj"
@@ -43,8 +55,6 @@ def page_base_dpi(src: str, page_no: int) -> int:
     """Base resolution of a PDF page: 300 dpi, less for a page with oversized dimensions (IMSLP
     scan declared at 48 × 64 inches: 14,000 × 19,000 pixels at 300 dpi, a minute or more per
     analysis)."""
-    if os.environ.get("PS_NOBIGPAGE"):
-        return READ_DPI
     try:
         import pymupdf
         with pymupdf.open(src) as doc:
@@ -69,14 +79,13 @@ def adaptive_dpi(gray: np.ndarray, base: int = READ_DPI) -> int:
     d = lt + sp
     if d <= 4:
         return base
-    if base < READ_DPI and d > BIG_SPACE and not os.environ.get("PS_NOBIGPAGE"):
+    if base < READ_DPI and d > BIG_SPACE:
         # oversized page with large staves (IMSLP scan at 48 × 64 inches: staff space of 30 pixels or more
         # even at reduced resolution): reduced for a staff space of about 24 pixels (reading twice as fast,
         # same results)
         return max(36, int(base * BIG_TARGET / d))
     top = MAX_DPI * base / READ_DPI
-    if not os.environ.get("PS_NOBIGPAGE"):
-        top = min(top, base * MAX_PX_UP / max(1, max(gray.shape)))
+    top = min(top, base * MAX_PX_UP / max(1, max(gray.shape)))
     dpi = base if d >= TARGET_SPACE - 2 else int(max(base, min(top, round(base * TARGET_SPACE / d / 25) * 25)))
     # engraving with very thin strokes (lines under 2 pixels): open noteheads and stems break at rendering;
     # the page is enlarged (up to 450 dpi)
@@ -144,7 +153,7 @@ def adjust_gray(g: np.ndarray, contrast: float = 1.0, brightness: int = 0) -> np
 # Title and composer, score type and instruments, scan quality: three analyses of the same first pages, each
 # done separately (binarisation, staves, margin OCR), sometimes at the same time (background detection during
 # title reading). The result is kept per page and per image: the 2nd analysis reuses that of the 1st, or waits
-# for it to be ready instead of redoing it (PS_NOQUICKCACHE=1: each analysis redoes it).
+# for it to be ready instead of redoing it.
 import threading as _threading  # noqa: E402
 
 _QUICK: dict = {}
@@ -198,8 +207,6 @@ def has_staff_lines(gray) -> bool:
 def _music_pages(project, pages, limit: int = 4, scan: int = 16):
     """First pages that carry staves (at most "limit"), among the first "scan" pages: title and
     preface pages are skipped without a full analysis."""
-    if os.environ.get("PS_NOQUICKSKIP"):
-        return list(pages)[:limit]
     out = []
     for page in list(pages)[:scan]:
         try:
@@ -230,10 +237,7 @@ def quick_page(project, page) -> dict:
     from .omr import staves as _ST
     from .omr.image import prepare_with_staves
     gray = project.load_page_gray(page)
-    if os.environ.get("PS_NOQUICKCACHE"):
-        key = None
-    else:
-        key = _quick_key(page, gray)
+    key = _quick_key(page, gray)
     if key is not None:
         with _QUICK_LOCK:
             ent = _QUICK.get(key)
@@ -259,28 +263,10 @@ def quick_page(project, page) -> dict:
     return ent
 
 
-def page_staves_auto(project, page):
-    """(image, staves, systems) of the page as the detection finds them, without the systems
-    set by hand (staves added / deleted by hand included): the systems window shows them."""
-    from .omr import staves as _ST
-    from .omr.image import prepare_with_staves
-    gray = project.load_page_gray(page)
-    with _ST_LOCK:
-        _ST.FORCED[0] = list(getattr(page, "manual_staves", None) or [])
-        _ST.REMOVED[0] = list(getattr(page, "removed_staves", None) or [])
-        _ST.MANUAL_SYSTEMS[0] = []
-        try:
-            g, _b, _angle, ps = prepare_with_staves(gray, True)
-        finally:
-            _ST.FORCED[0] = []
-            _ST.REMOVED[0] = []
-    return g, list(ps.staves), [list(s) for s in ps.systems]
-
-
 def page_staves_raw(project, page):
     """(image, black-and-white image, staves, systems) of the page as the detection alone finds them:
-    without the systems, staves added and staves ignored by hand (the systems window shows those
-    over it, so that an ignored staff can be brought back)."""
+    without the systems, staves added and staves ignored by hand (the systems tools of the Page tab
+    show those over it, so that an ignored staff can be brought back)."""
     from .omr import staves as _ST
     from .omr.image import prepare_with_staves
     gray = project.load_page_gray(page)
@@ -306,7 +292,9 @@ _ST_LOCK = _threading.Lock()
 
 
 def _geom(page) -> bool:
-    """Page straightened, cropped or rescaled in Source mode: text layer unusable."""
+    """Page turned, straightened, cropped or rescaled in Source mode: text layer unusable."""
+    if getattr(page, "turns", 0) % 4:
+        return True
     prep = getattr(page, "prep", None) or {}
     if not prep:
         return False
@@ -359,9 +347,41 @@ class Project:
         """Path of the page image; a PDF page is rendered on first request (the import only counts
         them)."""
         path = os.path.join(self.workdir, page.image_file)
+        if not os.path.exists(path):
+            self._recover_file(page.image_file)
         if render:
             ensure_page_file(page, path)
         return path
+
+    def _recover_file(self, name: str) -> bool:
+        """File of the working folder gone (temporary folder emptied by a cleaner during the session):
+        taken again from the saved project. True if found."""
+        if not name:
+            return False
+        try:
+            os.makedirs(self.workdir, exist_ok=True)
+        except OSError:
+            return False
+        src = self.path
+        if not src or not os.path.exists(src):
+            return False
+        target = os.path.join(self.workdir, os.path.basename(name))
+        try:
+            with zipfile.ZipFile(src) as z:
+                entry = "pages/" + os.path.basename(name)
+                if entry not in z.namelist():
+                    return False
+                with z.open(entry) as a, open(target + ".part", "wb") as b:
+                    shutil.copyfileobj(a, b)
+            os.replace(target + ".part", target)
+        except (OSError, zipfile.BadZipFile, KeyError):
+            return False
+        try:
+            from . import crashlog
+            crashlog.log(f"dossier de travail : {os.path.basename(name)} repris dans le projet enregistré")
+        except Exception:  # noqa: BLE001
+            pass
+        return True
 
     def restored_path(self, page: PageImage) -> str:
         """Image restored by the network during the last reading (may not exist)."""
@@ -383,6 +403,8 @@ class Project:
 
     def cached_thumbnail(self, page: PageImage):
         path = os.path.join(self.workdir, "thumb_" + page.image_file)
+        if not os.path.exists(path):
+            self._recover_file("thumb_" + page.image_file)
         return path if os.path.exists(path) else None
 
     def thumbnail_path(self, page: PageImage) -> str:
@@ -396,7 +418,7 @@ class Project:
             if os.path.exists(full):
                 import cv2
                 # reduced decoding (1/4): four times faster, enough for a thumbnail
-                g = cv2.imdecode(np.fromfile(full, dtype=np.uint8), cv2.IMREAD_REDUCED_GRAYSCALE_4)
+                g = cv2.imdecode(__import__('partiscan.omr.image', fromlist=['read_bytes']).read_bytes(full), cv2.IMREAD_REDUCED_GRAYSCALE_4)
                 if g is None:
                     g = load_image(full)
             elif page.source.lower().endswith(".pdf") and os.path.exists(page.source):
@@ -424,7 +446,6 @@ class Project:
         per music page)."""
         ext = os.path.splitext(path)[1].lower()
         added = []
-        split = split and not os.environ.get("PS_NOSPLITPAGES")
         if ext == ".pdf":
             # lazy import: the pages are only counted; each one is rendered when it is displayed or recognised
             # (page_image_path)
@@ -449,7 +470,6 @@ class Project:
                         idx = len(self.score.pages)
                         fw, fh = (c[2] - c[0], c[3] - c[1]) if c else (1.0, 1.0)
                         bd_ = READ_DPI if max(r.width, r.height) / 72.0 * READ_DPI <= MAX_PX \
-                            or os.environ.get("PS_NOBIGPAGE") \
                             else max(72, int(MAX_PX * 72.0 / max(r.width, r.height)))
                         page = PageImage(index=idx, source=path, source_page=i,
                                          image_file=f"page_{idx:03d}_{os.urandom(3).hex()}.png", dpi=bd_,
@@ -473,7 +493,7 @@ class Project:
             for g in parts_:
                 if max(g.shape) < 2000:  # screenshot or small image
                     g = prepare_capture(g)
-                elif not os.environ.get("PS_NOIMGSCALE"):
+                else:
                     g = upscale_small_staves(g)
                 added.append(self._add_page(g, path, 0))
         else:
@@ -485,6 +505,7 @@ class Project:
         """Adds a screenshot (clipboard) as a new page."""
         n = sum(1 for p in self.score.pages if p.source.startswith("Capture")) + 1
         page = self._add_page(prepare_capture(gray), f"Capture {n}", 0)
+        page.keep = True   # chosen by the user: never removed as a page without music
         self.modified = True
         return page
 
@@ -586,6 +607,12 @@ class Project:
                 for bb in [m.bbox] + [e.bbox for e in m.events] + [n.bbox for e in m.events for n in e.notes]:
                     if bb is not None and bb.page in old_to_new:
                         bb.page = old_to_new[bb.page]
+        lc = getattr(self.score, "layout_choices", None) or {}
+        if lc.get("page") in old_to_new:   # page whose instruments were chosen
+            lc["page"] = old_to_new[lc["page"]]
+        fi = self.score.__dict__.get("_first_instruments")
+        if isinstance(fi, dict) and fi.get("page") in old_to_new:
+            self.score.__dict__["_first_instruments"] = dict(fi, page=old_to_new[fi["page"]])
 
     def move_pages(self, pages: list, before: int) -> bool:
         """Moves the pages (in their order) in front of the page of rank "before" (len: at the end).
@@ -678,7 +705,7 @@ class Project:
         return self.load_page_gray(page)
 
     def page_digital(self, page: PageImage) -> bool:
-        if not (page.source.lower().endswith(".pdf") and os.path.exists(page.source)):
+        if page.turns % 4 or not (page.source.lower().endswith(".pdf") and os.path.exists(page.source)):
             return False
         from .quality import pdf_page_is_digital
         try:
@@ -744,6 +771,7 @@ class Project:
         save_png(self.page_image_path(page), g)
         self.drop_thumbnail(page)
         page.width, page.height = g.shape[1], g.shape[0]
+        page.turns, page.side_ok = (page.turns + k) % 4, True
         page.read = False
         page.staves = []
         prep = dict(getattr(page, "prep", None) or {})
@@ -757,17 +785,57 @@ class Project:
 
     def delete_page(self, page: PageImage) -> None:
         self.remove_page_measures(page.index)
-        self.score.pages.remove(page)
-        old_to_new = {}
-        for i, p in enumerate(self.score.pages):
-            old_to_new[p.index] = i
-            p.index = i
-        for part in self.score.parts:
-            for m in part.measures:
-                for bb in [m.bbox] + [e.bbox for e in m.events] + [n.bbox for e in m.events for n in e.notes]:
-                    if bb is not None and bb.page in old_to_new:
-                        bb.page = old_to_new[bb.page]
+        self.score.pages = [p for p in self.score.pages if p is not page]
+        self._reindex_pages()
         self.modified = True
+
+    # ------------------------------------------------ pages without music
+    def pages_without_music(self, pages) -> list:
+        """Among pages just prepared, those that carry no music for sure. Empty when no page of the project is
+        known to carry staves: then the search itself is in doubt."""
+        out = [p for p in pages if p.music == "none" and not p.read and not p.keep and not p.manual_staves]
+        rest = [p for p in self.pages if not any(p is q for q in out)]
+        return out if any(p.read or p.music == "yes" for p in rest) else []
+
+    def set_aside(self, pages) -> int:
+        """Pages without music taken out of the pages (they stay in the project): the others are renumbered. The
+        start of a part goes to its next page."""
+        gone = [p for p in self.score.pages if any(p is q for q in pages) and not p.read]
+        if not gone:
+            return 0
+        allp = list(self.score.pages)
+        for p in gone:
+            nxt = []
+            for q in allp[allp.index(p) + 1:]:
+                nxt.append(q.image_file)
+                if not any(q is g for g in gone):
+                    if p.part_start and not q.part_start and q.role == p.role:
+                        q.part_start = True
+                        q.part_name, q.part_instrument, q.part_staves = p.part_name, p.part_instrument, p.part_staves
+                    break
+            p.aside_next = nxt
+        self.score.pages = [p for p in allp if not any(p is q for q in gone)]
+        self.score.set_aside = list(self.score.set_aside) + gone
+        self._reindex_pages()
+        self.modified = True
+        return len(gone)
+
+    def put_back(self, pages) -> int:
+        """Pages set aside put back at their place, never removed again."""
+        back = [p for p in self.score.set_aside if any(p is q for q in pages)]
+        for p in reversed(back):
+            now = {q.image_file: k for k, q in enumerate(self.score.pages)}
+            at = next((now[f] for f in p.aside_next if f in now), None)
+            if at is None:
+                at = next((k for k, q in enumerate(self.score.pages)
+                           if q.source == p.source and q.source_page > p.source_page), len(self.score.pages))
+            p.index, p.keep, p.aside_next = -1, True, []
+            self.score.pages.insert(at, p)
+        self.score.set_aside = [p for p in self.score.set_aside if not any(p is q for q in back)]
+        if back:
+            self._reindex_pages()
+            self.modified = True
+        return len(back)
 
     # ---------------------------------------------------------------- reading
     def detect_layout(self, pages: Optional[list[PageImage]] = None):
@@ -812,7 +880,7 @@ class Project:
                     not pdf_page_is_digital(page.source, page.source_page):
                 # scan with an OCR layer: mangled names ignored ("Staff N", to correct)
                 from . import dictionaries as dic
-                names = {i: n for i, n in names.items() if dic.match_instrument(n)[0] is not None}
+                names = {i: n for i, n in names.items() if dic.match_instrument(n)[0] is not None or dic.shares_name_above(n)}
             sys0 = max(ps.systems, key=len)
             labels = [names.get(i, "") for i in sys0]
             text = " ".join(sp.text for sp in spans[:60])
@@ -844,7 +912,7 @@ class Project:
         """Full-score window already validated for this page and this number of staves: the
         instruments chosen then replace the detection (no more doubt)."""
         mem = getattr(self.score, "layout_choices", None) or {}
-        if not mem or lay.kind != "score" or os.environ.get("PS_NOLAYOUTMEMORY"):
+        if not mem or lay.kind != "score":
             return
         if int(mem.get("page", -2)) != lay.page or int(mem.get("n", -1)) != len(lay.boxes):
             return
@@ -855,7 +923,14 @@ class Project:
                 specs.append(PartSpec(**{k: v for k, v in d.items() if k in PartSpec.__dataclass_fields__}))
             except TypeError:
                 return
-        if specs and len(specs) == len(lay.specs or []) and not os.environ.get("PS_NOVOICECTX"):
+        boxes = getattr(lay, "boxes", None) or []
+        if specs and len(specs) > len(boxes) and len(lay.specs or []) == len(boxes):
+            # validated list longer than the system (instruments of the whole score): the instruments playing
+            # on this system are found by the names read in front of the staves; the others are shown absent
+            # (otherwise the staves took the instruments one after the other: the horn on the bassoon, the
+            # voice on the horn)
+            lay.absent = self._absent_specs(specs, lay.specs)
+        if specs and len(specs) == len(lay.specs or []):
             # choir voices recognised now (Alto, Basso) where an earlier reading had put the viola or the
             # double bass: the voice wins (lyrics)
             from . import dictionaries as _dic
@@ -865,7 +940,7 @@ class Project:
                 fn = fam.get(new.instrument or _dic.name_id(new.name))
                 if fn == "voices" and fo != "voices":
                     specs[k] = new
-        if specs and len(specs) == len(lay.specs or []) and not os.environ.get("PS_NOSPECREFRESH"):
+        if specs and len(specs) == len(lay.specs or []):
             # identical read name, now recognised exactly as another instrument (alias added to the
             # dictionary: "C. Basses" = double basses, not the bass clarinet; "Cors en Mrb." = horns in E♭,
             # not the contrabassoon): the instrument follows
@@ -892,10 +967,62 @@ class Project:
             lay.reason = (lay.reason + " ; " if lay.reason else "") + "instruments validés précédemment"
 
     @staticmethod
+    def _absent_specs(specs, read) -> set:
+        """Instruments of the list (specs) not playing on the analysed system, whose staves were read
+        as `read` (one PartSpec per staff, from the names): each staff takes, in score order, the
+        instrument its name designates; the staves without a usable name take the next instruments.
+        The key read in front of the staff ("2 Cors en mi b") replaces the one of the list."""
+        from .layout import staff_targets
+        from . import dictionaries as _dic
+        n, m = len(specs), len(read)
+        tg = []
+        for sp in read:
+            lab = (sp.labels or [""])[0] if sp.labels else ""
+            tg.append(sorted({t[0] for t in staff_targets(lab, specs)}) if lab else [])
+        # longest chain of named staves in increasing instrument order (dynamic programming)
+        best = {}   # (staff, spec) -> (length, previous)
+        for i in range(m):
+            for k in tg[i]:
+                cand = [(best[(i2, k2)][0], (i2, k2)) for (i2, k2) in best if i2 < i and k2 < k
+                        and k - k2 >= i - i2]
+                ln, pv = max(cand) if cand else (0, None)
+                best[(i, k)] = (ln + 1, pv)
+        chain = {}
+        if best:
+            cur = max(best, key=lambda x: (best[x][0], -x[0]))
+            while cur is not None:
+                chain[cur[0]] = cur[1]
+                cur = best[cur][1]
+        # staves without an anchor: the next instruments after the previous anchor (an instrument of the same
+        # kind as read if there is room), leaving room for the staves before the next anchor
+        assign = {}
+        prev = -1
+        for i in range(m):
+            if i in chain:
+                prev = assign[i] = chain[i]
+                continue
+            j = next((x for x in range(i + 1, m) if x in chain), m)
+            nxt = chain[j] if j < m else n
+            hi = nxt - 1 - (j - i - 1)
+            if hi <= prev:
+                continue
+            want = read[i].instrument
+            k = next((x for x in range(prev + 1, hi + 1) if want and specs[x].instrument == want), prev + 1)
+            prev = assign[i] = k
+        for i, k in assign.items():
+            r, sp = read[i], specs[k]
+            lab = (r.labels or [""])[0] if r.labels else ""
+            ton = _dic.match_instrument(lab)[1] if lab else ""
+            if ton and r.instrument and r.instrument == sp.instrument and r.instrument_key == ton \
+                    and (sp.instrument_key, sp.octave) != (r.instrument_key, r.octave):
+                sp.instrument_key, sp.octave = r.instrument_key, r.octave
+        return set(range(n)) - set(assign.values())
+
+    @staticmethod
     def _strings_without_names(binary, ps, sys0, labels: list) -> list:
         """Last staves of the full score without a name, in treble, treble, alto, bass, bass clefs:
         the string section (violins 1 and 2, viola, cello, double bass)."""
-        if os.environ.get("PS_NOSTRINGS") or len(sys0) < 5:
+        if len(sys0) < 5:
             return labels
         n_free = 0
         for lb in reversed(labels):
@@ -903,7 +1030,7 @@ class Project:
                 break
             n_free += 1
         after_vn = False
-        if 2 <= n_free < 4 and n_free < len(labels) and not os.environ.get("PS_NOSTRINGTAIL"):
+        if 2 <= n_free < 4 and n_free < len(labels):
             # named violins ("Vⁿˢ"), viola, cello and double bass without a name (some 19th-century editions)
             from . import dictionaries as _dic
             ins_ = _dic.match_instrument(labels[-n_free - 1])[0]
@@ -1006,7 +1133,7 @@ class Project:
         pages = sorted(pages or self.pages, key=lambda p: p.index)
         votes = []
         for page in _music_pages(self, pages, limit=3):
-            if len(votes) == 2 and votes[0] == votes[1] and not os.environ.get("PS_PROFILE3"):
+            if len(votes) == 2 and votes[0] == votes[1]:
                 break  # two pages agree: the third would not change the vote
             if page.source.lower().endswith(".pdf") and os.path.exists(page.source) and \
                     pdf_page_is_digital(page.source, page.source_page):
@@ -1061,7 +1188,7 @@ class Project:
         instruments. Returns True if the list was restored (score emptied: the re-read pages fill
         it)."""
         sc = self.score
-        if os.environ.get("PS_KEEPSPECS") or sc.kind != "score" or not sc.parts:
+        if sc.kind != "score" or not sc.parts:
             return False
         want = {id(p) for p in pages}
         cond = [p for p in self.pages if not self.is_part_page(p)]
@@ -1159,7 +1286,7 @@ class Project:
                 progress(k, len(pages), f"Lecture de la page {page.index + 1}…")
             gray = self.load_page_gray(page)
             spans = mchars = None
-            if page.source.lower().endswith(".pdf") and os.path.exists(page.source):
+            if page.source.lower().endswith(".pdf") and os.path.exists(page.source) and not page.turns % 4:
                 spans = page_text_spans(page.source, page.source_page, page.dpi, page.crop or None)
                 mchars = page_music_chars(page.source, page.source_page, page.dpi, page.crop or None)
             from . import perf
@@ -1310,6 +1437,11 @@ class Project:
                     name = sp_.text.strip()
                     break
         if not name:
+            # name cut by the left edge of the scan ("ROMPETTE Sib 2 et 3")
+            from . import dictionaries as dic
+            name = next((n for n in (dic.with_first_letter(sp_.text.strip()) for sp_ in sorted(spans, key=lambda t: t.y0)
+                                     if sp_.y1 < top and sp_.x0 <= 0.01 * f["_w"]) if n), "")
+        if not name:
             try:
                 name = instrument_names(spans, ps.staves).get(0, "") or ""
             except Exception:  # noqa: BLE001
@@ -1337,6 +1469,7 @@ class Project:
         base = median(tops) if tops else 0.1
         low = min(tops) if tops else 0.1
         out = []
+        unsure = set()   # starts seen by a single clue
         prev_name = ""
         prev_src = None
         for k_, (p, f) in enumerate(zip(pages, feats)):
@@ -1349,7 +1482,7 @@ class Project:
             indent = f.get("indent", 0.0) >= 2.5
             lowered = f["top"] >= max(low + 0.07, 0.13) and f["top"] >= base + 0.03
             num = f.get("first_num")
-            cont = num is not None and num >= 2 and not os.environ.get("PS_NOPARTNUM")
+            cont = num is not None and num >= 2
             name, _title = self._part_name_of(f) if not cont or not out else ("", "")
             from . import dictionaries as dic
             # (name of at least 3 letters: an "n" read by the OCR passed for "Castagnettes" and cut the violin
@@ -1366,13 +1499,54 @@ class Project:
                 prev_src is not None and p.source == prev_src and not ins and self.is_score_parts()))
             start = not out or ((indent or lowered or named) and not cont and not movement)
             if start:
+                if out and not named and not (indent and lowered):
+                    unsure.add(id(p))
                 out.append((p, name if not _movement_marker(name) else ""))
                 prev_name = name
             prev_src = p.source
         for f in feats:
             for key in ("_gray", "_ps", "_spans", "_head"):
                 f.pop(key, None)
+        self._unsure_starts = unsure
         return out
+
+    # what has to be confirmed on the pages of the parts
+    WHY_START, WHY_INSTRUMENT = "Début de partie à vérifier", "Partie sans instrument"
+    WHY_STAVES = "Nombre de portées par système différent de celui de la partie"
+
+    def check_groups(self, unsure=None) -> None:
+        """First page of each part: to confirm if its start is doubtful (unsure: ids of these pages, after a
+        detection) or if its instrument is unknown."""
+        from . import dictionaries as dic
+        from .page_state import verified
+        if not (self.is_parts() or self.is_score_parts()):
+            return
+        for _gid, name, pages in self.page_groups():
+            p = pages[0]
+            inst = getattr(p, "part_instrument", "") or (name and dic.match_instrument(name)[0])
+            why = [w for w in p.confirm if w not in (self.WHY_START, self.WHY_INSTRUMENT)]
+            if not verified(p):
+                if id(p) in unsure if unsure is not None else self.WHY_START in p.confirm:
+                    why.append(self.WHY_START)
+                if not inst:
+                    why.append(self.WHY_INSTRUMENT)
+            if why != p.confirm:
+                p.confirm = why
+            for q in pages[1:]:
+                if self.WHY_START in q.confirm or self.WHY_INSTRUMENT in q.confirm:
+                    q.confirm = [w for w in q.confirm if w not in (self.WHY_START, self.WHY_INSTRUMENT)]
+
+    def _check_group_staves(self, reads, expected: int) -> None:
+        """Pages just read of a part: systems that do not have the staves of the part."""
+        from collections import Counter
+        sizes = {id(r): [len(s) for s in getattr(r.staves, "systems", None) or [] if s] for r in reads}
+        n = expected or (Counter(k for v in sizes.values() for k in v).most_common(1) or [(0, 0)])[0][0]
+        for r in reads:
+            why = [w for w in r.page.confirm if w != self.WHY_STAVES]
+            # (systems wrongly cut are grouped again: only what cannot be is reported)
+            if n and any(k != n for k in sizes[id(r)]) and sum(sizes[id(r)]) % n:
+                why.append(self.WHY_STAVES)
+            r.page.confirm = why
 
     def set_part_starts(self, starts) -> None:
         """Part starts [(page, name)] (the other pages: continuation of the current part)."""
@@ -1381,10 +1555,18 @@ class Project:
         for p in pages:
             p.part_start = id(p) in names
             p.part_name = names.get(id(p), "") if p.part_start else ""
+            if not p.part_start:
+                p.part_instrument, p.part_staves = "", 0   # (chosen for a part that no longer starts here)
         if pages:
             first = min(pages, key=lambda q: q.index)
             first.part_start = True
         self.modified = True
+
+    def groups_signature(self) -> list:
+        """The parts as they are (starts, names, choices): kept after a detection, to know later whether they were
+        corrected by hand."""
+        return [[p.image_file, p.role, bool(p.part_start), p.part_name, p.part_instrument, int(p.part_staves or 0)]
+                for p in sorted(self.pages, key=lambda q: q.index) if p.part_start or p.role]
 
     # ------------------------------------------------ editing page groups
     _GROUP_ATTRS = ("part_name", "part_instrument", "part_staves")
@@ -1489,6 +1671,7 @@ class Project:
                 or (len(mine) if mine and any(p.measures for p in mine) else 0)
             sub, w2 = assemble(sorted(rs, key=lambda r: r.page.index), defaults=False, kind="part", specs=None,
                                staves_per_system=spp)
+            self._check_group_staves(rs, spp)
             apply_exclusions(sub, getattr(self, "exclude", set()))
             for p in sub.parts:
                 p.group = gid
@@ -1592,7 +1775,10 @@ class Project:
             ins = dic.match_instrument(nm)[0]
             if p.full_name() == nm and (ins is None or getattr(p, "instrument", "")):
                 continue
-            p.name, p.number = (dic.display_name(ins["name"]) if ins is not None and nm.isupper() else nm), ""
+            # (name in capitals: "TROMPETTE Sib 2 et 3"; an unusual key stays written: "TROMPETTE DO 1")
+            caps = ins is not None and (nm.isupper() or re.match(r"[^\W\d_]{4,}", nm) and nm.split()[0].isupper()) \
+                and (dic.match_instrument(nm)[1] or "") in ("", ins.get("key", "C"))
+            p.name, p.number = self._group_label(nm, ins) if caps else (nm, "")
             if ins is not None:
                 p.instrument = ins["name"]
                 p.instrument_key = ins.get("key", "C") or "C"
@@ -1609,14 +1795,14 @@ class Project:
         compared (parts_merge); force: all, even already compared (menu command). Returns the
         lines of the report (also kept in self.parts_report)."""
         sc = self.score
-        if not self.is_score_parts() or not sc.parts or not sc.aux_parts or os.environ.get("PS_NOPARTSMERGE"):
+        if not self.is_score_parts() or not sc.parts or not sc.aux_parts:
             return []
         from . import parts_merge as PM
         # parts read since the last comparison (batch reading: a comparison made when a part only had its
         # first pages marked all full-score measures as compared, and the pages read afterwards were no longer
         # used)
         sig = [[p.name, PM._real_count(p)] for p in sc.aux_parts]
-        if sig != list(sc.parts_checked_sig or []) and not os.environ.get("PS_PARTSCHECKKEEP"):
+        if sig != list(sc.parts_checked_sig or []):
             force = True
         done = set() if force else set(sc.parts_checked or [])
 
@@ -1691,6 +1877,16 @@ class Project:
         return self.detect_part_starts(self.part_pages(), progress, cancelled) if self.part_pages() else []
 
     @staticmethod
+    def _group_label(label: str, ins) -> tuple:
+        """(name, number) of a part from the text at the top of its pages: "HAUTBOIS 1 et 2" → ("Hautbois", "1.2"),
+        "FLUTE SOLO 1" → ("Flûte solo", "1")."""
+        from . import dictionaries as dic
+        base = dic.display_name(ins["name"])
+        if re.search(r"\bsolo\b", label, re.I) and "solo" not in base.lower():
+            base += " solo"
+        return base, ".".join(str(n) for n in dic.match_instrument(label)[2])
+
+    @staticmethod
     def _apply_group_instrument(parts, first_page) -> None:
         """Instrument chosen for a group of pages (Recognition mode): name, instrument and
         transposition of its parts (written pitches unchanged). Several staves (piano, harp):
@@ -1705,15 +1901,13 @@ class Project:
         label = (getattr(first_page, "part_name", "") or "").strip()
         if not label or dic.match_instrument(label)[0] is None:
             label = dic.display_name(ins["name"])
-        num = ""
-        m = re.search(r"\s(\d+(?:[.,]\d+)*)\s*$", label)
-        if m:
-            num = m.group(1).replace(",", ".")
-            label = label[:m.start()].strip()
-        if dic.match_instrument(label)[0] is not None and dic.match_instrument(label)[0].get("name") == ins["name"]:
-            base = dic.display_name(ins["name"])
+        found = dic.match_instrument(label)[0]
+        if found is not None and found.get("name") == ins["name"]:
+            base, num = Project._group_label(label, ins)
         else:
-            base = label or dic.display_name(ins["name"])
+            m = re.search(r"\s(\d+(?:[.,]\d+)*)\s*$", label)
+            num = m.group(1).replace(",", ".") if m else ""
+            base = (label[:m.start()].strip() if m else label) or dic.display_name(ins["name"])
         for k, p in enumerate(parts):
             p.instrument = ins["name"]
             p.instrument_key = ins.get("key", "C") or "C"
@@ -1735,13 +1929,12 @@ class Project:
             p.measures = [m for m in p.measures if not is_align_pad(m)]
             while p.measures and self._is_pad(p.measures[-1]):
                 p.measures.pop()
-        self.align_report = []
         if self.is_parts() and not getattr(self, "_in_aux", False) and getattr(comp, "rebuild_conductor", False) \
                 and not getattr(self, "_in_group", False):
             # rebuilt full score: parts realigned on their common markers (start of movement, of section:
             # indent, time signature, key signature, tempo, double barline)
             try:
-                self.align_report = align(comp, comp.parts, [len(p.measures) for p in comp.parts])
+                align(comp, comp.parts, [len(p.measures) for p in comp.parts])
             except Exception:  # noqa: BLE001
                 import traceback
                 traceback.print_exc()
@@ -1774,7 +1967,57 @@ class Project:
             return out
         return self._assemble_one(reads, warnings, assemble)
 
+    def _carry_from_score(self, first_page: int, specs):
+        """Starting state of an assembly beginning at page first_page: the instruments of the last
+        system of the preceding full-score page, as indexes into specs (None if unknown)."""
+        sc = self.score
+        if sc.kind != "score" or not sc.parts:
+            return None
+        cond = [p_.index for p_ in self.pages if not self.is_part_page(p_) and p_.index < first_page]
+        if not cond:
+            return None
+        pg = max(cond)
+        n = max(len(q.measures) for q in sc.parts)
+        last = None
+        for mi in range(n - 1, -1, -1):
+            if any(mi < len(q.measures) and q.measures[mi].bbox is not None and q.measures[mi].bbox.page == pg
+                   for q in sc.parts):
+                last = mi
+                break
+        if last is None:
+            return None
+        vis = sorted((q.measures[last].staff_index, k) for k, q in enumerate(sc.parts)
+                     if last < len(q.measures) and q.measures[last].bbox is not None
+                     and q.measures[last].bbox.page == pg)
+        # part k of the score ↔ spec: same name, same rank among the instruments of that name (two
+        # "Trombone" parts: the 1st with the 1st)
+        names = [sp.full_name() for sp in specs]
+        pnames = [q.full_name() for q in sc.parts]
+        out, seen_ = [], set()
+        for si_, k in vis:
+            if si_ in seen_:
+                continue   # (staff shared by two instruments: the first one, as in a batch reading)
+            seen_.add(si_)
+            nm = pnames[k]
+            rank = pnames[:k].count(nm)
+            js = [j for j, n_ in enumerate(names) if n_ == nm]
+            if pnames.count(nm) != len(js) or rank >= len(js):
+                return None   # (instrument absent from the list, or ambiguous: no reference)
+            j = js[rank]
+            if j not in out:
+                out.append(j)
+        if not out:
+            return None
+        got = {"_align_prev": out}
+        if vis:
+            got["_time"] = tuple(sc.attributes_at(sc.parts[vis[0][1]], last)[2])   # time signature in force
+        return got
+
     def _assemble_one(self, reads, warnings, assemble):
+        gate = getattr(self, "_names_gate", None)
+        if gate is not None and threading.current_thread() is not threading.main_thread():
+            gate.wait()   # names of the other pages, still being analysed
+        given = self.specs
         specs = self.current_specs() if self.score.kind == "score" else None
         spp = self.score.staves_per_system
         if not spp and self.score.kind != "score" and self.score.parts and any(p.measures for p in self.score.parts):
@@ -1790,8 +2033,16 @@ class Project:
             cond = [p_.index for p_ in self.pages if not self.is_part_page(p_) and p_.index < idxs[0]]
             if cond and prev[0] == max(cond) and len(prev[2]) == len(specs):
                 carry = prev[1]
-        new_score, w2 = assemble(reads, defaults=False, kind=self.score.kind, specs=specs,
-                                 staves_per_system=spp, carry=carry)
+        if carry is None and specs is not None and idxs:
+            # page re-read alone (or a batch that does not follow the previous one): the staff assignment
+            # of the last system of the preceding page, taken from the score. Without it, a page without
+            # instrument names restarted without reference (trombones taken for divided double basses)
+            carry = self._carry_from_score(idxs[0], specs)
+        singers = self._use_names(reads) if specs is not None else ()
+        new_score, w2 = assemble(reads, defaults=False, kind=self.score.kind, specs=specs, staves_per_system=spp,
+                                 carry=carry, short_names=getattr(self, "short_names", ()), singers=singers)
+        if specs is not None:
+            self._confirm_names(reads)
         if specs is not None and idxs:
             st_ = getattr(new_score, "_carry", None)
             sp_ = getattr(new_score, "_specs", None) or specs
@@ -1802,7 +2053,7 @@ class Project:
             _log(f"assemblage de {len(reads)} page(s) : {time.perf_counter() - t_asm:.1f} s")
         except Exception:  # noqa: BLE001
             pass
-        if specs is not None:
+        if specs is not None and self.specs is given:   # (otherwise: list changed by the user meanwhile)
             self.specs = specs  # completed (labels, new parts)
         apply_exclusions(new_score, getattr(self, "exclude", set()))
         from .instrument_rules import apply_rules
@@ -1811,8 +2062,170 @@ class Project:
         new_score._specs_in = specs
         return new_score
 
+    def names_known(self) -> dict:
+        """Names of instruments settled for this score (score_names): the answers of the user and, while the names of
+        the pages are analysed, the suggestions left without an answer."""
+        from . import score_names
+        return {**(getattr(self, "names_suggested", None) or {}), **score_names.answers(self.score)}
+
+    def _use_names(self, reads) -> set:
+        """Names of the read pages after the answers. Returns the names of singers among them."""
+        from . import score_names
+        from .layout import role_key
+        known, singers = self.names_known(), set()
+        used = getattr(self, "_names_used", None) if self.score.parts else None
+        # answers followed since the first page of this reading: those given later are applied at its end
+        self._names_used = dict(known) if used is None else {k: c for k, c in used.items() if known.get(k) == c}
+        for r in reads:
+            read = r.__dict__.setdefault("_names_read", dict(r.instrument_names or {}))
+            r.instrument_names, sung = score_names.apply_names(read, known)
+            singers |= {role_key(r.instrument_names[i]) for i in sung}
+        return singers
+
+    def _confirm_names(self, reads) -> None:
+        """Doubtful names without an answer: their staves are to be checked."""
+        from . import score_names
+        doubt, known = getattr(self, "names_doubtful", None) or (), score_names.answers(self.score)
+        if not doubt:
+            return
+        for r in reads:
+            for k, sy in enumerate(r.staves.systems):
+                for i in sy:
+                    lb = (r.__dict__.get("_names_read") or {}).get(i)
+                    if lb and score_names.answer_for(lb, known) is None \
+                            and (score_names.key_of(lb) in doubt or score_names.exact_key(lb) in doubt):
+                        why = score_names.to_check(lb, k)
+                        if why not in r.page.confirm:
+                            r.page.confirm = list(r.page.confirm) + [why]
+
     def _merge_read(self, new_score, page_indices) -> None:
         """Insertion of the read pages into the score (interface thread)."""
+        self._merge_read_core(new_score, page_indices)
+        from .shared_staves import restore
+        restore(self.score, page_indices)   # instruments grouped on one staff by the user: grouped again
+        try:
+            self._after_merge()
+        except Exception:  # noqa: BLE001 — never blocking
+            import traceback
+            traceback.print_exc()
+
+    def _french_part_names(self) -> None:
+        """Projects of an earlier version: parts named by the English identifier of their instrument when they came
+        from the list shown before the reading ("Oboe 1" next to "Cor"). Every place that finds a part by its name
+        follows: remembered instruments, instruments set by hand on the systems of the pages."""
+        from . import dictionaries as dic
+        sc = self.score
+        had = {p.full_name() for p in sc.parts}
+        new = {}
+        for p in sc.parts:
+            full = p.full_name()
+            fr = dic.french_part_name(full, p.instrument)
+            if p.instrument and fr != full and fr not in had:   # (both names in the score: two parts, left as they are)
+                new[full] = fr
+        if not new:
+            return
+
+        def follow(o):
+            if isinstance(o, str):
+                plus = "+" if o.startswith("+") else ""
+                return plus + new[o[len(plus):]] if o[len(plus):] in new else o
+            if isinstance(o, dict):
+                return {k: follow(v) for k, v in o.items()}
+            return type(o)(follow(v) for v in o) if isinstance(o, (list, tuple)) else o
+
+        for p in sc.parts:
+            if p.full_name() in new:
+                p.name = dic.french_part_name(p.name, p.instrument)
+        for d in (sc.layout_choices or {}).get("specs") or []:
+            if f"{d.get('name', '')} {d.get('number', '')}".strip() in new:
+                d["name"] = dic.french_part_name(d["name"], d.get("instrument", ""))
+        for page in sc.pages:
+            for attr in ("forced_systems", "grouped_systems"):
+                if getattr(page, attr, None):
+                    setattr(page, attr, follow(getattr(page, attr)))
+
+    def _after_merge(self) -> None:
+        """Whole score, after each insertion of read pages: voice parts named by their character, keys of
+        the instruments read in front of the staves ("2 Cors en mi b", "en sol")."""
+        sc = self.score
+        from .system_align import share_breaks
+        share_breaks(sc)   # (an instrument without a staff on a system had no break there)
+        from .layout import _is_role, _voice_entries, role_label
+        from . import dictionaries as _dic
+        # character names read in front of the staves of each voice part (first page where it is named): kept
+        # in its labels, so that the following pages find the part by that name or its abbreviation
+        voices = _voice_entries()
+        seen_pages = {pg.index: pg for pg in sc.pages}
+        for pi, p in enumerate(sc.parts):
+            ins = voices.get(p.instrument or _dic.name_id(p.name))
+            if ins is None:
+                continue
+            got = []
+            for m in p.measures:
+                b = m.bbox
+                if b is None or not (m.new_system or m.new_page) and got:
+                    continue
+                pg = seen_pages.get(b.page)
+                sts = getattr(pg, "staves", None) or []
+                lab = sts[m.staff_index].label if 0 <= m.staff_index < len(sts) else ""
+                lab = " ".join((lab or "").split())
+                if lab and _is_role(lab, ins) and lab not in got:
+                    got.append(lab)
+            if got:
+                new = [x for x in got if x not in (p.labels or [])]
+                if new:
+                    p.labels = list(p.labels or []) + new
+                    sp = (self.specs or [None] * (pi + 1))[pi] if self.specs and len(self.specs) == len(sc.parts) \
+                            else None
+                    if sp is not None:
+                        sp.labels = list(sp.labels or []) + [x for x in new if x not in sp.labels]
+                if not (p.display_label or "").strip():
+                    p.display_label = got[0]
+                    self.modified = True
+        for p in sc.parts:
+            if not (p.display_label or "").strip():
+                rl = role_label(p)
+                if rl:
+                    p.display_label = rl
+                    self.modified = True
+        if sc.kind == "score":
+            self._share_time_changes()
+        if sc.kind == "score":
+            from types import SimpleNamespace as _NS
+            from .omr.engine import _tones_from_labels
+            pages = [_NS(page=_NS(index=pg.index),
+                         instrument_names={k: st.label for k, st in enumerate(getattr(pg, "staves", None) or [])
+                                           if getattr(st, "label", "")})
+                     for pg in sc.pages]
+            _tones_from_labels(sc, pages)
+
+    def _share_time_changes(self) -> int:
+        """Full score: a time signature change applies to all the parts, also those absent from the system
+        where it is written (rests added): otherwise they keep the old time signature and all their following
+        measures are marked wrong. Returns the number of measures completed."""
+        sc = self.score
+        parts = [p for p in sc.parts if p.measures]
+        if len(parts) < 2:
+            return 0
+        n = max(len(p.measures) for p in parts)
+        cur = {id(p): None for p in parts}
+        done = 0
+        for mi in range(n):
+            ts = [p.measures[mi].time for p in parts if mi < len(p.measures) and p.measures[mi].time]
+            if ts:
+                best = max(set(ts), key=ts.count)
+                for p in parts:
+                    if mi < len(p.measures) and not p.measures[mi].time and cur[id(p)] != best:
+                        p.measures[mi].time = best
+                        done += 1
+            for p in parts:
+                if mi < len(p.measures) and p.measures[mi].time:
+                    cur[id(p)] = p.measures[mi].time
+        if done:
+            self.modified = True
+        return done
+
+    def _merge_read_core(self, new_score, page_indices) -> None:
         if hasattr(new_score, "_aux"):
             cond = list(getattr(new_score, "_cond_pages", []) or [])
             if cond:
@@ -1849,10 +2262,33 @@ class Project:
         added = getattr(new_score, "_specs", None)
         if specs is not None and added is not None and len(added) > len(specs):
             self.specs = self._specs_matching_parts(added)
+            had = {s.full_name() for s in specs}
+            self.confirm_named([s.full_name() for s in added if s.full_name() not in had], page_indices)
+
+    def confirm_named(self, names, but=()) -> None:
+        """New instruments: the read pages (other than but) where the name of one of them is printed are to be
+        confirmed. Nothing is read again."""
+        from . import dictionaries as dic
+        from .layout import role_key
+        keys = {role_key(n): n for n in names if role_key(n)}
+
+        def ins_of(txt):
+            ins = dic.match_instrument(txt)[0] if txt else None
+            return ins["name"] if ins is not None else None
+        others = {ins_of(p.name) for p in self.score.parts if p.full_name() not in names}
+        kinds = {k: n for k, n in ((ins_of(n), n) for n in names) if k and k not in others}
+        for p in self.pages:
+            if p.index in but or not p.read or self.is_part_page(p):
+                continue
+            hit = next((n for n in (keys.get(role_key(lb)) or kinds.get(ins_of(lb)) for lb in
+                                    (getattr(st, "label", "") or "" for st in p.staves)) if n), None)
+            why = f"Nouvel instrument : {hit}"
+            if hit and why not in p.confirm:
+                p.confirm = list(p.confirm) + [why]
 
     def _after_reread_rules(self, page_indices) -> None:
         self.score.__dict__.pop("_homr_removed", None)
-        self.realign_systems()
+        self.realign_systems(page_indices)
         try:
             self._after_reread_rules_inner(page_indices)
         finally:
@@ -1863,8 +2299,6 @@ class Project:
         applied again to the read pages once HOMR's check and the rules are done. They were only
         applied at the assembly: a measure re-read by HOMR, or a rule (tremolos read on held notes),
         brought back a tremolo on a voice."""
-        if os.environ.get("PS_NOSTRIPAFTER"):
-            return
         try:
             from .instrument_rules import Rules, entry_for_part, is_voice, strip_objects
             from .model import Part
@@ -1961,16 +2395,14 @@ class Project:
                     if m.bbox is not None and m.bbox.page in pages_}
             for pi, mi0 in sorted(after_reread(sc, only)):
                 part = sc.parts[pi]
-                for mi in range(mi0, len(part.measures)):
-                    respell_measure(sc, part, mi)
+                respell_measures(sc, part, range(mi0, len(part.measures)))
         except Exception:  # noqa: BLE001
             pass
         # time signatures: the measures re-read by HOMR tell better whether a change was misread
-        if not os.environ.get("PS_NOTIMEAFTERHOMR"):
-            try:
-                self._recheck_time_changes()
-            except Exception:  # noqa: BLE001
-                pass
+        try:
+            self._recheck_time_changes()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _recheck_time_changes(self) -> list:
         """Time signature changes contradicted by the measures (engine.validate_time_changes):
@@ -2046,6 +2478,7 @@ class Project:
         (re-read copy or None, remarks). proxy: copy already made (homr_prepare), to re-read
         during the reading of the next batch."""
         warnings = []
+        from .page_progress import Cancelled
         try:
             from .omr import homr_reader
             only = homr_reader.ONLY[0] and homr_reader.available(force=True)
@@ -2065,6 +2498,8 @@ class Project:
                 warnings.append(f"Vérification : {st['remplacees']} mesure(s) fausse(s) corrigée(s) sur "
                                 f"{st['mesures_fausses']} ; {st['alterations']} altération(s) corrigée(s).")
             return proxy.score, warnings
+        except Cancelled:
+            return None, warnings   # reading stopped
         except Exception as ex:  # noqa: BLE001
             warnings.append(f"Vérification des mesures fausses impossible : {type(ex).__name__}")
             return None, warnings
@@ -2075,7 +2510,7 @@ class Project:
         the PartiScan engine alone, much less accurate (nearly one measure in three with a wrong
         rhythm on the parts of a test quartet); they could therefore correct almost nothing. The
         re-read parts are stored on the copy (_aux_checked)."""
-        if os.environ.get("PS_NOHOMRAUX") or not self.is_score_parts():
+        if not self.is_score_parts():
             return
         aux = list(getattr(proxy.score, "aux_parts", None) or [])
         part_pages = [i for i in page_indices if 0 <= i < len(self.pages) and self.is_part_page(self.pages[i])]
@@ -2108,7 +2543,16 @@ class Project:
         a batch, before the next batch modifies the score)."""
         import copy as _copy
         proxy = _copy.copy(self)
-        proxy.score = _copy.deepcopy(self.score)
+        for k in range(20):
+            try:
+                proxy.score = _copy.deepcopy(self.score)
+                break
+            except RuntimeError:
+                # "dictionary changed size during iteration": the display noted something on a measure during the
+                # copy (made by the reading thread); copied again
+                if k == 19:
+                    raise
+                time.sleep(0.05)
         return proxy
 
     def apply_homr(self, checked, page_indices, merge_parts: bool = True) -> None:
@@ -2128,10 +2572,9 @@ class Project:
             # measures added on the earlier pages, which are already in the score; before 0.51.77 they were
             # inserted again at each batch, shifting the staves against each other)
             added = False
-            for k, cp in enumerate(checked.parts):
-                if k >= len(self.score.parts):
-                    break
-                dst = self.score.parts[k].measures
+            pairs, late = self._checked_parts(checked)
+            for cp, part in pairs:
+                dst = part.measures
                 have = {x.id for x in dst}
                 for n in cp.measures:
                     after = getattr(n, "_homr_after", None)
@@ -2163,6 +2606,7 @@ class Project:
                         p.measures[:] = keep
                         added = True
             if added:
+                self._follow_columns(late)
                 from .model import renumber
                 renumber(self.score)
             aux_ck = getattr(checked, "_aux_checked", None)
@@ -2179,6 +2623,43 @@ class Project:
         if merge_parts:
             self.correct_with_parts()
         self.modified = True
+
+    def _checked_parts(self, checked) -> tuple:
+        """([(checked part, part of the score)], late): the parts are matched by their identifier (instrument added
+        while the pages were being checked). late: (reference part, its measures before, parts absent from the copy)."""
+        parts = self.score.parts
+        by_id = {p.id: p for p in parts}
+        pairs = [(cp, by_id[cp.id]) for cp in checked.parts if cp.id in by_id]
+        if not pairs:
+            return list(zip(checked.parts, parts)), None
+        known = {id(p) for _cp, p in pairs}
+        others = [p for p in parts if id(p) not in known]
+        ref = pairs[0][1]
+        return pairs, (ref, [m.id for m in ref.measures], others) if others else None
+
+    @staticmethod
+    def _follow_columns(late) -> None:
+        """Instruments added while the pages were being checked: the measures added or removed by the check are added
+        to them (rests) or removed."""
+        if late is None:
+            return
+        import copy as _copy
+        from .editing_staves import SHARED_FIELDS
+        ref, before, others = late
+        rank = {i: k for k, i in enumerate(before)}
+        for p in others:
+            if len(p.measures) != len(before):
+                continue
+            new = []
+            for m in ref.measures:
+                if m.id in rank:
+                    new.append(p.measures[rank[m.id]])
+                    continue
+                x = Measure(events=[Event(kind="rest", duration_type="whole", measure_rest=True)])
+                for f in SHARED_FIELDS:
+                    setattr(x, f, _copy.deepcopy(getattr(m, f)))
+                new.append(x)
+            p.measures[:] = new
 
     def _assemble_and_merge(self, reads, warnings, pages, progress, assemble) -> list[str]:
         if not reads:
@@ -2291,7 +2772,7 @@ class Project:
                 from .omr.text import page_music_chars, page_text_spans
                 gray = self.load_page_gray(page)
                 spans = mchars = None
-                if page.source.lower().endswith(".pdf") and os.path.exists(page.source):
+                if page.source.lower().endswith(".pdf") and os.path.exists(page.source) and not page.turns % 4:
                     spans = page_text_spans(page.source, page.source_page, page.dpi, page.crop or None)
                     mchars = page_music_chars(page.source, page.source_page, page.dpi, page.crop or None)
                 pr = self._calibrate_page(pr, gray, page, spans, mchars, read_gray_page, assemble,
@@ -2303,8 +2784,6 @@ class Project:
 
     def _range_problem(self, pr) -> bool:
         """Does the read page have notes outside the instrument's range?"""
-        if os.environ.get("PS_NORANGEREREAD"):
-            return False
         import copy
         from .omr.engine import assemble
         try:
@@ -2322,8 +2801,6 @@ class Project:
                         progress=None, k=0, n=1):
         """Automatic calibration: re-read of an inconsistent page with other settings."""
         from . import calibration as C
-        if os.environ.get("PS_NORANGEREREAD") and not C.ENABLED[0]:
-            return pr
         specs = self.current_specs() if self.score.kind == "score" else None
 
         def judge(r):
@@ -2339,7 +2816,12 @@ class Project:
                 return 0, 0, 0
             return C.incoherence(sc) + (getattr(sc, "_range_seen", 0),)
 
-        is_pdf = page.source.lower().endswith(".pdf") and os.path.exists(page.source)
+        # (staves and systems corrected by hand, systems not read again: placed on this image, they would fall
+        # elsewhere on a page rendered at another resolution, and the staves added would be lost)
+        by_hand = any(getattr(page, k, None) for k in ("manual_staves", "removed_staves", "manual_systems",
+                                                       "skip_systems"))
+        is_pdf = page.source.lower().endswith(".pdf") and os.path.exists(page.source) and not by_hand \
+            and not page.turns % 4
 
         def reread(v):
             import copy
@@ -2427,7 +2909,7 @@ class Project:
         in the same order: alignment by index gave the content of one instrument to another."""
         import copy as _copy
         sc = self.score
-        if os.environ.get("PS_NOMERGENAME") or sc.kind != "score" or not sc.parts or not new.parts:
+        if sc.kind != "score" or not sc.parts or not new.parts:
             return False
         free: dict = {}
         for j, p in enumerate(sc.parts):
@@ -2520,7 +3002,10 @@ class Project:
                 src = new.parts[k]
                 for attr in ("name", "number", "instrument", "instrument_key", "octave", "transpose_chromatic",
                              "transpose_diatonic", "labels", "staff_lines"):
+                    if attr == "labels" and part.id in getattr(self, "_by_hand", ()):
+                        continue   # (staves given to this instrument by the user during the reading)
                     setattr(part, attr, getattr(src, attr))
+                part.no_key = part.no_key or src.no_key   # (found on these pages: true of the whole piece)
         for k, part in enumerate(sc.parts):
             if k < len(new.parts):
                 part.staff_lines = getattr(new.parts[k], "staff_lines", 5)
@@ -2562,6 +3047,10 @@ class Project:
                     ms = [src_part.measures[i] if src_part and i < len(src_part.measures) else Measure()
                           for i in idxs]
                 part.measures[at:at] = ms
+        for part in sc.parts:
+            if part.no_key:
+                for mi, m in enumerate(part.measures):
+                    m.key = 0 if mi == 0 else None
         if len(sc.parts) == 1:
             # measure split between the last staff of one page and the first of the next
             from .omr.engine import _join_split_measures
@@ -2611,8 +3100,7 @@ class Project:
                 first[pi] = min(first.get(pi, mi), mi)
             for pi, mi0 in first.items():
                 part = sc.parts[pi]
-                for mi in range(mi0, len(part.measures)):
-                    respell_measure(sc, part, mi)
+                respell_measures(sc, part, range(mi0, len(part.measures)))
         from .slurs import clean_slurs
         if clean_slurs(sc):
             self.modified = True
@@ -2692,6 +3180,7 @@ class Project:
             return None
         return round((lines[-1] - (b.y + b.h / 2)) / half)
 
+    @attributes_once
     def align_pitches_to_written(self, pages=None) -> list:
         """Clef missed in the score but seen by the reader (pitches computed with it): the notes are
         brought back to their written place under the clef of the score, so that placing the missing
@@ -2701,8 +3190,6 @@ class Project:
         from fractions import Fraction
         from collections import Counter
         from .model import Clef, Pitch, infer_accidentals, respell_measure
-        if os.environ.get("PS_NOWRITTENPITCH"):
-            return []
         clefs = [Clef("G", 2), Clef("F", 4), Clef("C", 3), Clef("C", 4), Clef("C", 1), Clef("F", 3)]
         # (octaves excluded: notes under an 8va line)
         gaps = {g for g in (a.bottom_line_diatonic() - b.bottom_line_diatonic() for a in clefs for b in clefs)
@@ -2757,14 +3244,16 @@ class Project:
                     done.append(m.number)
         return done
 
-    def realign_systems(self) -> int:
+    def realign_systems(self, page_indices=None) -> int:
         """Guard (full score): the parts are realigned on the systems of the pages when some
         measure columns mix measures of different systems (a re-cut system whose measure count
-        changed only in the parts present on it shifted the other parts). Returns the number of
+        changed only in the parts present on it shifted the other parts), or when a staff is
+        shifted inside a system of these pages (None: of all the pages). Returns the number of
         misaligned columns found."""
         try:
             from . import system_align
-            n = system_align.realign(self.score, list(self.pages))
+            n = system_align.realign(self.score, list(self.pages), page_indices)
+            system_align.share_breaks(self.score)
         except Exception:  # noqa: BLE001 — never blocking
             import traceback
             traceback.print_exc()
@@ -2796,10 +3285,13 @@ class Project:
                         m.clef = None
                     if m.key is not None and m.key == key:
                         m.key = None
-                    if m.time is not None and m.time == time:
+                    if m.time is not None and (m.time == time or getattr(m, "_time_deduced", False) and time
+                                               and time[0] and m.time[0] * time[1] == time[0] * m.time[1]):
+                        # (deduced from the durations on a page read without the one before: a 3/4 that lasts as long
+                        # as the 6/8 in force is that 6/8)
                         m.time = None
                 cur_clef = m.clef or clef
-                if cur_clef is not None and cur_clef.sign == "percussion" and not os.environ.get("PS_NOPERCKEY"):
+                if cur_clef is not None and cur_clef.sign == "percussion":
                     # unpitched percussion: no key signature (that of the piece, read on the staff or taken
                     # from another part, gave B flats to the toms), no accidental
                     if m.key not in (None, 0):
@@ -2817,21 +3309,32 @@ class Project:
                         clef = e.clef
                 key = m.key if m.key is not None else key
                 time = m.time or time
-            for mi in range(len(part.measures)):
-                respell_measure(self.score, part, mi)
+            respell_measures(self.score, part, range(len(part.measures)))
         renumber(self.score)
 
     # ------------------------------------------------------------ sauvegarde
     def save(self, path: str, progress=None) -> None:
         """progress(i, n): progress (pages written)."""
         tmp = path + ".tmp"
-        n = len(self.score.pages) + 1
+        pages = self.score.pages + self.score.set_aside
+        n = len(pages) + 1
+        # working folder emptied during the session (temporary folder cleaned): the images are taken again from
+        # the saved project, otherwise the save would write a project without its pages
+        for p in pages:
+            for nm in (p.image_file, "restored_" + p.image_file, getattr(p, "orig_file", "") or "",
+                       "thumb_" + p.image_file):
+                if nm and not os.path.exists(os.path.join(self.workdir, nm)):
+                    self._recover_file(nm)
+        lost = [p.index + 1 for p in self.score.pages
+                if getattr(p, "read", False) and not os.path.exists(self.page_image_path(p, render=False))]
+        if lost:
+            raise OSError(f"Images introuvables pour {len(lost)} page(s) (p. {', '.join(map(str, lost[:8]))}"
+                          f"{'…' if len(lost) > 8 else ''}) : le dossier de travail a été vidé. Enregistrement "
+                          "annulé pour ne pas écraser le projet ; fermez et rouvrez-le.")
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
             if progress:
                 progress(0, n)
-            z.writestr("score.json", json.dumps(self.score.to_dict(), ensure_ascii=False, default=_json_plain))
-            z.writestr("format.txt", "PartiScan 1")
-            for k, p in enumerate(self.score.pages):
+            for k, p in enumerate(pages):
                 if progress:
                     progress(k + 1, n)
                 fp = self.page_image_path(p)
@@ -2847,6 +3350,9 @@ class Project:
                 tp = os.path.join(self.workdir, "thumb_" + p.image_file)
                 if os.path.exists(tp):
                     z.write(tp, "pages/thumb_" + p.image_file, compress_type=zipfile.ZIP_STORED)
+            # after the pages: those never displayed are rendered just above, at a resolution of their own
+            z.writestr("score.json", json.dumps(self.score, ensure_ascii=False, default=_json_plain))
+            z.writestr("format.txt", "PartiScan 1")
         os.replace(tmp, path)
         self.path = path
         self.modified = False
@@ -2866,8 +3372,33 @@ class Project:
                     shutil.copyfileobj(src, dst)
         pr.score = Score.from_dict(data)
         pr.path = path
+        pr._true_resolutions()
+        drop_doubled_marks(pr.score)
+        try:
+            pr._french_part_names()
+            pr._after_merge()   # (projects read by an earlier version: character names, keys read)
+        except Exception:  # noqa: BLE001
+            pass
         pr.modified = False
         return pr
+
+    def _true_resolutions(self) -> None:
+        """Projects saved by an earlier version before some PDF pages were displayed: their images were rendered larger
+        than what was written down, and the names of the PDF then fell in front of other staves."""
+        for p in self.score.pages + self.score.set_aside:
+            if not p.source.lower().endswith(".pdf") or not p.width or not p.dpi:
+                continue
+            try:
+                with open(os.path.join(self.workdir, p.image_file), "rb") as f_:
+                    head = f_.read(24)
+            except OSError:
+                continue
+            if head[:8] != b"\x89PNG\r\n\x1a\n" or len(head) < 24:
+                continue
+            w, h = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+            f = w / p.width
+            if abs(f - 1) > 0.02 and p.height and abs(h / p.height - f) < 0.02 * f:
+                p.dpi, p.width, p.height = int(round(p.dpi * f)), w, h
 
     def close(self) -> None:
         shutil.rmtree(self.workdir, ignore_errors=True)
@@ -2878,6 +3409,27 @@ RECOGNITION_OBJECTS = [("slurs", "Liaisons de phrasé"), ("dynamics", "Nuances e
                        ("trills", "Trilles"), ("tremolos", "Trémolos"), ("graces", "Petites notes"),
                        ("lyrics", "Paroles"), ("heads", "Têtes en croix et en losange"), ("gliss", "Glissandos"),
                        ("breaths", "Respirations (,) et césures (//)")]
+
+
+def drop_doubled_marks(score) -> int:
+    """Markings read twice on the same letters by an earlier version (text written twice at the same place in the
+    PDF): one is kept. Those printed at two places, or without a place on the page (added by hand), stay."""
+    n = 0
+    for part in score.parts:
+        for m in part.measures:
+            seen, keep = set(), []
+            for d in m.directions:
+                b = d.bbox
+                if b is not None and d.kind in ("tempo", "text", "technique", "dyntext", "dynamic"):
+                    k = (d.kind, d.value, d.placement, d.event_id, d.voice, b.page, b.x, b.y, b.w, b.h)
+                    if k in seen:
+                        n += 1
+                        continue
+                    seen.add(k)
+                keep.append(d)
+            if len(keep) < len(m.directions):
+                m.directions = keep
+    return n
 
 
 def apply_exclusions(score, exclude) -> None:

@@ -323,7 +323,7 @@ def _group_staves(lines: list[StaffLine], space: float, lt: float, binary=None) 
                     if best is None or err < best_err:
                         best, best_err = j, err
             if best is None and far is not None and not skipped and binary is not None and \
-                    len(chain) <= 3 and not os.environ.get("PS_NOMISSLINE"):
+                    len(chain) <= 3:
                 # line covered with notes, absent from the segments: interpolated if the ink confirms it over
                 # a good part of the width
                 o = lines[far]
@@ -426,7 +426,50 @@ def _connected(binary: np.ndarray, a: Staff, b: Staff) -> bool:
     if rows.mean() < 0.97:
         return _late_system_line(binary, a, b, y0, y1, xb)
     # a continuous column (or a brace): vertical continuity is checked
-    return bool(cols.max() >= 0.6 * (y1 - y0)) or rows.all() or _late_system_line(binary, a, b, y0, y1, xb)
+    if cols.max() >= 0.6 * (y1 - y0):
+        return True
+    if rows.all():
+        # ink on every row: a brace (one stroke from one staff to the other), not the hooks of two brackets with a
+        # system separator ("//") and a measure number between them
+        import cv2
+        n_, lab = cv2.connectedComponents(band.astype(np.uint8), connectivity=8)
+        top = set(np.unique(lab[:2])) - {0}
+        bot = set(np.unique(lab[-2:])) - {0}
+        if top & bot:
+            return True
+    return _late_system_line(binary, a, b, y0, y1, xb)
+
+
+
+def _system_separator(binary: np.ndarray, a: Staff, b: Staff) -> bool:
+    """System separator "//" (two thick parallel strokes rising to the right) in the left margin between the
+    staves a and b: they belong to two systems, whatever connects them (brackets, barlines)."""
+    import cv2
+    d = float(a.space)
+    x0 = min(a.x0, b.x0)
+    xa, xb = int(max(0, x0 - 12 * d)), int(min(binary.shape[1] - 1, max(a.x0, b.x0) + 1 * d))
+    y0, y1 = int(np.ceil(a.bottom(x0))) + 1, int(np.floor(b.top(x0))) - 1
+    if y1 - y0 < 2 * d or xb - xa < 3 * d:
+        return False
+    band = binary[y0:y1, xa:xb].astype(np.uint8)
+    n, lab, stats, _c = cv2.connectedComponentsWithStats(band, connectivity=8)
+    cands = []
+    for k in range(1, n):
+        x, y, w, h, area = (int(v) for v in stats[k])
+        if not (1.5 * d <= w <= 6 * d and 0.3 * d <= h <= 3 * d and w > h) or area / max(1.0, w) < 0.25 * d:
+            continue
+        ys, xs = np.nonzero(lab == k)
+        if len(xs) < 10:
+            continue
+        sl = float(np.polyfit(xs, ys, 1)[0])
+        if -1.5 < sl < -0.15:
+            cands.append((x, y, w, h))
+    return any(abs(c1[0] - c2[0]) <= 1.5 * d and 0.3 * d <= abs(c1[1] - c2[1]) <= 2.5 * d
+               and abs(c1[2] - c2[2]) <= 1.5 * d
+               # small strokes (between two very full systems): twice the same one, right under the other
+               and (min(c1[2], c2[2]) >= 2.0 * d or max(abs(c1[0] - c2[0]), abs(c1[2] - c2[2]),
+                                                       abs(c1[3] - c2[3])) <= 0.25 * d)
+               for i, c1 in enumerate(cands) for c2 in cands[i + 1:])
 
 
 def _late_system_line(binary: np.ndarray, a: Staff, b: Staff, y0: int, y1: int, xb: int) -> bool:
@@ -434,7 +477,7 @@ def _late_system_line(binary: np.ndarray, a: Staff, b: Staff, y0: int, y1: int, 
     extended to the left past the system line (brace, bracket, ink in the margin), so the line
     falls after the searched band. Only an unbroken column over the whole gap, close to the start
     of the staves, counts (a clef or a note never crosses the gap between two staves)."""
-    if os.environ.get("PS_NOLATESYSLINE") or y1 - y0 < 2:
+    if y1 - y0 < 2:
         return False
     d = a.space
     xe = int(min(binary.shape[1] - 1, max(a.x0, b.x0) + 2.5 * d))
@@ -720,22 +763,29 @@ def _single_line_staves(binary, lines: list[StaffLine], staves: list[Staff], spa
         if ln.x1 - ln.x0 < 0.6 * width or abs(ln.a) > 0.01:
             continue
         if np.min(np.abs(x0s - ln.x0)) > 3 * space and np.min(np.abs(x1s - ln.x1)) > 3 * space:
-            continue
+            # its ends may be broken: ink on both sides up to the ends of the staves (nothing beyond a trill line)
+            xl, xr = int(np.median(x0s)), int(np.median(x1s))
+            if ln.x1 - ln.x0 < 0.85 * width or not xl < ln.x0 < ln.x1 < xr \
+                    or min(_ink_along(binary, ln, xl, ln.x0, lt), _ink_along(binary, ln, ln.x1, xr, lt)) < 0.5:
+                continue
         y = ln.ymid()
         if any(a <= y <= b for a, b in used_y):
             continue
-        # isolated: no other long line within 2 staff spaces
-        if any(o is not ln and o.x1 - o.x0 > 0.3 * width and abs(o.ymid() - y) < 2 * space for o in lines):
+        # isolated: no other long line within 2 staff spaces (the two strokes of a long hairpin are not parallel to it)
+        if any(o is not ln and o.x1 - o.x0 > 0.3 * width and abs(o.ymid() - y) < 2 * space
+               and (o.x1 - o.x0 > 0.6 * width or abs(o.a - ln.a) * (o.x1 - o.x0) <= 0.15 * space) for o in lines):
             continue
         if _ink_along(binary, ln, ln.x0, ln.x1, lt) < 0.85:
             continue
         # volta bracket (1st / 2nd ending): the line is just above a staff and a small stroke goes down at its
-        # left end
+        # left end (the line at the start of the system also goes up)
         near_above = any(0 < float(st.top((ln.x0 + ln.x1) / 2)) - y < 6 * space for st in staves)
         H = binary.shape[0]
         yy0, yy1 = int(round(y + lt)), int(min(H, round(y + 1.2 * space)))
         hook = yy1 > yy0 and binary[yy0:yy1, max(0, ln.x0 - 2):ln.x0 + 4].any(axis=1).mean() > 0.8
-        if near_above and hook:
+        uy0, uy1 = int(max(0, round(y - 1.2 * space))), int(round(y - lt))
+        through = uy1 > uy0 and binary[uy0:uy1, max(0, ln.x0 - 4):ln.x0 + 6].any(axis=1).mean() > 0.8
+        if near_above and hook and not through:
             continue
         cand.append(ln)
     out = []
@@ -1046,19 +1096,19 @@ def _align_system_starts(binary: np.ndarray, staves, systems, lt: float, probe=N
                         hit |= probe[np.clip(ys + dy, 0, H - 1), np.clip(xs, 0, W - 1)] > 0
                 per.append(float(hit.mean()))
             ok_ = (cnt >= 4).mean() >= 0.7
-            if not ok_ and not os.environ.get("PS_NOPALELINE") and len(per) == 5:
+            if not ok_ and len(per) == 5:
                 # a pale or hatched line (scan): the four others clearly present are enough
                 ok_ = sorted(per)[1] >= 0.75
             if not ok_ and probe is not None and len(st.lines) == 5 and not _occupied(staves, st, x_min, st.x0):
                 # dotted, slightly curved lines: followed one by one
                 ok_ = _track_lines(probe, st, int(st.x0) - 1, x_min - 1, lt) >= 0.75
-            if not ok_ and not os.environ.get("PS_NOSYSBAR"):
+            if not ok_:
                 # system start barline crossing the whole staff where the others start: the staff starts there
                 # too (warped page, badly followed lines) (missed start limited to a third of the staff: two
                 # pages side by side do not form a system)
                 ok_ = st.x0 - x_min <= 0.35 * (st.x1 - x_min) and not _occupied(staves, st, x_min, st.x0) \
                     and _system_bar_through(binary, st, x_min)
-            if not ok_ and not os.environ.get("PS_NOSTAFFTRACK"):
+            if not ok_:
                 # slightly curved lines (warped scan page): extended as straight lines they deviate from the
                 # stroke. The staff is followed to the left, column by column, letting its height slide one
                 # pixel at a time.
@@ -1181,6 +1231,16 @@ def _bar_columns(binary: np.ndarray, st) -> list:
     return out
 
 
+def _inner_gaps(staves, ks) -> list:
+    """Vertical gaps between the neighbouring staves ks, measured in the middle of what they share."""
+    out = []
+    for u, v in zip(ks, ks[1:]):
+        su, sv = staves[u], staves[v]
+        xm = (max(su.x0, sv.x0) + min(su.x1, sv.x1)) / 2
+        out.append(float(sv.top(xm) - su.bottom(xm)))
+    return out
+
+
 def _merge_split_systems(binary: np.ndarray, staves, systems):
     """Full score cut into two "systems" (large gap between two instrument families,
     interrupted brace): two neighbouring systems of several staves, of the same width and
@@ -1192,9 +1252,12 @@ def _merge_split_systems(binary: np.ndarray, staves, systems):
         prev = out[-1]
         a, b = staves[prev[-1]], staves[sys_[0]]
         d = float(a.space)
+        if _system_separator(binary, a, b):
+            out.append(list(sys_))
+            continue
         same_width = abs(a.x0 - b.x0) <= 1.0 * d and abs(a.x1 - b.x1) <= 1.0 * d
         n_min = 3
-        if not same_width and not os.environ.get("PS_NOSYSMED"):
+        if not same_width:
             # badly located line start on one staff (old engraving, bracket): the systems are compared by the
             # median of their staves
             xa0 = float(np.median([staves[k].x0 for k in prev]))
@@ -1206,18 +1269,11 @@ def _merge_split_systems(binary: np.ndarray, staves, systems):
             same_width = abs(xa1 - xb1) <= 4.0 * d and abs(xa0 - xb0) <= 12 * d
             n_min = 2 if same_width else 3
         merged = False
-        if same_width and len(prev) == len(sys_) >= 3 and not os.environ.get("PS_NOSAMESYS"):
+        if same_width and len(prev) == len(sys_) >= 3:
             # two systems with the same staves, one under the other, measures engraved at the same x values:
             # separated by a gap clearly larger than the gap between the staves of a system, they are two
             # systems
-            def _gl(ks):
-                out_g = []
-                for u, v in zip(ks, ks[1:]):
-                    su, sv = staves[u], staves[v]
-                    xm_ = (max(su.x0, sv.x0) + min(su.x1, sv.x1)) / 2
-                    out_g.append(float(sv.top(xm_) - su.bottom(xm_)))
-                return out_g
-            gg_ = _gl(prev) + _gl(sys_)
+            gg_ = _inner_gaps(staves, prev) + _inner_gaps(staves, sys_)
             xm_ = (max(a.x0, b.x0) + min(a.x1, b.x1)) / 2
             if gg_ and float(b.top(xm_) - a.bottom(xm_)) >= 1.6 * float(np.median(gg_)) > 0:
                 out.append(list(sys_))
@@ -1231,14 +1287,14 @@ def _merge_split_systems(binary: np.ndarray, staves, systems):
                 short, long_ = (ba, bb) if len(ba) <= len(bb) else (bb, ba)
                 hit_s = sum(1 for x in short if any(abs(x - y) <= 0.6 * d for y in long_))
                 if hit >= 0.8 * max(len(ba), len(bb)) or (
-                        not os.environ.get("PS_NOSYSMERGE2") and hit_s >= max(4, 0.8 * len(short))
+                        hit_s >= max(4, 0.8 * len(short))
                         and len(long_) <= 3 * len(short)) or (
                         # rest staves (timpani…) under very busy brass: all their barlines are found above
-                        not os.environ.get("PS_NOSYSMERGE3") and hit_s >= max(5, 0.9 * len(short))
+                        hit_s >= max(5, 0.9 * len(short))
                         and len(long_) <= 4 * len(short)):
                     prev.extend(sys_)
                     merged = True
-                elif not os.environ.get("PS_NOSYSMERGE4"):
+                else:
                     # inner barlines only (line start and end always coincide): groups of a full score with
                     # barlines interrupted between families (some classical editions), spurious columns
                     # (stems) in both lists
@@ -1251,18 +1307,11 @@ def _merge_split_systems(binary: np.ndarray, staves, systems):
                         if hi_ >= 4 and hi_ >= 0.6 * min(len(ia), len(ib)):
                             prev.extend(sys_)
                             merged = True
-        if not merged and same_width and RELAX[0] and not os.environ.get("PS_NOSYSMERGE5") \
+        if not merged and same_width and RELAX[0] \
                 and max(len(prev), len(sys_)) >= 3:
             # hatched lines and barlines (black-and-white scan): gap between the two "systems" equal to the
             # usual gap between staves of the same system and at least two common inner barlines
-            def _gaps(ks):
-                out_g = []
-                for u, v in zip(ks, ks[1:]):
-                    su, sv = staves[u], staves[v]
-                    xm_ = (max(su.x0, sv.x0) + min(su.x1, sv.x1)) / 2
-                    out_g.append(float(sv.top(xm_) - su.bottom(xm_)))
-                return out_g
-            gg = _gaps(prev) + _gaps(sys_)
+            gg = _inner_gaps(staves, prev) + _inner_gaps(staves, sys_)
             if gg:
                 usual = float(np.median(gg))
                 xm_ = (max(a.x0, b.x0) + min(a.x1, b.x1)) / 2
@@ -1271,13 +1320,51 @@ def _merge_split_systems(binary: np.ndarray, staves, systems):
                 ia = [x for x in _bar_columns(binary, a) if lo < x < hi]
                 ib = [x for x in _bar_columns(binary, b) if lo < x < hi]
                 common = sum(1 for x in ia if any(abs(x - y) <= 0.6 * d for y in ib))
+                # (gap clearly larger than inside a system: two systems unless most inner barlines coincide)
+                need = 0.4 if gap <= 1.4 * usual else 0.7
+                if os.environ.get("PS_DBGSYSMERGE"):
+                    print("relax", round(gap), round(usual), common, len(ia), len(ib), flush=True)
                 if usual > 0 and 0 < gap <= 2.0 * usual and common >= 2 \
-                        and common >= 0.4 * min(len(ia), len(ib)):
+                        and common >= need * min(len(ia), len(ib)):
                     prev.extend(sys_)
                     merged = True
         if not merged:
             out.append(list(sys_))
     return out
+
+
+def _wavy_staff_lines(binary: np.ndarray, x0: int, x1: int, y0: int, y1: int, space: float, lt: float) -> list[StaffLine]:
+    """Staff whose lines rise and fall across the page (sheet not flat in the scan), between the rows y0 and y1: five
+    lines regularly spaced in nearly all the strips of the width, at heights that follow each other. [] otherwise."""
+    n = int((x1 - x0) / (6 * space))
+    if n < 8:
+        return []
+    edges = np.linspace(x0, x1, n + 1).astype(int)
+    found = []   # (middle of the strip, height of the middle line, staff space) for each possible staff of the strip
+    for a, b in zip(edges, edges[1:]):
+        prof = binary[y0:y1, a:b].mean(axis=1)
+        rows = np.nonzero(prof >= 0.6)[0]
+        runs = np.split(rows, np.nonzero(np.diff(rows) > 1)[0] + 1) if len(rows) else []
+        ys = [y0 + float(np.average(r_, weights=prof[r_])) for r_ in runs if len(r_) <= 2.5 * lt]
+        found.append([((a + b) / 2, ys[k + 2], (ys[k + 4] - ys[k]) / 4) for k in range(len(ys) - 4)
+                      if np.all(np.abs(np.diff(ys[k:k + 5]) - space) < 0.25 * space)])
+    best: list = []
+    for first in (c for strip in found[:max(1, n // 4)] for c in strip):
+        chain = [first]
+        for strip in found:
+            for c in strip:
+                # (from one strip to the next, less than half a staff space)
+                if c[0] > chain[-1][0] and abs(c[1] - chain[-1][1]) < 0.5 * space:
+                    chain.append(c)
+                    break
+        if len(chain) > len(best):
+            best = chain
+    if len(best) < 0.7 * n:
+        return []
+    xs, mid, sp = (np.array(v) for v in zip(*best))
+    slope, b_ = np.polyfit(xs, mid, 1)
+    d = float(np.median(sp))
+    return [StaffLine(x0, x1, float(slope), float(b_ + (k - 2) * d), lt) for k in range(5)]
 
 
 def _recover_gap_staves(binary: np.ndarray, staves: list[Staff], space: float, lt: float) -> list[Staff]:
@@ -1333,6 +1420,9 @@ def _recover_gap_staves(binary: np.ndarray, staves: list[Staff], space: float, l
                 best = five
                 break
         if best is None:
+            lines = _wavy_staff_lines(binary, int(x0), int(x1), y0, y1, space, lt)
+            if lines:
+                out.append(Staff(lines, int(x0), int(x1), lt))
             continue
         lines = [StaffLine(int(x0), int(x1), slope, y0 + yy - slope * xm, lt) for yy in best]
         out.append(Staff(lines, int(x0), int(x1), lt))
@@ -1343,7 +1433,7 @@ def _join_line_fragments(lines: list[StaffLine], sp: float) -> list[StaffLine]:
     """Staff lines cut into pieces (old engraving, tight notes on the line): two pieces end to
     end, at the same height at their junction and aligned, make only one. Otherwise the
     grouping into staves, which requires an overlap, fails."""
-    if os.environ.get("PS_NOLINEJOIN") or len(lines) < 2:
+    if len(lines) < 2:
         return lines
     out = sorted(lines, key=lambda l: l.x0)
     changed = True
@@ -1405,10 +1495,23 @@ def manual_grouping(staves, bands):
     clean.sort()
     if not clean:
         return None
-    groups = [[] for _ in clean]
-    for k, st in enumerate(staves):
+    groups, mids = [[] for _ in clean], []
+    for st in staves:
         xm = (st.x0 + st.x1) / 2
         cy = (float(st.top(xm)) + float(st.bottom(xm))) / 2
+        mids.append(cy)
+    # a staff drawn by hand is always read: it joins the nearest system when no band holds it
+    drawn = []
+    for r in FORCED[0] or []:
+        try:
+            drawn.append((float(r[1]) + float(r[3])) / 2)
+        except (TypeError, ValueError, IndexError):
+            continue
+    if drawn:
+        from ..system_edits import cover
+        clean = cover(clean, [cy for st, cy in zip(staves, mids)
+                              if any(abs(cy - y) <= 3 * float(st.space) for y in drawn)], mids)
+    for k, cy in enumerate(mids):
         for g, (y0, y1) in zip(groups, clean):
             if y0 <= cy <= y1:
                 g.append(k)
@@ -1481,19 +1584,17 @@ def _detect_staves_once(binary: np.ndarray) -> PageStaves:
     staves = _merge_collinear_staves(staves)
     for st in staves:
         _parallel_lines(st)
-        if not os.environ.get("PS_NOREFIT"):
-            _refit_irregular(binary, st, lt)
+        _refit_irregular(binary, st, lt)
         _extend_staff(binary, st, lt)
     staves = _merge_collinear_staves(staves)
     space = float(np.median([s.space for s in staves]))
-    if not os.environ.get("PS_NOGAPSTAFF"):
-        rec = _recover_gap_staves(binary, staves, space, lt)
-        if rec:
-            for st in rec:
-                _extend_staff(binary, st, lt)
-            staves = sorted(staves + rec, key=lambda s: s.top((s.x0 + s.x1) / 2))
-            for k, st in enumerate(staves):
-                st.index = k
+    rec = _recover_gap_staves(binary, staves, space, lt)
+    if rec:
+        for st in rec:
+            _extend_staff(binary, st, lt)
+        staves = sorted(staves + rec, key=lambda s: s.top((s.x0 + s.x1) / 2))
+        for k, st in enumerate(staves):
+            st.index = k
     if os.environ.get("PS_TWOLINE"):
         two = _double_line_staves(binary, lines_sorted, staves, space, lt)
         if two:
@@ -1505,10 +1606,22 @@ def _detect_staves_once(binary: np.ndarray) -> PageStaves:
         staves = sorted(staves + single, key=lambda s: s.top((s.x0 + s.x1) / 2))
         for k, st in enumerate(staves):
             st.index = k
+    inside = [st for st in staves
+              if sum(not 0 <= y < binary.shape[0] for y in st.line_ys((st.x0 + st.x1) / 2)) < 2]
+    if inside and len(inside) < len(staves):
+        # edge of the sheet in the scan, completed into a staff that lies half outside the image
+        staves = inside
+        for k, st in enumerate(staves):
+            st.index = k
     if REMOVED[0]:
         kept = _drop_removed(staves)
         if kept and len(kept) < len(staves):
+            ids = {id(st) for st in kept}
+            gone = [(float(st.top((st.x0 + st.x1) / 2)), float(st.bottom((st.x0 + st.x1) / 2)))
+                    for st in staves if id(st) not in ids]
             staves = kept
+            for st in staves:
+                st.dropped = gone   # their names in the margin belong to no other staff (text.instrument_names)
             for k, st in enumerate(staves):
                 st.index = k
     forced = _forced_staves(staves, sp, lt) if FORCED[0] else []
@@ -1520,12 +1633,11 @@ def _detect_staves_once(binary: np.ndarray) -> PageStaves:
     systems: list[list[int]] = [[0]]
     for i in range(1, len(staves)):
         a, b = staves[i - 1], staves[i]
-        if _connected(binary, a, b) or _barline_columns(binary, a, b):
+        if not _system_separator(binary, a, b) and (_connected(binary, a, b) or _barline_columns(binary, a, b)):
             systems[-1].append(i)
         else:
             systems.append([i])
-    if not os.environ.get("PS_NOSYSMERGE"):
-        systems = _merge_split_systems(binary, staves, systems)
+    systems = _merge_split_systems(binary, staves, systems)
     if forced:
         # staff added by hand: in the neighbouring system (the previous one, otherwise the next)
         out_ = []
@@ -1555,7 +1667,7 @@ def _detect_staves_once(binary: np.ndarray) -> PageStaves:
                 continue
             k += 1
         systems = out_
-    if MANUAL_SYSTEMS[0] and not os.environ.get("PS_NOMANUALSYS"):
+    if MANUAL_SYSTEMS[0]:
         got = manual_grouping(staves, MANUAL_SYSTEMS[0])
         if got is not None:
             staves, systems = got
@@ -1564,34 +1676,27 @@ def _detect_staves_once(binary: np.ndarray) -> PageStaves:
     for si, sys_ in enumerate(systems):
         for k in sys_:
             staves[k].system = si
-    if not os.environ.get("PS_NOSYSX0"):
-        # dotted lines (scan): presence of the lines judged on the image with the horizontal holes filled (one
-        # staff space at most)
-        probe = None
-        if not os.environ.get("PS_NODASHPROBE"):
-            k_ = max(3, int(round(space + lt)))
-            probe = cv2.morphologyEx(binary.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((1, k_), np.uint8))
-        _align_system_starts(binary, staves, systems, lt, probe)
-        if not os.environ.get("PS_NOSYSX1"):
+    # dotted lines (scan): presence of the lines judged on the image with the horizontal holes filled (one
+    # staff space at most)
+    probe = None
+    k_ = max(3, int(round(space + lt)))
+    probe = cv2.morphologyEx(binary.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((1, k_), np.uint8))
+    _align_system_starts(binary, staves, systems, lt, probe)
+    _align_system_ends(binary, staves, systems, lt, probe)
+    if probe is not None:
+        before = [(st.x0, st.x1) for st in staves]
+        _align_page_margins(staves, systems, lt, probe)
+        if before != [(st.x0, st.x1) for st in staves]:
+            # widened systems: their other staves follow
+            _align_system_starts(binary, staves, systems, lt, probe)
             _align_system_ends(binary, staves, systems, lt, probe)
-        if not os.environ.get("PS_NOPAGEMARGIN") and probe is not None:
-            before = [(st.x0, st.x1) for st in staves]
-            _align_page_margins(staves, systems, lt, probe)
-            if before != [(st.x0, st.x1) for st in staves]:
-                # widened systems: their other staves follow
-                _align_system_starts(binary, staves, systems, lt, probe)
-                if not os.environ.get("PS_NOSYSX1"):
-                    _align_system_ends(binary, staves, systems, lt, probe)
-    if not os.environ.get("PS_NOGROUPS"):
-        groups = {}
-        for si, sys_ in enumerate(systems):
-            if len(sys_) >= 2:
-                try:
-                    groups[si] = staff_groups(binary, staves, sys_)
-                except Exception:  # noqa: BLE001 - never blocking
-                    groups[si] = []
-    else:
-        groups = {}
+    groups = {}
+    for si, sys_ in enumerate(systems):
+        if len(sys_) >= 2:
+            try:
+                groups[si] = staff_groups(binary, staves, sys_)
+            except Exception:  # noqa: BLE001 - never blocking
+                groups[si] = []
     sizes = [len(s) for s in systems]
     if len(set(sizes)) > 1:
         warnings.append("Les systèmes n'ont pas tous le même nombre de portées : "
@@ -1651,7 +1756,7 @@ def _looks_broken(res: PageStaves) -> bool:
 def _bend_page(binary: np.ndarray, res: PageStaves) -> None:
     """Curved page: straight lines corrected along each staff (once, on the retained detection;
     the cumulative image is computed only once for the page)."""
-    if os.environ.get("PS_NOBEND") or not res.staves:
+    if not res.staves:
         return
     try:
         lt = res.line_thickness
@@ -1680,14 +1785,14 @@ def _detect_staves_any(binary: np.ndarray) -> PageStaves:
     filled, with more tolerant joins; the better of the two is kept."""
     res = _detect_staves_once(binary)
     # very few staves on a large page: lines perhaps too hatched to be seen
-    few = (not os.environ.get("PS_NOFEWSTAVES") and 0 < len(res.staves) <= 3
+    few = (0 < len(res.staves) <= 3
            and binary.shape[0] > 40 * (res.space or 16.0) * max(1, len(res.staves)))
     irr0 = _gap_irregularity(res)
-    if not few and not os.environ.get("PS_NOFEWSTAVES") and irr0 > 2.3:
+    if not few and irr0 > 2.3:
         # system with very irregular gaps (overlapping staves, gap of one staff or more): hatched staves were
         # probably missed
         few = True
-    if os.environ.get("PS_NOBROKENLINES") or FORCE_SINGLE[0] or not (few or _looks_broken(res)):
+    if FORCE_SINGLE[0] or not (few or _looks_broken(res)):
         return res
     best, best_s = res, _staves_score(res, binary.shape[1])
     d = res.space or 16.0
@@ -1708,6 +1813,9 @@ def _detect_staves_any(binary: np.ndarray) -> PageStaves:
         if len(sizes2) != 1 or (len({len(sy) for sy in res.systems}) == 1 and len(r2.staves) != len(res.staves)
                                 and not (few and len(r2.staves) > len(res.staves) and _gap_irregularity(r2) < 2.3)):
             continue
+        if any(_system_separator(binary, r2.staves[u], r2.staves[v])
+               for sy in r2.systems for u, v in zip(sy, sy[1:])):
+            continue   # two systems separated by "//" put together (closed image): not kept
         s2 = _staves_score(r2, binary.shape[1])
         if s2 > best_s + 0.05:
             best, best_s = r2, s2
@@ -1744,7 +1852,7 @@ def _tidy_broken(binary, res: PageStaves) -> None:
             st.index = k
         groups = {}
         for si, sy in enumerate(res.systems):
-            if len(sy) >= 2 and not os.environ.get("PS_NOGROUPS"):
+            if len(sy) >= 2:
                 try:
                     groups[si] = staff_groups(binary, res.staves, sy)
                 except Exception:  # noqa: BLE001
@@ -1922,22 +2030,21 @@ def _local_offsets(binary, line: StaffLine, xs, lt: float, space: float) -> np.n
     win = binary[rows, xs[:, None]].astype(np.int8)
     n = len(xs)
     off = np.full(n, np.nan)
+    lens = np.full(n, np.nan)
     maxlen = lt * 2.2 + 2
     # vertical runs in the window: the line-sized one closest to the centre is kept
     p = np.pad(win, ((0, 0), (1, 1)))
     dd = np.diff(p, axis=1)
     r_s, c_s = np.nonzero(dd == 1)
     r_e, c_e = np.nonzero(dd == -1)
-    best = np.full(n, np.inf)
-    lens = np.full(n, np.nan)
-    for r, a, b in zip(r_s, c_s, c_e):
-        if b - a > maxlen:
-            continue
-        c = (a + b - 1) / 2 - R
-        if abs(c) < best[r]:
-            best[r] = abs(c)
-            off[r] = c
-            lens[r] = b - a
+    fits = c_e - c_s <= maxlen
+    r_s, c_s, c_e = r_s[fits], c_s[fits], c_e[fits]
+    c = (c_s + c_e - 1) / 2 - R
+    order = np.lexsort((np.abs(c), r_s))   # (stable: at the same distance, the first run of the column)
+    rows_hit, first = np.unique(r_s[order], return_index=True)
+    first = order[first]
+    off[rows_hit] = c[first]
+    lens[rows_hit] = (c_e - c_s)[first]
     _local_offsets.thickness = float(np.nanmedian(lens)) if not np.all(np.isnan(lens)) else lt
     if np.all(np.isnan(off)):
         return np.zeros(n, int)
@@ -1950,12 +2057,12 @@ def _local_offsets(binary, line: StaffLine, xs, lt: float, space: float) -> np.n
             stack[j, sft:] = off[:-sft]
         else:
             stack[j] = off
-    with np.errstate(all="ignore"):
-        import warnings
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", RuntimeWarning)
-            med = np.nanmedian(stack, axis=0)
-    med = np.nan_to_num(med, nan=0.0)
+    # median of the known values of each column (NaN sorted last; no known value: 0)
+    stack.sort(axis=0)
+    known = (2 * k + 1) - np.count_nonzero(np.isnan(stack), axis=0)
+    cols = np.arange(n)
+    med = (stack[np.maximum(known - 1, 0) // 2, cols] + stack[known // 2 * (known > 0), cols]) / 2
+    med = np.where(known > 0, med, 0.0)
     return np.round(med).astype(int)
 
 

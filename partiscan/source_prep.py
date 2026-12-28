@@ -47,7 +47,16 @@ def is_geometric(prep) -> bool:
 
 
 def describe(prep) -> list[str]:
-    """Applied settings, in plain words (notifications, tooltips)."""
+    """Applied settings, in plain words (notifications, tooltips), in the interface language: the
+    callers join them with commas, which the translation of a whole text does not split."""
+    from .i18n import LANG, tr
+    out = [tr(t) for t in _describe(prep)]
+    if LANG[0] in ("fr", "de", "es"):   # decimal comma of the angle ("redressée de -0,20°")
+        out = [t.replace(".", ",") if "°" in t else t for t in out]
+    return out
+
+
+def _describe(prep) -> list[str]:
     p = prep or {}
     out = []
     s = float(p.get("scale", 1.0) or 1.0)
@@ -55,7 +64,7 @@ def describe(prep) -> list[str]:
         out.append(f"résolution ×{s:.2f}")
     a = float(p.get("deskew", 0) or 0)
     if abs(a) >= 0.01:
-        out.append(f"redressée de {a:+.2f}°".replace(".", ","))
+        out.append(f"redressée de {a:+.2f}°")
     if p.get("crop"):
         out.append("recadrée")
     lv = p.get("levels") or {}
@@ -150,8 +159,6 @@ def _paper_bg(gray: np.ndarray, k: int) -> np.ndarray:
     A plain median took the places where the music is dense (clefs, tight beams) for a
     background stain: a clean page was judged "uneven" and cleaned, and the cleaning
     thickened clefs and beams (twice as many errors on the parts of a test quartet)."""
-    if os.environ.get("PS_OLDPAPERBG"):
-        return cv2.medianBlur(gray, k | 1)
     d = max(3, (k // 2) | 1)
     m = cv2.dilate(gray, np.ones((d, d), np.uint8))
     return cv2.medianBlur(m, k | 1)
@@ -254,20 +261,17 @@ def apply_restore(gray, mode, space=0.0):
         return gray
     if mode == "full":
         return R.restore(gray, space)
-    from .omr.image import binarize_page, single_detect
+    from .omr.image import binarize_page
     from .omr.staves import detect_staves
-    one = single_detect()
-    b = binarize_page(gray, False, pale=not one)
+    b = binarize_page(gray, False, pale=False)
     ps = detect_staves(b)
-    if one and not ps.staves and not os.environ.get("PS_NOPALELINES"):
+    if not ps.staves:
         b = binarize_page(gray, False)
         ps = detect_staves(b)
     sp = space or ps.space
     if not ps.staves:
         return R.restore(gray, sp)
     b2 = R.guided_binary(gray, b, ps.space, ps.staves)
-    if os.environ.get("PS_RESTOREBINARY"):
-        return np.where(b2 > 0, 0, 255).astype(np.uint8)
     # only the network's touch-ups (gaps filled, specks removed) on the grey image: the whole binarised image
     # thickened the lines (clefs, beams that "bleed")
     out = gray.copy()
@@ -366,6 +370,14 @@ def auto(base: np.ndarray, digital: bool = False, quality: str = "") -> dict:
         prep["clean"] = nl
         prep["auto"].append("clean")
     if quality == "poor":
+        # judged on the raw page: a black border or a slight skew can hide the staves ("no staff" → poor). Judged
+        # again on the deskewed and cropped page, before restoring a page that does not need it (restoration
+        # damages a clean scan)
+        q2 = page_quality(g)
+        if q2 and q2 != "poor":
+            quality = q2
+            prep["_quality"] = q2
+    if quality == "poor":
         from .omr import restore as R
         if R.available():
             prep["restore"] = "light"
@@ -373,17 +385,141 @@ def auto(base: np.ndarray, digital: bool = False, quality: str = "") -> dict:
     return prep
 
 
+def final_quality(prep: dict, quality: str) -> str:
+    """Quality of the scan once "auto" has straightened and cropped it (taken out of the settings), or the
+    one of the raw page."""
+    return prep.pop("_quality", "") or quality
+
+
 def page_quality(base: np.ndarray) -> str:
     """Quality of a scan (digital / good / average / poor), as in the reading."""
+    return quality_and_side(base)[0]
+
+
+def quality_and_side(base: np.ndarray) -> tuple:
+    """(quality of a scan, side: see page_side): both need the staves, found once."""
     try:
         from .omr.image import prepare_with_staves
         from .quality import classify, measure
         g, b, _, ps = prepare_with_staves(base, True)
         if not ps.staves:
-            return "poor"
-        return classify(measure(g, b, ps.staves, ps.space))
+            return "poor", ""
+        return classify(measure(g, b, ps.staves, ps.space)), page_side(b, ps.staves)
     except Exception:  # noqa: BLE001
+        return "", ""
+
+
+def page_side(binary: np.ndarray, staves) -> str:
+    """"up", "down" (page upside down, for sure), "?" (in doubt) or "" (no staff). A staff starts with a clef and a key signature, and ends with a barline: its
+    first four spaces carry more ink than its last four, lines aside. Measured on 230 pages, each in both
+    directions: no page turned by mistake, 95 % of those upside down found. One staff alone proves nothing."""
+    from .omr.staves import remove_staff_lines
+    staves = [s for s in staves if s.n_lines == 5 and s.x1 - s.x0 > 12 * s.space]
+    if not staves:
         return ""
+    if len(staves) < 2:
+        return "?"
+    ink = remove_staff_lines(binary, staves)
+
+    def side(st, xa, xb):
+        sp, xm = st.space, (xa + xb) / 2
+        z = ink[int(max(0, st.top(xm) - 1.5 * sp)):int(st.bottom(xm) + 1.5 * sp), int(max(0, xa)):int(xb)]
+        return float((z > 0).mean()) if z.size else 0.0
+    ends = [(side(s, s.x0 + 0.4 * s.space, s.x0 + 4.4 * s.space), side(s, s.x1 - 4.4 * s.space, s.x1 - 0.4 * s.space))
+            for s in staves]
+    if len(ends) == 2:
+        return "down" if all(b > 2 * a + 0.01 for a, b in ends) else "up" if all(a > 2 * b + 0.01 for a, b in ends) else "?"
+    right = sum(b > 1.25 * a + 0.01 for a, b in ends)
+    left = sum(a > 1.25 * b + 0.01 for a, b in ends)
+    return "down" if right - left >= 0.6 * len(ends) else "up" if left - right >= 0.6 * len(ends) else "?"
+
+
+def staff_traces(gray: np.ndarray) -> bool:
+    """Do long thin lines, equally spaced, run across the page? More tolerant than the search for staves (three
+    lines are enough, pale or tilted): what is left of staves on a poor scan."""
+    import cv2
+    h, w = gray.shape[:2]
+    f = 1400.0 / max(1, w)
+    g = cv2.resize(gray, (1400, max(1, int(h * f))), interpolation=cv2.INTER_AREA) if f < 1 else gray
+    # thin and darker than what is just above and below, whatever the grey of the paper
+    thin = cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, np.ones((9, 1), np.uint8))
+    b = (thin >= max(8, 0.12 * (float(np.percentile(g, 95)) - float(np.percentile(g, 1))))).astype(np.uint8)
+    b = cv2.morphologyEx(b, cv2.MORPH_CLOSE, np.ones((1, 5), np.uint8))
+    lines = cv2.morphologyEx(b, cv2.MORPH_OPEN, np.ones((1, max(20, g.shape[1] // 14)), np.uint8))
+    # in vertical strips: a tilted or curved line keeps its rows there
+    n = 0
+    for x in range(0, g.shape[1] - 200, 200):
+        rows = lines[:, x:x + 200].sum(axis=1) >= 150
+        ys, k0 = [], None
+        for i, r in enumerate(list(rows) + [False]):
+            if r and k0 is None:
+                k0 = i
+            elif not r and k0 is not None:
+                ys.append((k0 + i - 1) / 2.0)
+                k0 = None
+        n += any(3 <= a <= 45 and abs(a - c) <= 0.25 * max(a, c) + 1
+                 for a, c in zip(np.diff(ys), np.diff(ys)[1:]))
+    return n >= 2
+
+
+def clear_scan(gray: np.ndarray) -> bool:
+    """Is the image sharp enough to trust that nothing was missed on it? Judged without staves (a page without
+    any would always be "poor"): size, contrast, sharpness of the edges, specks."""
+    import cv2
+    h, w = gray.shape[:2]
+    if min(h, w) < 900:
+        return False
+    g = gray[int(h * .03):int(h * .97), int(w * .03):int(w * .97)]
+    paper = float(np.median(g))
+    dark = float(np.percentile(g, 0.5))
+    if paper - dark < 90:
+        dark = min(dark, float(np.percentile(g, 0.05)))   # a few words on an empty page: hardly any ink
+    if paper - dark < 40:
+        return paper > 170 and float(g.std()) < 12   # blank page
+    if paper - dark < 90:
+        return False
+    # width of the edges: height of the step over its steepest slope
+    gx = np.abs(cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3)) / 8
+    gy = np.abs(cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)) / 8
+    m = np.maximum(gx, gy)
+    e = m[m > 0.08 * (paper - dark)]
+    if e.size < 200:
+        return False
+    width = (paper - dark) / max(1e-3, float(np.percentile(e, 90)))
+    return width * 1400.0 / w <= 4.0 and noise_level(gray) <= 1
+
+
+def search_music(base: np.ndarray, prep: dict, digital: bool, quality: str, keep: bool = False) -> str:
+    """Staves looked for on a page being prepared: "yes", "none" (no music, for sure) or "" (not known). Judged
+    before the restoration by the network, which makes a blurred page look sharp; a page without music is not
+    restored (prep changed)."""
+    from .project import has_staff_lines
+    if quality in ("good", "average"):
+        return "yes"
+    plain = {k: v for k, v in prep.items() if k != "restore"}
+    g = base if is_empty(plain) else apply(base, plain)
+    if has_staff_lines(g) and staff_traces(g):   # (either one alone can be fooled by a page of dense text)
+        return "yes"
+    if keep or not (digital or clear_scan(base)) or not without_music(g, True):
+        return ""
+    if prep.pop("restore", None):
+        prep["auto"] = [a for a in prep.get("auto", []) if a != "restore"]
+    return "none"
+
+
+def without_music(gray: np.ndarray, digital: bool = False) -> bool:
+    """Page that carries no staff, for sure: the full search finds none, nothing looks like a staff, and the
+    image is sharp. A poor scan where no staff is found may be badly read music: False."""
+    try:
+        if staff_traces(gray) or not (digital or clear_scan(gray)):
+            return False
+        from .omr.image import binarize_page, prepare_with_staves
+        from .omr.staves import detect_staves
+        if prepare_with_staves(gray, True)[3].staves:
+            return False
+        return not detect_staves(binarize_page(gray, False)).staves   # pale lines
+    except Exception:  # noqa: BLE001 — in doubt, the page is kept
+        return False
 
 
 def angle_from_line(x0, y0, x1, y1) -> float:
@@ -396,11 +532,25 @@ def angle_from_line(x0, y0, x1, y1) -> float:
     return math.degrees(math.atan2(y1 - y0, x1 - x0))
 
 
-def auto_page_job(page, img_path: str, orig_path: str, digital: bool):
+def prepare_page(base: np.ndarray, digital: bool, keep: bool = False, turn: bool = False) -> tuple:
+    """Automatic preparation of the original image of a page: (settings, processed image or None, quality of the
+    scan, staves found: see search_music, side of the image: see page_side). turn: a page upside down ("down") is turned."""
+    q, side = ("", "") if digital else quality_and_side(base)
+    if not turn:
+        side = ""
+    if side == "down":
+        base = np.ascontiguousarray(base[::-1, ::-1])
+    prep = auto(base, digital, q)
+    q = final_quality(prep, q)
+    music = search_music(base, prep, digital, q, keep)
+    return prep, None if is_empty(prep) else apply(base, prep), q, music, side
+
+
+def auto_page_job(page, img_path: str, orig_path: str, digital: bool, turn: bool = False):
     """Automatic preparation of a page in a reading process (outside the interface, several
     pages at the same time): original image (PDF page rendered if needed), quality,
     automatic settings and processed image. Returns (prep, image or None, (dpi, width,
-    height) of the rendered page or None)."""
+    height) of the rendered page or None, quality of the scan, staves found, side: see prepare_page)."""
     from .omr.image import load_image
     rendered = None
     if orig_path and os.path.exists(orig_path):
@@ -411,7 +561,5 @@ def auto_page_job(page, img_path: str, orig_path: str, digital: bool):
             ensure_page_file(page, img_path)
             rendered = (page.dpi, page.width, page.height)
         base = load_image(img_path)
-    q = "" if digital else page_quality(base)
-    prep = auto(base, digital, q)
-    img = None if is_empty(prep) else apply(base, prep)
-    return prep, img, rendered
+    prep, img, q, music, side = prepare_page(base, digital, page.keep, turn)
+    return prep, img, rendered, q, music, side

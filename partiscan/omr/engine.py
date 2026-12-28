@@ -13,6 +13,7 @@ import numpy as np
 
 from ..model import (BBox, Clef, Event, Measure, PageImage, Part, Pitch, Score, StaffInfo, renumber,
                      respell_measure)
+from ..system_align import same_measures
 from ..timing import voice_quarters
 from .image import prepare
 from .recognize import StaffResult, read_page
@@ -61,19 +62,17 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
             text_spans = None
             music_chars = None
     _prog(0.02, "préparation de l'image")
-    from .image import single_detect
-    one = single_detect()
     digital = bool(music_chars) or (page.source.lower().endswith(".pdf") and _is_digital(page))
     # (scan: the binarisation of prepare() only serves the straightening; the search for pale lines, which
     # detects the staves, is done only once, further down, and only if the detection finds no staff)
-    gray, binary, angle = prepare(gray, deskew, pale=not one)
+    gray, binary, angle = prepare(gray, deskew, pale=False)
     _prog(0.06, "recherche des portées")
     from ..params import set_scan
     set_scan(not digital)
     if not digital:
         from .image import binarize_page
-        binary = binarize_page(gray, False, pale=not one)
-    elif not _os_env("PS_NOFINE"):
+        binary = binarize_page(gray, False, pale=False)
+    else:
         # engraving with very thin strokes: the hairlines of open noteheads and the stems, grey after
         # rendering, disappear at the ordinary threshold; grey pixels touching a solid stroke are kept
         from .image import binarize_hysteresis
@@ -89,7 +88,7 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
     _ST.REMOVED[0] = list(getattr(page, "removed_staves", None) or [])
     _ST.MANUAL_SYSTEMS[0] = list(getattr(page, "manual_systems", None) or [])
     ps = detect_staves(binary)
-    if one and not ps.staves and not _os_env("PS_NOPALELINES"):
+    if not ps.staves:
         # no staff: pale lines (low resolution), threshold raised in steps
         from .image import binarize_page, keep_pale_staff_lines
         b_ = binarize_page(gray, False) if not digital else keep_pale_staff_lines(gray, binary)
@@ -137,8 +136,8 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
                 page.quality_metrics["native_dpi"] = pdf_native_dpi(page.source, page.source_page)
             page.quality = "poor" if page.restored else classify(page.quality_metrics)
             nd_ = page.quality_metrics.get("native_dpi", 0) or 0
-            lowres_net = R.lowres_available() and not _os_env("PS_NOLOWRES")
-            if not page.restored and pmode_ != "never" and 0 < nd_ < 170 and (lowres_net or (_os_env("PS_LOWRES_FULL") and R.available())):
+            lowres_net = R.lowres_available()
+            if not page.restored and pmode_ != "never" and 0 < nd_ < 170 and lowres_net:
                 # low resolution: the whole image rebuilt by the dedicated network
                 try:
                     b2 = (R.restore(gray, ps.space, model=R.lowres_path() if lowres_net else None) < 128
@@ -169,7 +168,7 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
     if abs(angle) >= 0.05:
         text_spans = music_chars = None  # straightened page: the text layer no longer matches
     ocr_used = False
-    if not text_spans and ps.staves and (not digital or not _os_env("PS_NODIGITALOCR")):
+    if not text_spans and ps.staves:
         # scan without a text layer, or digital PDF whose text is drawn (outlines, no characters): OCR of the
         # margin (instrument names) and of the top of the page
         ocr_used = True
@@ -190,7 +189,7 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
         # name margin: abbreviation read with a digit for an "l" ("C1.", "V1.") judged once corrected;
         # elsewhere (in the music) the filter stays strict
         text_spans = [sp for sp in text_spans if plausible_ocr_text(sp.text)
-                      or (sp.x1 <= x_left and plausible_ocr_text(_ocr_fix(sp.text)))]
+                      or (sp.x1 <= x_left and (plausible_ocr_text(_ocr_fix(sp.text)) or _MARGIN_LETTERS.match(sp.text.strip())))]
     if text_spans and ps.staves:
         from .text import guess_metadata, instrument_names, mask_text
         names = instrument_names(text_spans, ps.staves)
@@ -200,27 +199,26 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
             names, _o = check_layer_names(names, ps.staves, gray)
         # full score: last staves of a system without a name, in treble, treble, alto, bass, bass clefs → the
         # strings (clefs read on the image: the reading does not always give them)
-        if not _os_env("PS_NOSTRINGS") and not _os_env("PS_NOSTRINGCLEF"):
-            try:
-                from ..project import Project as _P
-                for sys_i in ps.systems:
-                    if len(sys_i) < 5:
-                        continue
-                    labs = [names.get(i, "") for i in sys_i]
-                    if not any(labs):
-                        # system without any name (following pages of a full score): continuity with the
-                        # previous systems is enough
-                        continue
-                    new = _P._strings_without_names(binary, ps, list(sys_i), labs)
-                    for i, lb in zip(sys_i, new):
-                        if lb and not names.get(i):
-                            names[i] = lb
-            except Exception:  # noqa: BLE001
-                pass
+        try:
+            from ..project import Project as _P
+            for sys_i in ps.systems:
+                if len(sys_i) < 5:
+                    continue
+                labs = [names.get(i, "") for i in sys_i]
+                if not any(labs):
+                    # system without any name (following pages of a full score): continuity with the
+                    # previous systems is enough
+                    continue
+                new = _P._strings_without_names(binary, ps, list(sys_i), labs)
+                for i, lb in zip(sys_i, new):
+                    if lb and not names.get(i):
+                        names[i] = lb
+        except Exception:  # noqa: BLE001
+            pass
         xm = (ps.staves[0].x0 + ps.staves[0].x1) / 2
         meta = guess_metadata(text_spans, binary.shape[1], float(ps.staves[0].top(xm)))
         binary = mask_text(binary, text_spans, ps.staves)
-    if ocr_used and ps.staves and not _os_env("PS_NOABOVENAMES"):
+    if ocr_used and ps.staves:
         # names written above the staves, at the start of the system (19th-century French editions: "Clar.",
         # "Bⁿˢ", "Vⁿˢ"), for systems without names in the margin
         try:
@@ -235,7 +233,7 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
                     if not got:
                         continue
                     names.update(got)
-                    if len(sy) >= 5 and not _os_env("PS_NOSTRINGS") and not _os_env("PS_NOSTRINGCLEF"):
+                    if len(sy) >= 5:
                         from ..project import Project as _P
                         labs = [names.get(i, "") for i in sy]
                         for i, lb in zip(sy, _P._strings_without_names(binary, ps, list(sy), labs)):
@@ -258,15 +256,39 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
         lowres = (0 < nd < 170 or page.source.startswith("Capture")) and not digital
         _RC.LOWRES_GRAY[0] = gray if lowres and gray.shape == binary.shape else None
         try:
-            results = read_page(binary, removed, ps, page.index, expected_keys) if ps.staves else []
+            results = read_page(binary, removed, ps, page.index, expected_keys,
+                                skip=skipped_staves(page, ps)) if ps.staves else []
         finally:
             _RC.LOWRES_GRAY[0] = None
+    if results and not digital:
+        try:
+            from . import column_time
+            column_time.keep(page, results, column_time.superposed_time_signatures(results, removed, ps.space))
+            column_time.single_time_signatures(results, removed)
+            from .faint_bars import faint_barlines
+            faint_barlines(results, removed)
+        except Exception:  # noqa: BLE001 — never blocking
+            pass
+    if results:
+        try:
+            from .shared_bars import two_staff_barlines
+            two_staff_barlines(results, binary)
+        except Exception:  # noqa: BLE001 — never blocking
+            pass
     if results and not digital:
         try:
             from .recognize import column_time_signatures
             column_time_signatures(results, removed, gray, ps)
         except Exception:  # noqa: BLE001 — never blocking
             pass
+        try:
+            # key signature looked for at its places, on all the staves of the system
+            from . import key_signs
+            with phase("armures"):
+                key_signs.read_page_keys(results, removed, ps.space)
+        except Exception:  # noqa: BLE001 — never blocking
+            import traceback
+            traceback.print_exc()
     _prog(0.91, "voltes, paroles")
     if music_chars and results:
         from .recognize import text_time_signatures, text_tuplets
@@ -286,7 +308,7 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
                 text_spans = [sp for sp in text_spans if id(sp) not in used]
         except Exception as ex:  # noqa: BLE001 — never blocking
             warnings.append(f"Paroles non lues ({type(ex).__name__} : {ex}).")
-    if expressions and results and (not digital or ocr_used) and not os.environ.get("PS_NOLYRICOCR") \
+    if expressions and results and (not digital or ocr_used) \
             and not any(ev.lyrics for r_ in results for _x, ev in r_.events):
         # scan (or drawn text): lyrics read by the OCR under each staff
         _prog(0.92, "paroles (OCR)")
@@ -300,7 +322,7 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
         except Exception as ex:  # noqa: BLE001 — never blocking
             warnings.append(f"Paroles non lues ({type(ex).__name__} : {ex}).")
     _prog(0.93, "indications écrites (OCR)")
-    if expressions and results and not digital and not os.environ.get("PS_NODIROCR"):
+    if expressions and results and not digital:
         # written indications of a scan (tempos, "cresc.", "Solo"…): targeted OCR
         from .text import ocr_direction_spans
         try:
@@ -324,6 +346,14 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
             read_marks(removed, ps.staves, d, results, text_spans, music_chars)
         except Exception as ex:  # noqa: BLE001 — indications must never block reading
             warnings.append(f"Indications non lues ({type(ex).__name__} : {ex}).")
+        if not digital:
+            from . import tempo_text
+            try:
+                with phase("OCR"):
+                    tempo_text.place(tempo_text.read(gray, removed, ps.staves, ps.systems, d, text_spans),
+                                     results, ps.systems, d)
+            except Exception as ex:  # noqa: BLE001
+                warnings.append(f"Indications écrites non lues ({type(ex).__name__} : {ex}).")
     page.height, page.width = gray.shape
     page.staff_space = float(d)
     page.staves = []
@@ -349,10 +379,38 @@ def _read_gray_page(gray: np.ndarray, page: PageImage, deskew: bool = True,
     return out
 
 
+def skipped_staves(page, ps) -> dict:
+    """Systems corrected by hand: staves of the systems that did not change, not re-read (their
+    measures are put back after the reading). page.skip_systems: [{"mids": middles of the staves,
+    "bars": [[x, width, number]]}]. Returns {staff index: bars}."""
+    plan = list(getattr(page, "skip_systems", None) or [])
+    if not plan or not ps.staves:
+        return {}
+    d = float(ps.space or 20.0)
+    out = {}
+    used = set()
+    for sys_ in ps.systems:
+        mids = []
+        for i in sys_:
+            st = ps.staves[i]
+            ys = [float(v) for v in st.line_ys((st.x0 + st.x1) / 2)]
+            mids.append(sum(ys) / len(ys) if ys else 0.0)
+        for j, ent in enumerate(plan):
+            om = sorted(float(v) for v in ent.get("mids") or [])
+            if j in used or len(om) != len(mids) or not ent.get("bars"):
+                continue
+            if all(abs(a - b) <= 1.5 * d for a, b in zip(om, sorted(mids))):
+                used.add(j)
+                for i in sys_:
+                    out[i] = [list(b) for b in ent["bars"]]
+                break
+    return out
+
+
 def _is_digital(page: PageImage) -> bool:
     import os
     from ..quality import pdf_page_is_digital
-    return os.path.exists(page.source) and pdf_page_is_digital(page.source, page.source_page)
+    return not page.turns % 4 and os.path.exists(page.source) and pdf_page_is_digital(page.source, page.source_page)
 
 
 # ----------------------------------------------------------------- assemblage
@@ -484,7 +542,7 @@ def _fix_rhythm(score: Score, part: Part, mi: int) -> None:
     expected = score.expected_quarters(part, mi)
     # breve (8 beats) impossible in a shorter measure: misread symbol; alone in its voice in a 4-beat measure,
     # it is a whole note (head widened by its ledger line)
-    if expected == 4 and not _os_env("PS_NOBREVEWHOLE"):
+    if expected == 4:
         for e in m.events:
             if e.duration_type == "breve" and not e.is_rest and not e.measure_rest and \
                     all(o is e or o.voice != e.voice or o.grace for o in m.events):
@@ -499,7 +557,7 @@ def _fix_rhythm(score: Score, part: Part, mi: int) -> None:
                 and expected != evs[0].quarters():
             if evs[0].duration_type == "whole" or expected == 2:
                 evs[0].measure_rest = True
-            elif not _os_env("PS_NOLONEHALF") and expected > 2 and \
+            elif expected > 2 and \
                     len([e for e in m.events if not e.grace]) == 1 and _centered(evs[0], m):
                 # lone block in the middle of a 4- (or 6-) beat measure, read as a "half rest" (block sitting
                 # on the line: ink, erased line): it is the whole-measure rest (baritone saxophone, flute:
@@ -567,11 +625,10 @@ def _fix_rhythm(score: Score, part: Part, mi: int) -> None:
             # group that already fits the measure (6 eighths = half a 6/4 measure, 3 eighths = one beat of
             # 6/8): normal grouping, not a tuplet — the overflow comes from an extra note (accidental, sign
             # read as a note)
-            if not _os_env("PS_NONATURALGRP"):
-                def _natural(g):
-                    gq = sum((e.quarters() for e in g), Fraction(0))
-                    return gq > 0 and (expected / gq).denominator == 1
-                cands_ = [c for c in cands_ if not _natural(c[0])]
+            def _natural(g):
+                gq = sum((e.quarters() for e in g), Fraction(0))
+                return gq > 0 and (expected / gq).denominator == 1
+            cands_ = [c for c in cands_ if not _natural(c[0])]
             # only if the measure adds up: otherwise the overflow comes from another reading error and
             # invented tuplets would make it worse
             from itertools import combinations
@@ -588,7 +645,7 @@ def _fix_rhythm(score: Score, part: Part, mi: int) -> None:
                 if done:
                     break
             q = voice_quarters(m, v)
-            if q > expected and not _os_env("PS_NOVOICETRIP"):
+            if q > expected:
                 # whole voice in triplets where only the first group carries its digit (two voices on one
                 # staff: "3" written for a single voice, or omitted after the first): the remaining equal
                 # values, by multiples of 3
@@ -739,6 +796,7 @@ def _infer_time_changes(score: Score) -> int:
                 sum(1 for v in vals if v == exp) < 0.15 * len(vals):
             ts = (int(qs), 4) if qs.denominator == 1 else (int(qs * 2), 8)
             ms[mi].time = ts
+            ms[mi]._time_deduced = True   # (from the durations only: 3/4 as well as 6/8)
             added += 1
             mi = end
             continue
@@ -746,13 +804,85 @@ def _infer_time_changes(score: Score) -> int:
     return added
 
 
+def _infer_time_changes_score(score: Score) -> list:
+    """Full score: missed time signature change (digits after a double barline not read). From a measure on,
+    the staves that play mostly last the same value, different from the time signature in force, over at
+    least four measures, the old value almost absent: the time signature is deduced from this duration, at
+    the first of these measures, in all parts. Returns the measures where a time signature was added."""
+    from collections import Counter
+    from fractions import Fraction
+    if len(score.parts) < 2:
+        return []
+    parts = score.parts
+    n = min(len(p.measures) for p in parts)
+    ref = parts[0]
+
+    def vals(mi):
+        out = []
+        for p in parts:
+            m = p.measures[mi]
+            if not m.events or any(e.measure_rest for e in m.events) or not any(not e.is_rest for e in m.events):
+                continue
+            out.append(voice_quarters(m, m.voices()[0]))
+        return out
+    added = []
+    mi = 1
+    while mi < n - 3:
+        if any(p.measures[mi].time is not None for p in parts):
+            mi += 1
+            continue
+        exp = score.expected_quarters(ref, mi)
+        v0 = vals(mi)
+        if len(v0) < 2 or v0.count(exp) > 0.3 * len(v0):
+            mi += 1
+            continue
+        end = next((k for k in range(mi + 1, n) if any(p.measures[k].time is not None for p in parts)), n)
+        # extent of the new value: as long as the old one stays rare
+        k = mi
+        pool = []
+        while k < end:
+            if k > mi and \
+                    ref.measures[k - 1].barline_right in ("light-light", "light-heavy", "heavy", "heavy-light"):
+                break   # double barline: a new section (often a new time signature) starts here
+            v = vals(k)
+            if v and v.count(exp) > 0.3 * len(v):
+                break
+            pool += v
+            k += 1
+        if k - mi < 4 or len(pool) < 8:
+            mi += 1
+            continue
+        qs, cnt = Counter(pool).most_common(1)[0]
+        if qs == exp or cnt < 0.35 * len(pool) or not (Fraction(1) <= qs <= 12) or (qs * 2).denominator != 1 \
+                or pool.count(exp) > 0.1 * len(pool):
+            mi += 1
+            continue
+        ts = (int(qs), 4) if qs.denominator == 1 else (int(qs * 2), 8)
+        at = mi
+        if mi > 1 and \
+                any(p.measures[mi - 1].time == ts for p in parts):
+            # the time signature read on some staves only, one measure earlier (just after the double barline):
+            # that is where it starts, for all the parts
+            at = mi - 1
+        for p in parts:
+            p.measures[at].time = ts
+            if at < mi:
+                p.measures[mi].time = None
+        added.append(at)
+        mi = k
+    return added
+
+
 def assemble(pages: list[PageRead], title: str = "", composer: str = "",
              part_names: Optional[list[str]] = None, defaults: bool = True,
-             kind: str = "", specs=None, staves_per_system: int = 0, carry=None) -> tuple[Score, list[str]]:
+             kind: str = "", specs=None, staves_per_system: int = 0, carry=None,
+             short_names=(), singers=()) -> tuple[Score, list[str]]:
     """Assembles the read pages into a score. kind: "part" (separate part) or "score" (full
     score); specs: validated full-score parts (layout.PartSpec), assigned to the staves from
     their names. staves_per_system: separate part, number of staves of the instrument
-    confirmed by the user (the staves of each page are grouped accordingly)."""
+    confirmed by the user (the staves of each page are grouped accordingly). short_names: instruments
+    whose two-letter abbreviation comes back in the score (dictionaries.recurring_short_names). singers: names that
+    the user said to be those of singers (layout.role_key)."""
     score = Score(title=title, composer=composer)
     score.kind = kind
     if pages and not (title or composer):
@@ -770,15 +900,22 @@ def assemble(pages: list[PageRead], title: str = "", composer: str = "",
     warnings: list[str] = []
     parts: list[Part] = []
     state: dict = {}
-    if carry and specs and not _os_env("PS_NOCARRY"):
+    if carry and specs:
         # continuation of a batch reading: staff assignment of the last read system (same number of staves:
         # same instruments), learned names, current clefs and key signatures; without this, the 1st page of a
         # batch restarted without any reference (e.g. viola and basso continuo taken for extra violin staves)
         import copy as _copy
         state.update(_copy.deepcopy(carry))
+    if specs:
+        from .. import dictionaries as _dic
+        # two-letter names seen on several systems, here, on the pages read before or on the whole score (short_names):
+        # sure enough to bring in a new instrument
+        state["_short_names"] = set(state.get("_short_names") or ()) | set(short_names) | _dic.recurring_short_names(
+            [(pr.instrument_names or {}).get(i, "") for i in sy] for pr in pages for sy in pr.staves.systems)
+        state["_sung_names"] = set(state.get("_sung_names") or ()) | _sung_names(pages) | set(singers)
     # multi-measure rests: not in a full score, nor in a part over several staves (piano) where a number above
     # a rest would make only one of the staves skip measures
-    allow_multi = kind != "score" and (staves_per_system < 2 or _os_env("PS_PIANOMULTIREST"))
+    allow_multi = kind != "score" and (staves_per_system < 2)
     specs = list(specs) if specs else None
     if specs:
         for k, sp in enumerate(specs):
@@ -787,6 +924,8 @@ def assemble(pages: list[PageRead], title: str = "", composer: str = "",
         score.pages.append(pr.page)
         if specs is not None:
             pr.page.uncertain_systems = []
+            pr.page.checked_cells = []
+            pr.page.confirm = []   # (this reading finds the reasons again)
         ps = pr.staves
         res_by_idx = {r.staff.index: r for r in pr.results}
         systems = regroup_systems(ps.systems, regroup) if regroup else ps.systems
@@ -821,6 +960,7 @@ def assemble(pages: list[PageRead], title: str = "", composer: str = "",
                 _align_measure_counts([ms for _, ms in sys_measures])
                 _merge_lone_empty_measures([ms for _, ms in sys_measures])
                 _split_missed_barlines([ms for _, ms in sys_measures])
+                same_measures([ms for _, ms in sys_measures], _bar_length(state))
                 counts = [len(ms) for _, ms in sys_measures]
                 n = max(counts)
                 if len(set(counts)) > 1:
@@ -845,7 +985,11 @@ def assemble(pages: list[PageRead], title: str = "", composer: str = "",
     if len(parts) > 1:
         # time signature misread on one staff (3/4 instead of 4/4): the majority wins before the rhythmic
         # corrections, which rely on the expected duration
-        _share_time_signatures(parts, raw=True)
+        # (pages read after others: their first measure is judged like the following ones)
+        known = [st["time"] for st in (carry or {}).values() if isinstance(st, dict) and st.get("time")]
+        before = max(set(known), key=known.count) if known else (carry or {}).get("_time")
+        _share_time_signatures(parts, raw=True, pages=[pr.page for pr in pages],
+                               before=before if before and before[0] else None)
     _stabilise_keys(parts, together=(kind == "part" and len(parts) > 1))
     _link_open_curves(parts)
     if defaults:
@@ -881,14 +1025,27 @@ def assemble(pages: list[PageRead], title: str = "", composer: str = "",
         for part in parts:
             for mi in range(len(part.measures)):
                 _fix_rhythm(score, part, mi)
+    elif kind == "score":
+        got_ = _infer_time_changes_score(score)
+        if got_:
+            warnings.append("Chiffrage déduit de la durée des mesures (chiffre non lu) : mesure(s) "
+                            + ", ".join(str(parts[0].measures[k].number) for k in got_) + " ; vérifiez-le.")
+            for part in parts:
+                for mi in range(len(part.measures)):
+                    _fix_rhythm(score, part, mi)
     if specs:
         from ..layout import apply_specs, fix_concert_keys
         apply_specs(score, specs)
         _share_time_signatures(parts)
+        if kind == "score":
+            try:
+                _tones_from_labels(score, pages)
+            except Exception:  # noqa: BLE001 — never blocking
+                pass
         fix_concert_keys(score)
         if kind == "score":
             from ..conductor_rules import apply_all
-            score._cond_rules = apply_all(score)
+            apply_all(score)
     from ..conductor_rules import apply_general
     apply_general(score)
     from .voltas import apply_endings
@@ -903,10 +1060,12 @@ def assemble(pages: list[PageRead], title: str = "", composer: str = "",
         two = [f for f in two if f is not None]
         if two and sum(two) > len(two) / 2:
             part.staff_lines = 2
+    from ..layout import fix_staff_lines
+    fix_staff_lines(score)   # (a viola or a cello is never on one line)
     from .lyrics import fix_syllabic
     fix_syllabic(score)
     renumber(score)
-    if len(parts) > 1 and not _os_env("PS_NOGROUPS"):
+    if len(parts) > 1:
         score.staff_groups = _staff_groups_from_pages(pages, regroup, len(parts), parts)
     if specs is not None:
         # instruments appearing during the score: placed at their place in the full score
@@ -940,13 +1099,26 @@ def _note_neighbours(parts, created, pr, si, sys_) -> None:
                      None)
         parts[pi]._after = parts[above].id if above is not None else None
         parts[pi]._before = parts[below].id if below is not None else None
+        parts[pi]._below_all = [parts[j].id for j in order[k + 1:] if j is not None and j != pi]
 
 
 def placement_order(parts) -> list:
     """Final order of the parts: the parts appearing during the score (attribute _new_in) are
     placed just under the part of the staff above them in the system where they appear (or
     just above the one below if they open the system), instead of ending at the bottom of the
-    full score. Several new parts under the same neighbour keep their order of appearance."""
+    full score. Several new parts under the same neighbour: in the usual order of a full score (the trumpets of
+    page 3 above the timpani of page 2, both read under the horns), otherwise in their order of appearance."""
+    from .. import dictionaries as dic
+
+    def rank(p):
+        root = extra_staff_root(p.name)[0]
+        nm = dic.name_id(re.sub(r"[ \d.]+$", "", root))
+        return dic.score_rank(nm) if dic.entry_of(nm) else None
+
+    def under(q, p):
+        """p goes under q, new part of the same neighbour."""
+        a, b = rank(q), rank(p)
+        return a is None or b is None or a <= b
     order = [k for k, p in enumerate(parts) if not hasattr(p, "_new_in")]
     for k, p in enumerate(parts):
         if not hasattr(p, "_new_in"):
@@ -955,8 +1127,15 @@ def placement_order(parts) -> list:
         after, before = getattr(p, "_after", None), getattr(p, "_before", None)
         if after in ids:
             pos = ids.index(after) + 1
-            while pos < len(order) and getattr(parts[order[pos]], "_after", object()) == after \
-                    and hasattr(parts[order[pos]], "_new_in"):
+            low = [ids.index(x) for x in getattr(p, "_below_all", ()) if x in ids and ids.index(x) >= pos]
+            end = min(low) if low else pos
+            while pos < (end if low else len(order)) and (
+                    getattr(parts[order[pos]], "_after", object()) == after
+                    and hasattr(parts[order[pos]], "_new_in") and under(parts[order[pos]], p)
+                    # part hidden in this system, between the two neighbours: usual order of a full score (the horns
+                    # that appear under the bass clarinet go under the hidden bassoons)
+                    or pos < end and rank(p) is not None and any(
+                        (rank(parts[j]) if rank(parts[j]) is not None else 1e9) <= rank(p) for j in order[pos:end])):
                 pos += 1
         elif before in ids:
             pos = ids.index(before)
@@ -970,9 +1149,16 @@ def validate_key_changes(score: Score) -> list:
     """Key signature change of a single sign, without a double barline before it: almost always
     a missed (or extra) key signature sign at the start of a line. The previous key signature
     is kept. Returns the corrected (part, measure)."""
-    if _os_env("PS_NOKEYCHECK"):
-        return []
     out = []
+    read = {}
+    if getattr(score, "kind", "") == "score":
+        from ..layout import _system_keys
+        from ..model import attributes_memo
+        from ..tones import changes_memo, concert_key_at
+        # (printed at the start of a system on most of its staves: a real change)
+        with attributes_memo(onsets=False), changes_memo():
+            read = {i: k for i, k in _system_keys(score.parts).items()
+                    if k is not None and concert_key_at(score, i) == k}
     for pi, p in enumerate(score.parts):
         key = None
         for i, m in enumerate(p.measures):
@@ -986,7 +1172,7 @@ def validate_key_changes(score: Score) -> list:
                 continue
             dbl = any(i - 1 < len(q.measures) and q.measures[i - 1].barline_right in ("light-light", "light-heavy")
                       for q in score.parts)
-            if not dbl and abs(m.key - key) == 1 and m.key * key >= 0:
+            if not dbl and i not in read and not m.tone and abs(m.key - key) == 1 and m.key * key >= 0:
                 m.key = None
                 out.append((pi, i))
                 continue
@@ -1000,7 +1186,7 @@ def unify_instrument_keys(score: Score) -> list:
     signature retained is that of the majority of the staves, then the most frequent in the
     score. Returns the (part, measure) whose key signature changed."""
     from collections import Counter
-    if _os_env("PS_NOKEYUNIFY") or getattr(score, "kind", "") != "part" or len(score.parts) < 2:
+    if getattr(score, "kind", "") != "part" or len(score.parts) < 2:
         return []
     gs = [getattr(p, "group", "") for p in score.parts]
     if len(set(gs)) > 1:
@@ -1044,7 +1230,8 @@ def validate_time_changes(score: Score) -> list:
     signature much more often than that of the new one (time signature read on a broken flat,
     a fingering digit, "3/1"…). The change is removed. Returns the measure numbers (indices)
     of the removed changes."""
-    if _os_env("PS_NOTIMECHECK") or not score.parts:
+    from .column_time import printed
+    if not score.parts:
         return []
     parts = score.parts
     n = max(len(p.measures) for p in parts)
@@ -1063,9 +1250,11 @@ def validate_time_changes(score: Score) -> list:
         if new_t is None:
             continue
         p0 = next(p for p in parts if ci < len(p.measures) and p.measures[ci].time)
+        if not new_t[0] or not score.attributes_at(p0, ci - 1)[2][0]:
+            continue   # free time signature, set by the user: neither it nor the one that ends it is doubtful
         old_q = score.expected_quarters(p0, ci - 1)
         new_q = Fraction(new_t[0] * 4, new_t[1])
-        if old_q == new_q:
+        if old_q == new_q or printed(parts, score.pages, ci):
             continue
         fit_old = fit_new = 0
         for p in parts:
@@ -1096,15 +1285,12 @@ def validate_time_changes(score: Score) -> list:
         # (impossible in the old time signature): wrong reading
         digit = bool(old_t) and old_t[0] == new_t[0] and double
         same_before = (nb >= 6 and na and fb_new / nb >= 0.15
-                       and (digit or fit_new / na <= fb_new / nb + 0.25)
-                       and not _os_env("PS_NOTIMEBEFORE"))
+                       and (digit or fit_new / na <= fb_new / nb + 0.25))
         # after the change, a large share of the measures is wrong and the old time signature would make
         # fewer: misread change ("8/2" for a restated 3/4)
         err_new, err_old = na - fit_new, na - fit_old
-        more_err = (na >= 3 and err_new >= 0.5 * na and err_old < err_new
-                    and not _os_env("PS_NOTIMEERR"))
-        if more_err or same_before or fit_old >= 4 and (fit_old >= 2 * max(1, fit_new) or (double and fit_old >= fit_new
-                                                               and not _os_env("PS_NOTIMEDOUBLE"))):
+        more_err = (na >= 3 and err_new >= 0.5 * na and err_old < err_new)
+        if more_err or same_before or fit_old >= 4 and (fit_old >= 2 * max(1, fit_new) or (double and fit_old >= fit_new)):
             for p in parts:
                 if ci < len(p.measures):
                     p.measures[ci].time = None
@@ -1115,8 +1301,6 @@ def validate_time_changes(score: Score) -> list:
 def _join_split_measures(score: Score, part: Part) -> int:
     """Measure split by a system break (no barline at the end of the staff, old engraving): the
     two pieces, each too short, form one measure."""
-    if _os_env("PS_NOOPENEND"):
-        return 0
     ms = part.measures
     if ms and ms[0].time is None:
         ms[0].time = (4, 4)  # provisional: time signature set later
@@ -1157,6 +1341,17 @@ def _join_split_measures(score: Score, part: Part) -> int:
     return n
 
 
+def _bar_length(state: dict):
+    """Length, in quarter notes, of a measure in the time signature in force on most staves; None if unknown."""
+    from collections import Counter
+    times = Counter(tuple(st["time"]) for st in state.values()
+                    if isinstance(st, dict) and st.get("time") and st["time"][0])
+    if not times:
+        return None
+    beats, unit = times.most_common(1)[0][0]
+    return Fraction(4 * beats, unit)
+
+
 def _split_missed_barlines(lists: list) -> None:
     """Full score: a staff with fewer measures than the others (barline not seen): its measure
     spanning a barline of the other staves is cut at that barline (instead of an empty measure
@@ -1164,7 +1359,7 @@ def _split_missed_barlines(lists: list) -> None:
     from collections import Counter
     from statistics import median
     lists = [ms for ms in lists if ms]
-    if len(lists) < 3 or _os_env("PS_NOBARSPLIT"):
+    if len(lists) < 3:
         return
     n0 = Counter(len(ms) for ms in lists).most_common(1)[0][0]
     ref = [ms for ms in lists if len(ms) == n0 and all(m.bbox is not None for m in ms)]
@@ -1210,7 +1405,7 @@ def _align_measure_counts(lists: list) -> None:
     from collections import Counter
     from statistics import median
     lists = [ms for ms in lists if ms]
-    if len(lists) < 3 or _os_env("PS_NOMEASALIGN"):
+    if len(lists) < 3:
         return
     cnt = Counter(len(ms) for ms in lists)
     n0, k0 = cnt.most_common(1)[0]
@@ -1246,8 +1441,6 @@ def _merge_lone_empty_measures(lists: list) -> None:
     or vertical stroke taken for a barline): a barline that no other staff has at the same
     place, and that isolates an empty measure, is removed (measures merged). Complements
     _align_measure_counts, which requires at least three staves."""
-    if _os_env("PS_NOLONEEMPTY"):
-        return
     lists = [ms for ms in lists if ms]
     if len(lists) < 2 or len({len(ms) for ms in lists}) == 1:
         return
@@ -1314,8 +1507,6 @@ def _staff_groups_from_pages(pages, regroup: int, n_parts: int, parts) -> list:
         best = votes.most_common(1)[0][0]
         return [StaffGroup(first=parts[a].id, last=parts[b].id, symbol=sym, barline=bool(bar))
                 for a, b, sym, bar in best if 0 <= a <= b < n_parts]
-    if _os_env("PS_NOGROUPMAP"):
-        return []
     # no complete system (hidden staves, parts added along the way): groups of each system translated into
     # parts based on the assignment of the staves by their name; for each starting part, the most seen group
     # is kept
@@ -1415,7 +1606,7 @@ def _transform(m: Measure, mode: str, param: int, copy_needed: bool) -> Measure:
         v = param if param in {e.voice for e in m.events} else voices[0]
         evs = [e for e in m.events if e.voice == v]
     new_e, new_d = _clone_events(evs, m.directions)
-    if mode == "select" and len(voices) <= 1 and not _os_env("PS_NOCHORDSPLIT"):
+    if mode == "select" and len(voices) <= 1:
         # sections grouped as chords on a single stem ("A. Sax. 1.2"): the 1st section takes the top note, the
         # 2nd the bottom one
         for e in new_e:
@@ -1447,23 +1638,97 @@ def _merge_into(base: Measure, other: Measure) -> None:
             base.directions.append(dr)
 
 
+def _tones_from_labels(score, pages) -> None:
+    """Key of the instrument written in front of the staves ("2 Cors en mi b" on page 1, "2 Cors en
+    sol" on page 7, "Clarinettes en la"): the part takes that key from the first measure of the
+    system (change of crook or of instrument), whatever key the list of instruments gave it."""
+    from .. import dictionaries as dic
+    from .. import tones as T
+    names = {}
+    for pr in pages:
+        try:
+            names[pr.page.index] = pr.instrument_names or {}
+        except AttributeError:
+            continue
+    for part in score.parts:
+        if not part.instrument:
+            continue
+        first = next((k for k, m in enumerate(part.measures) if m.bbox is not None), None)
+        for mi, m in enumerate(part.measures):
+            b = m.bbox
+            if b is None or not (mi == first or m.new_system or m.new_page):
+                continue
+            lab = names.get(b.page, {}).get(m.staff_index)
+            if not lab:
+                continue
+            ins, ton, _ = dic.match_instrument(lab)
+            if not ton or ins is None or ins.get("name") != part.instrument:
+                continue
+            octv = ins.get("variants", {}).get(ton, ins.get("octave", 0))
+            if mi == first and not any(x.tone for x in part.measures[:mi + 1]):
+                if (part.instrument_key or "C") != ton:
+                    # starting key of the part
+                    part.instrument_key, part.octave = ton, int(octv)
+                    part.transpose_chromatic, part.transpose_diatonic = dic.transposition_of(ton, int(octv))
+                continue
+            cur = T.tone_at(part, mi)
+            if cur.get("key") == ton:
+                continue
+            m.tone = T.ensure_tone(part, {"key": ton, "octave": int(octv)})
+    # divisi staves ("Cors div. 2"): the keys of their instrument
+    from ..layout import extra_staff_root, is_extra_staff
+    by_name = {p.full_name(): p for p in score.parts}
+    for part in score.parts:
+        if not is_extra_staff(part.name):
+            continue
+        root = by_name.get(extra_staff_root(part.name)[0])
+        if root is None or root.instrument != part.instrument:
+            continue
+        part.instrument_key, part.octave = root.instrument_key, root.octave
+        part.transpose_chromatic, part.transpose_diatonic = root.transpose_chromatic, root.transpose_diatonic
+        part.tones = [dict(t) for t in (root.tones or [])]
+        for m, r in zip(part.measures, root.measures):
+            m.tone = r.tone
+
+
 def _forced_plan(page, si, sys_, specs, n_specs0):
     """System assignment if set before reading (PageImage.forced_systems) in the format of
     _plan_by_alignment, or None (absent, different number of staves, unknown part)."""
-    if _os_env("PS_NOFORCEDPLAN"):
-        return None
     ent = next((e for e in (getattr(page, "forced_systems", None) or []) if e and e[0] == si), None)
     if ent is None or len(ent[1]) != len(sys_):
         return None
-    by_name = {}
+    by_name, by_inst = {}, {}
     for j in range(min(n_specs0, len(specs))):
-        by_name.setdefault(specs[j].full_name(), j)
+        by_name.setdefault(specs[j].full_name(), []).append(j)
+        if getattr(specs[j], "was", ""):
+            by_name.setdefault(specs[j].was, []).append(j)
+        # part renamed after the assignment ("Mezzo-soprano" → "La Meunière"): found by its instrument
+        sp_ = specs[j]
+        if getattr(sp_, "instrument", "") and " div. " not in f" {sp_.name} ":
+            by_inst.setdefault(f"{sp_.instrument} {sp_.number}".strip(), []).append(j)
+        if getattr(sp_, "display_label", ""):
+            by_inst.setdefault(sp_.display_label, []).append(j)   # shown name (opera character)
     plan, chain = {}, 0
+    seen = {}   # same name on several staves ("Tenor", "Tenor": two soloists): one part each
+    last = {}
+    prev = -1
     for idx, nm in zip(sys_, ent[1]):
         extra = nm.startswith("+")
-        j = by_name.get(nm[1:] if extra else nm)
-        if j is None:
+        key = nm[1:] if extra else nm
+        js = by_name.get(key) or (by_inst.get(key))
+        if not js:
             return None
+        if extra:
+            j = last.get(key, js[0])
+        else:
+            # the next part of this name after the previous staff's part (score order), otherwise the first
+            # one not used yet
+            used = seen.setdefault(key, set())
+            free = [x for x in js if x not in used]
+            j = next((x for x in free if x > prev), free[0] if free else js[-1])
+            used.add(j)
+            last[key] = j
+            prev = j
         if extra:
             chain += 1
             plan[idx] = ([], ("div", j, chain))
@@ -1473,10 +1738,111 @@ def _forced_plan(page, si, sys_, specs, n_specs0):
     return plan
 
 
-def _assemble_system_by_name(score, parts, specs, state, pr, si, sys_, res_by_idx, allow_multi, warnings):
-    from ..layout import spec_from_label
+def _to_confirm(page, why: str) -> None:
+    """Reason to confirm the instruments of the page (page_state)."""
+    cur = getattr(page, "confirm", None)
+    if cur is not None and why not in cur:
+        cur.append(why)
+
+
+# in front of a staff: a voice of the choir, the violas ("S.", "T.", "A."), a section ("I", "II."), a choir ("Soldats T.")
+_MARGIN_LETTERS = re.compile(r"^(?:[SATB]\.|I{1,3}\.?|IV\.?|[^\W\d_]{3,}\.? [SATB]\.?)$")
+# "Hp.", "Ob", "Cé": two letters written as an abbreviation ("ON", "on": noteheads read by the OCR)
+_SHORT_NAME = re.compile(r"^[A-ZÀ-Ý][a-zà-ÿ]\.?$")
+
+
+def _n_lyrics(r) -> int:
+    """Events of the staff with lyrics."""
+    return sum(1 for _x, ev in (getattr(r, "events", None) or []) if getattr(ev, "lyrics", None))
+
+
+def _is_string(label) -> bool:
+    """Name of a violin, viola, cello or double bass, read for sure."""
     from .. import dictionaries as dic
-    labels = dict(pr.instrument_names or {})
+    ins = dic.match_instrument(label)[0] if label else None
+    return ins is not None and ins["name"] in ("Violin", "Viola", "Cello", "Double Bass") and dic.sure_name(label, ins)
+
+
+def _sung_names(pages) -> set:
+    """Names of a scan that are not those of an instrument, in front of sung staves: characters of an opera ("BRUNO",
+    "FERN."), reduced (layout.role_key). Above the strings of its system, a staff with words under such a name is a
+    singer; elsewhere, a name seen once needs more words under its staff."""
+    from .. import dictionaries as dic
+    from ..layout import role_key
+    seen, words, above = {}, {}, set()
+    for pr in pages:
+        res = {r.staff.index: r for r in pr.results}
+        for sy in pr.staves.systems:
+            top = next((k for k, i in enumerate(sy) if _is_string((pr.instrument_names or {}).get(i))), 0)
+            for k_, i in enumerate(sy):
+                lb = (pr.instrument_names or {}).get(i, "") or ""
+                key = role_key(lb)
+                if sum(ch.isalpha() for ch in key) < 3:   # ("1er Buv." too)
+                    continue
+                ins = dic.match_instrument(lb)[0]
+                if ins is not None and dic.sure_name(lb, ins):
+                    continue
+                seen[key] = seen.get(key, 0) + 1
+                words[key] = max(words.get(key, 0), _n_lyrics(res.get(i)))
+                if k_ < top and _n_lyrics(res.get(i)) >= 2:
+                    above.add(key)
+    out = above | {k for k, n in seen.items() if words[k] >= (2 if n >= 2 else 5)}
+    # full names of characters just above or below the singers ("Rosalba 1e cousine" over "Sopranos"), words not read
+    for pr in pages:
+        for sy in pr.staves.systems:
+            labs = [(pr.instrument_names or {}).get(i, "") or "" for i in sy]
+            ents = [dic.match_instrument(lb)[0] if lb else None for lb in labs]
+            for k, e in enumerate(ents):
+                if e is None or e.get("family") != "voices" or not dic.sure_name(labs[k], e):
+                    continue
+                for step in (-1, 1):
+                    j = k + step
+                    while 0 <= j < len(sy) and ents[j] is None and max(
+                            (len(w) for w in re.findall(r"[^\W\d_]+", labs[j])), default=0) >= 5:
+                        out.add(role_key(labs[j]))
+                        j += step
+    return out
+
+
+def _own_section(label: str, raw: str, specs):
+    """Part of a wind section whose numbers no part of the score has yet ("Fl. 3." below "Flute 1.2", "Horn 3.4." below
+    "Horn 1.2"), None otherwise."""
+    from .. import dictionaries as dic
+    from ..layout import spec_from_label
+    if sum(ch.isalpha() for ch in label) < 2 or not dic.sure_name(
+            label, dic.match_instrument(label)[0] or {}):
+        return None
+    sp = spec_from_label(label)
+    if dic.family_of(sp.instrument) not in ("woodwinds", "brass") or not sp.players or max(sp.players) > 8:
+        return None
+    same = [x.players for x in specs if x.instrument == sp.instrument and not is_extra_staff(x.name)]
+    if sp.players == [8] and not any(7 in pl for pl in same):
+        sp.number = "3"   # ("3." misread: there is no seventh)
+    if sum(ch.isalpha() for ch in raw) < 2 and same and min(sp.players) > max((max(pl) for pl in same if pl), default=0) + 1:
+        return None   # (number alone, far from the others: "05." for "Ob.")
+    if not same or not all(same) or any(set(pl) & set(sp.players) for pl in same):
+        return None
+    sp.name = next(x.name for x in specs if x.instrument == sp.instrument and not is_extra_staff(x.name))   # (its language)
+    return sp
+
+
+def _neighbours(sys_, k: int, labels: dict) -> tuple:
+    """Names read above and below the k-th staff of the system ("" if not read, None at the edge)."""
+    return (labels.get(sys_[k - 1]) or "" if k else None,
+            labels.get(sys_[k + 1]) or "" if k + 1 < len(sys_) else None)
+
+
+def system_labels(names, sys_, groups=None) -> tuple:
+    """Names of the staves of a system, completed from one staff to the next (numbers alone, divided strings, violins):
+    ({staff: name}, staves whose name was not read — see _plan_by_alignment). The same for the reading and for the
+    preview before it. groups: braces and brackets of the system."""
+    from .. import dictionaries as dic
+    labels = dict(names or {})
+    lost = {sys_[k]: (sys_[a], nms) for k, (a, nms) in dic.unread_name_runs([labels.get(i, "") or "" for i in sys_]).items()}
+    # "geth." under a staff without a name either: its other half
+    for k in range(1, len(sys_)):
+        if not labels.get(sys_[k - 1]) and dic.shares_name_above(labels.get(sys_[k], "") or ""):
+            lost.setdefault(sys_[k], (sys_[k - 1], ()))
     # "I.II" / "Horn in F III.IV" / "V.VI": lone numbers, name on the neighbouring staff
     for i, lb in zip(sys_, dic.complete_bare_numbers([labels.get(i, "") or "" for i in sys_])):
         if lb:
@@ -1485,15 +1851,38 @@ def _assemble_system_by_name(score, parts, specs, state, pr, si, sys_, res_by_id
     for i, lb in zip(sys_, dic.neighbour_fix([labels.get(i, "") or "" for i in sys_])[0]):
         if lb:
             labels[i] = lb
+    # strings divided over several staves, named once
+    for i, lb in zip(sys_, dic.divided_strings([labels.get(i, "") or "" for i in sys_], groups)):
+        if lb:
+            labels[i] = lb
     # two violin staves: violin 1 then violin 2 (number lost or read twice)
     for i, lb in zip(sys_, dic.violin_pairs([labels.get(i, "") or "" for i in sys_])):
         if lb:
             labels[i] = lb
+    return labels, lost
+
+
+def _assemble_system_by_name(score, parts, specs, state, pr, si, sys_, res_by_idx, allow_multi, warnings):
+    from ..layout import may_name_a_staff, role_key, role_spec, spec_from_label
+    from .. import dictionaries as dic
+    labels, lost = system_labels(pr.instrument_names, sys_, (getattr(pr.staves, "groups", {}) or {}).get(si))
     scan = (getattr(pr.page, "quality", "") or "") not in ("", "digital")
+    sung = state.get("_sung_names") or ()
     if scan:
         # OCR text layer ("searchable" scan): names often mangled; only those designating a known instrument
         # are kept, the rest is assigned by position
-        labels = {i: lb for i, lb in labels.items() if lb and dic.match_instrument(lb)[0] is not None}
+        from ..layout import _role_targets
+        # (opera character carried by a voice part of the score — "Florestin", "Meu." — kept as well: it follows
+        # its part from page to page)
+        kept_ = {i: lb for i, lb in labels.items() if lb and (
+            role_key(lb) in sung or dic.match_instrument(lb)[0] is not None
+            or (_role_targets(lb, specs)))}
+        # character names not yet carried by a part ("1' Notaire" on its first page): not used to assign the staff,
+        # but given to the voice part that receives it, so that "1er Not." finds it on the following pages
+        role_names = {i: lb for i, lb in labels.items() if lb and i not in kept_}
+        labels = kept_
+    else:
+        role_names = {}
     labelled = sum(1 for idx in sys_ if labels.get(idx))
     by_name = labelled >= max(1, 0.6 * len(sys_))
     contrib: dict[int, list] = {}
@@ -1501,31 +1890,59 @@ def _assemble_system_by_name(score, parts, specs, state, pr, si, sys_, res_by_id
     prev_pi = -1
     used_direct: set = set()
     n_specs0 = len(specs)
+    new_roles = set()   # staves of a character without a part yet
+    sections = {}
     plan = _plan_by_name(sys_, labels, specs, res_by_idx, n_specs0) if by_name else {}
-    if not _os_env("PS_NOALIGN") and n_specs0 > 1:
+    forced = False   # instruments of the system set by hand before the reading
+    if n_specs0 > 1:
         # unknown name on a digital page: new instrument, the old path creates it; name of an instrument
         # absent from the full score (digital page: any unknown name): new instrument, outside the alignment,
         # created further down and placed at its place
         from ..layout import staff_targets as _st
         have = {sp.instrument or dic.name_id(sp.name) for sp in specs}
         new_staves = set()
-        for idx in sys_:
+        sections = {}   # "Fl. 3." below "Fl. 1.2.": the third flute, not a divided section
+        for k_, idx in enumerate(sys_):
             lb = labels.get(idx)
-            if not lb or res_by_idx.get(idx) is None or _st(lb, specs):
+            if not lb or res_by_idx.get(idx) is None:
+                continue
+            tg_ = _st(lb, specs)
+            if not tg_ or all(is_extra_staff(specs[t[0]].name) for t in tg_):
+                own = _own_section(lb, (pr.instrument_names or {}).get(idx) or "", specs[:n_specs0] + list(sections.values()))
+                if own is not None:
+                    new_staves.add(idx)
+                    sections[idx] = own
+                    continue
+            if tg_:
+                continue
+            if role_key(lb) in sung:
+                new_staves.add(idx)
+                new_roles.add(idx)
                 continue
             ins = dic.match_instrument(lb)[0]
-            if scan and not _os_env("PS_SCANNEWINS") and (
-                    sum(ch.isalpha() for ch in lb) < 3 or (len(sys_) <= n_specs0 <= 6)):
+            if scan and (
+                    sum(ch.isalpha() for ch in dic._ocr_fix(lb)) < 3
+                    and not dic.short_name_in_place(lb, *_neighbours(sys_, k_, labels))
+                    and dic.short_name_of(lb) not in state.get("_short_names", ())
+                    or (ins is not None and not dic.sure_name(lb, ins))
+                    or (len(sys_) <= n_specs0 <= 6)):
                 # scan: very short name ("ON": noteheads read by the OCR in the margin), or small ensemble
                 # whose system has no more staves than instruments: not a new instrument (a "Hautbois"
                 # appearing in a string quartet shifted all the staves)
+                if ins is not None and ins["name"] not in have and _SHORT_NAME.match(lb.strip()) \
+                        and _forced_plan(pr.page, si, sys_, specs, n_specs0) is None:
+                    _to_confirm(pr.page, f"Nom court à vérifier : {lb.strip()} (système {si + 1})")
                 continue
             if (ins is not None and ins["name"] not in have) or (ins is None and not scan):
                 new_staves.add(idx)
         if any(sp.name.startswith("Portée") and not sp.instrument for sp in specs[:n_specs0]):
             # instruments still without a name ("Staff 6"): these staves name them rather than creating new
-            # ones
-            new_staves = set()
+            # ones, if they may be there
+            new_staves = {i for i in new_staves - new_roles if (dic.match_instrument(labels[i])[0] or {}).get("name")
+                          and not may_name_a_staff(dic.match_instrument(labels[i])[0]["name"], specs[:n_specs0])}
+            for i in new_roles:
+                role_names[i] = labels.pop(i)
+            new_roles = set()
         if True:
             prev_vis = state.get("_align_prev")
             order = placement_order(parts[:n_specs0]) if any(hasattr(p, "_new_in") for p in parts) else None
@@ -1533,12 +1950,13 @@ def _assemble_system_by_name(score, parts, specs, state, pr, si, sys_, res_by_id
             aplan, unsure = _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vis,
                                                skip=new_staves, order=order,
                                                groups=(getattr(pr.staves, "groups", {}) or {}).get(si),
-                                               raw=pr.instrument_names,
-                                               seen=None if _os_env("PS_NOLABELHIST") else seen)
+                                               raw=pr.instrument_names, lost=lost,
+                                               seen=seen)
             fplan = _forced_plan(pr.page, si, sys_, specs, n_specs0)
             if fplan is not None:
                 # assignment set before reading (instruments window): it takes precedence
-                aplan, unsure, new_staves = fplan, [], set()
+                aplan, unsure, new_staves, sections = fplan, [], set(), {}
+                forced = True
             if aplan is not None:
                 for idx in new_staves:
                     aplan[idx] = ([], "new")
@@ -1598,10 +2016,17 @@ def _assemble_system_by_name(score, parts, specs, state, pr, si, sys_, res_by_id
                     parts[-1]._new_in = (si, idx)
                     created.append(len(parts) - 1)
                     pi_d = dmap[dname] = len(parts) - 1
+                    if not labels.get(idx) and not forced:
+                        _to_confirm(pr.page, f"Portée en trop, sans nom lisible (système {si + 1})")
                 targets, anchored = [(pi_d, "direct", 0)], False
             if not targets and labels.get(idx) and (anchored == "new" or not (scan and len(sys_) <= len(specs))):
                 # unknown staff: new part
-                sp = spec_from_label(labels[idx], f"Portée {len(specs) + 1}")
+                sp = sections[idx] if idx in sections else role_spec(labels[idx]) if idx in new_roles else \
+                    spec_from_label(labels[idx], f"Portée {len(specs) + 1}")
+                if k and sp.instrument in MULTI_STAFF and created and labels.get(sys_[k - 1]) == labels[idx] \
+                        and parts[created[-1]]._new_in == (si, sys_[k - 1]):
+                    # harp, piano that appears: its second staff
+                    sp.name, sp.number = extra_staff_name(specs[created[-1]].full_name(), 2, sp.instrument), ""
                 specs.append(sp)
                 n_prev = len(parts[0].measures) if parts else 0
                 from ..model import new_id
@@ -1611,10 +2036,13 @@ def _assemble_system_by_name(score, parts, specs, state, pr, si, sys_, res_by_id
                 created.append(len(parts) - 1)
                 targets = [(len(specs) - 1, "direct", 0)]
                 anchored = True
+                if idx not in sections:
+                    _to_confirm(pr.page, f"Nouvel instrument : {sp.full_name()} {sp.display_label}".rstrip())
         else:
             targets = [(k, "direct", 0)] if k < len(parts) else []
         if not targets:
             warnings.append(f"Page {pr.page.index + 1} : portée « {labels.get(idx, idx)} » non attribuée.")
+            _to_confirm(pr.page, f"Portée sans instrument (système {si + 1})")
             continue
         # staff → part (staff groups when the number of staves varies)
         pr.__dict__.setdefault("_staff_part", {})[(si, idx)] = targets[0][0]
@@ -1623,19 +2051,17 @@ def _assemble_system_by_name(score, parts, specs, state, pr, si, sys_, res_by_id
             used_direct.add(targets[0][0])
         key = (targets[0][0], targets[0][1], targets[0][2], len(targets))
         st_ = state.setdefault(key, {"clef": None, "key": None, "time": None})
-        if not _os_env("PS_NOCLEFSYNC"):
-            # the state is kept per assignment (part, mode, number of targets): a staff assigned another way on
-            # the previous system kept the clef of an older page (carried from the previous batch), more recent
-            # than nothing but older than the clef the part has just read. Organ left hand read in treble clef
-            # for a whole line (bass clef read on the previous line of the same page, batch reading only)
-            lc = _last_clef(parts[targets[0][0]])
-            if lc is not None:
-                st_["clef"] = lc
-        if not _os_env("PS_NOCLEFVOTE"):
-            try:
-                _vote_start_clef(r, specs[targets[0][0]], st_.get("clef") or _last_clef(parts[targets[0][0]]), pr)
-            except Exception:  # noqa: BLE001 — never blocking
-                pass
+        # the state is kept per assignment (part, mode, number of targets): a staff assigned another way on
+        # the previous system kept the clef of an older page (carried from the previous batch), more recent
+        # than nothing but older than the clef the part has just read. Organ left hand read in treble clef
+        # for a whole line (bass clef read on the previous line of the same page, batch reading only)
+        lc = _last_clef(parts[targets[0][0]])
+        if lc is not None:
+            st_["clef"] = lc
+        try:
+            _vote_start_clef(r, specs[targets[0][0]], st_.get("clef") or _last_clef(parts[targets[0][0]]), pr)
+        except Exception:  # noqa: BLE001 — never blocking
+            pass
         ms = _staff_measures(score, parts[targets[0][0]], st_, r, pr, first_system=(si == 0),
                              allow_multirest=allow_multi)
         counts.append(len(ms))
@@ -1646,18 +2072,36 @@ def _assemble_system_by_name(score, parts, specs, state, pr, si, sys_, res_by_id
             learn = anchored or (lab and dic.match_instrument(lab)[0] is None)
             if lab and learn and lab not in specs[pi].labels:
                 specs[pi].labels.append(lab)
+            rn_ = role_names.get(idx) if not lab and mode == "direct" and len(targets) == 1 else None
+            who_ = rn_ or lab
+            if who_ and not specs[pi].instrument and mode == "direct" and role_key(who_) in sung:
+                # part without an instrument (list made on the first page): a singer, called as in front of the staff
+                sp_ = role_spec(who_)
+                specs[pi].instrument = sp_.instrument
+                if specs[pi].name.startswith("Portée"):
+                    specs[pi].was = specs[pi].was or specs[pi].full_name()
+                    specs[pi].name, specs[pi].number = sp_.name, ""
+                    specs[pi].display_label = specs[pi].display_label or sp_.display_label
+                    parts[pi].name, parts[pi].number = sp_.name, ""
+            if rn_:
+                from ..layout import _is_role, _voice_entries
+                ins_v = _voice_entries().get(specs[pi].instrument or dic.name_id(specs[pi].name))
+                if ins_v is not None and _is_role(rn_, ins_v) and not any(
+                        _is_role(x, ins_v) for x in specs[pi].labels + [getattr(specs[pi], "display_label", "")] if x):
+                    specs[pi].labels.append(" ".join(rn_.split()))
             if lab and specs[pi].name.startswith("Portée") and mode == "direct":
                 # part without a readable name on the 1st page: named after a following page
                 sp_ = spec_from_label(lab, specs[pi].name)
                 rc = getattr(r, "clef", None)
                 want = (sp_.clef or "G")
                 want = "percussion" if want == "percussion" else want[0]
-                if sp_.instrument and rc is not None and rc.sign != want and not _os_env("PS_NORENAMECLEF") \
+                if sp_.instrument and rc is not None and rc.sign != want \
                         and not (want == "C" or rc.sign == "C"):
                     # read name incompatible with the staff's clef ("Tuba" on a treble-clef staff): OCR error,
                     # the part is not renamed
                     sp_ = spec_from_label("", specs[pi].name)
                 if sp_.instrument:
+                    specs[pi].was = specs[pi].was or specs[pi].full_name()
                     specs[pi].name, specs[pi].number, specs[pi].instrument = sp_.name, sp_.number, sp_.instrument
                     parts[pi].name, parts[pi].number = sp_.name, sp_.number
             contrib.setdefault(pi, []).append((mode, param, ms, j > 0))
@@ -1673,6 +2117,7 @@ def _assemble_system_by_name(score, parts, specs, state, pr, si, sys_, res_by_id
     _align_measure_counts(srcs)
     _merge_lone_empty_measures(srcs)
     _split_missed_barlines(srcs)
+    same_measures(srcs, _bar_length(state))
     counts = [len(x) for x in srcs]
     n = max(counts)
     if len(set(counts)) > 1:
@@ -1729,7 +2174,7 @@ def _spec_clef(spec):
 def precompute_clef_shapes(pr) -> None:
     """Shapes of the clefs at the start of each staff (clef_guess), computed while the image is
     there: parallel reading does not send the image back to the assembly."""
-    if pr.gray is None or _os_env("PS_NOCLEFSHAPES") or getattr(pr, "_clef_shapes", None) is not None:
+    if pr.gray is None or getattr(pr, "_clef_shapes", None) is not None:
         return
     from .clef_guess import guess_clef
     b = _page_binary(pr)
@@ -1767,7 +2212,7 @@ def _vote_start_clef(r, spec, prev, pr) -> None:
     clef, the shape of the first sign (clef_guess), the current clef of the part (a clef at
     the start of a line almost always repeats that of the previous line) and the usual clef
     of the instrument; a clef impossible for the instrument is discarded. The "8" of a treble
-    clef is removed for instruments that do not use it. On an old scan (Breitkopf), the
+    clef is removed for instruments that do not use it. On an old scan, the
     cello's bass clef was read as treble and the 1st violin's as "treble 8": the whole staff
     was wrong by an octave (or more)."""
     from ..model import Clef
@@ -1851,10 +2296,9 @@ def _clef_key_of(part, spec):
 def _dict_clef(spec) -> str:
     """Usual clef of the part's instrument from the dictionary ("": unknown)."""
     ins = getattr(spec, "instrument", "") or ""
-    if not ins or _os_env("PS_NODICTCLEF"):
+    if not ins:
         return ""
-    if ins in MULTI_STAFF and is_grand_staff_extra(getattr(spec, "name", "") or "") \
-            and not _os_env("PS_NOLOWERSTAFFCLEF"):
+    if ins in MULTI_STAFF and is_grand_staff_extra(getattr(spec, "name", "") or ""):
         # lower staff of a keyboard (left hand, pedals) or of a harp: bass clef. The dictionary's clef
         # (treble) is that of the upper staff; with the clef carried from a treble passage at the end of the
         # previous page, it outvoted the bass clef read at the start of the line (organ left hand an octave
@@ -1887,7 +2331,7 @@ def _label_hist_key(label):
 
 
 def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vis, skip=(), order=None,
-                       groups=None, raw=None, seen=None):
+                       groups=None, raw=None, seen=None, lost=None):
     """Ordered assignment of the staves of a system to the parts of the full score (dynamic
     programming): the k-th visible staff goes to a part of increasing rank, the skipped parts
     are hidden on this system. Each staff/part pair is scored from the name read in front of
@@ -1895,14 +2339,14 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
     previous system. Returns (plan, uncertain): plan {idx: (targets, anchored)}; uncertain:
     staves for which another part would be almost as likely. skip: staves of a new instrument
     (outside the alignment); order: order of the parts in the full score (instruments that
-    appeared along the way are at their place)."""
+    appeared along the way are at their place); lost: staves numbered from 1 whose name was not read
+    (dictionaries.unread_name_runs)."""
     from ..layout import staff_targets, _spec_instruments
     from .. import dictionaries as dic
     idxs = [idx for idx in sys_ if res_by_idx.get(idx) is not None and idx not in skip]
     N, M = len(idxs), n_specs0
     if N == 0 or M == 0 or N > 2 * M:
         return None, []
-    use_div = not _os_env("PS_NODIVISI")
     order = list(order) if order is not None and len(order) == M else list(range(M))
     pos_of = {j: p for p, j in enumerate(order)}
     sins = _spec_instruments(specs[:M])
@@ -1930,87 +2374,101 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
     for a_, b_ in zip(sys_, sys_[1:]):
         la, lb = (raw or labels).get(a_, "") or "", labels.get(b_, "") or ""
         if re.fullmatch(r"\s*[1-4I]\s*(?:re|er|e|ère|nd|nde|°)?\.?\s*", la, flags=re.I) and lb \
-                and dic.match_instrument(lb, sins)[0] is not None:
+                and a_ not in (lost or {}) \
+                and dic.match_instrument(lb, sins)[0] is not None \
+                and not ((labels.get(a_) or la) != la and dic.match_instrument(labels[a_], sins)[0] is not None
+                         and dic.match_instrument(labels[a_], sins)[0] == dic.match_instrument(lb, sins)[0]
+                         and dic.match_instrument(lb, sins)[2][:1] > dic.match_instrument(labels[a_], sins)[2][:1]):
+            # (not "I" completed as "Viol. I" over "Viol. II")
             labels[a_] = la.strip() + " " + lb
             first_of[a_], first_of[b_] = True, False
     # last staves of the system without a name, as many as the string parts ending the full score (Violon 1,
     # Violon 2, Alto, Violoncelle, Contrebasse): these are them; a read clef that does not suit them cancels
     # the rule
-    if not _os_env("PS_NOSTRINGS") and not _os_env("PS_NOSTRINGTAIL"):
-        tail = []
-        for idx in reversed(sys_):
-            if labels.get(idx) or res_by_idx.get(idx) is None:
-                break
-            tail.insert(0, idx)
-        strings = []
-        for j in reversed([order[p] for p in range(M)]):
-            sp = specs[j]
-            if is_extra_staff(sp.name):
-                continue
-            if (sp.instrument or "") not in ("Violin", "Viola", "Cello", "Double Bass"):
-                break
-            strings.insert(0, sp)
-        trimmed = False
-        if not _os_env("PS_NOSTRINGPART") and len(strings) >= 3:
-            if len(tail) > len(strings):
-                # system without any name ("Fl." misread above the flute): the last staves are the strings
-                tail = tail[-len(strings):]
-            elif 2 <= len(tail) < len(strings) and len(tail) < len(sys_):
-                # named violins ("Vⁿˢ"), viola, cello and double bass without a name (some 19th-century
-                # editions): the strings following the instrument named above
-                before = sys_[len(sys_) - len(tail) - 1]
-                ins_b = dic.match_instrument(labels.get(before, "") or "", sins)[0]
-                nb = ins_b.get("name") if ins_b else ""
-                ks = [k for k, sp in enumerate(strings) if (sp.instrument or "") == nb]
-                if ks and len(strings) - 1 - ks[-1] == len(tail):
-                    strings = strings[ks[-1] + 1:]
-                    trimmed = True
-        if len(tail) >= (2 if trimmed else 3) and len(tail) == len(strings):
-            bad = 0
+    tail = []
+    for idx in reversed(sys_):
+        if labels.get(idx) or res_by_idx.get(idx) is None:
+            break
+        tail.insert(0, idx)
+    strings = []
+    for j in reversed([order[p] for p in range(M)]):
+        sp = specs[j]
+        if is_extra_staff(sp.name):
+            continue
+        if (sp.instrument or "") not in ("Violin", "Viola", "Cello", "Double Bass") \
+                and not (sp.instrument == "Basso Continuo" and not strings):   # (the bass line under the strings)
+            break
+        strings.insert(0, sp)
+    trimmed = False
+    if len(strings) >= 3:
+        if len(tail) > len(strings):
+            # system without any name ("Fl." misread above the flute): the last staves are the strings
+            tail = tail[-len(strings):]
+        elif 2 <= len(tail) < len(strings) and len(tail) < len(sys_):
+            # named violins ("Vⁿˢ"), viola, cello and double bass without a name (some 19th-century
+            # editions): the strings following the instrument named above
+            before = sys_[len(sys_) - len(tail) - 1]
+            ins_b = dic.match_instrument(labels.get(before, "") or "", sins)[0]
+            nb = ins_b.get("name") if ins_b else ""
+            ks = [k for k, sp in enumerate(strings) if (sp.instrument or "") == nb]
+            if ks and len(strings) - 1 - ks[-1] == len(tail):
+                strings = strings[ks[-1] + 1:]
+                trimmed = True
+    if len(tail) >= (2 if trimmed else 3) and len(tail) == len(strings):
+        bad = 0
+        for idx, sp in zip(tail, strings):
+            c_ = getattr(res_by_idx.get(idx), "clef", None)
+            sg = (c_.sign or "")[:1] if c_ is not None and c_.sign else ""
+            if sg and sg in IMPOSSIBLE_CLEFS.get(sp.instrument, set()):
+                bad += 1
+        # a single misread clef (C read as F) while the previous system showed the same strings, in the
+        # same order: the rule holds
+        same_prev = prev_vis is not None and len(prev_vis) in (len(tail), len(sys_)) and \
+                [specs[j].full_name() for j in prev_vis if j < len(specs)][-len(tail):] == [sp.full_name() for sp in strings]
+        # (strings announced by the violins named just above: a misread clef is not enough to rule them
+        # out)
+        # (as many staves as instruments, none of them named: each staff has its own)
+        whole = not any(labels.values()) and len(sys_) == sum(1 for sp in specs[:M] if not is_extra_staff(sp.name))
+        ok = bad == 0 or (bad == 1 and (same_prev or trimmed or whole))
+        if ok and not trimmed and not any(labels.values()) and not whole and not same_prev and any(
+                sp.instrument == "Viola" and getattr(getattr(res_by_idx.get(i_), "clef", None), "sign", None) == "G"
+                for i_, sp in zip(tail, strings)):
+            # fewer staves than instruments and a treble clef in the place of the violas: a string staff may be the
+            # absent one, the clefs of all the staves decide
+            ok = False
+        if ok:
             for idx, sp in zip(tail, strings):
-                c_ = getattr(res_by_idx.get(idx), "clef", None)
-                sg = (c_.sign or "")[:1] if c_ is not None and c_.sign else ""
-                if sg and sg in IMPOSSIBLE_CLEFS.get(sp.instrument, set()):
-                    bad += 1
-            # a single misread clef (C read as F) while the previous system showed the same strings, in the
-            # same order: the rule holds
-            same_prev = prev_vis is not None and len(prev_vis) == len(tail) and \
-                [specs[j].full_name() for j in prev_vis if j < len(specs)] == [sp.full_name() for sp in strings]
-            # (strings announced by the violins named just above: a misread clef is not enough to rule them
-            # out)
-            ok = bad == 0 or (bad == 1 and (same_prev or trimmed) and not _os_env("PS_NOSTRINGPREV"))
-            if ok:
-                for idx, sp in zip(tail, strings):
-                    labels[idx] = sp.full_name()
+                labels[idx] = sp.full_name()
     # "Vons" on two consecutive staves (name without a number, centred or repeated) and two numbered parts of
     # the instrument (Violon 1, Violon 2): one part per staff
-    if not _os_env("PS_NOSPLITNAME"):
-        def _same(a, b):
-            # same name once the OCR is corrected ("Vns." / "vils." / "Vns. 14")
-            if a == b:
-                return True
-            if not a or not b:
-                return False
-            pa, pb = dic._parse_label(dic._ocr_fix(a)), dic._parse_label(dic._ocr_fix(b))
-            return bool(pa[0]) and pa[0].lower() == pb[0].lower() and not pa[2] and not pb[2]
-        k_ = 0
-        while k_ < len(sys_):
-            lab = labels.get(sys_[k_], "") or ""
-            e_ = k_
-            while e_ + 1 < len(sys_) and _same(labels.get(sys_[e_ + 1], "") or "", lab):
-                e_ += 1
-            n_ = e_ - k_ + 1
-            if n_ >= 2 and lab and not re.search(r"\d", dic._ocr_fix(lab)) and not dic.is_divisi(lab):
-                ins_ = dic.match_instrument(lab, sins)[0]
-                if ins_ is not None:
-                    nums_ = sorted({int(sp.number) for sp in specs[:M]
-                                    if (sp.instrument or dic.name_id(sp.name)) == ins_["name"] and (sp.number or "").isdigit()
-                                    and not is_extra_staff(sp.name)})
-                    if len(nums_) == n_:
-                        for i_, nb in enumerate(nums_):
-                            labels[sys_[k_ + i_]] = f"{lab} {nb}"
-                            first_of[sys_[k_ + i_]] = True
-            k_ = e_ + 1
+    def _same(a, b):
+        # same name once the OCR is corrected ("Vns." / "vils." / "Vns. 14")
+        if a == b:
+            return True
+        if not a or not b:
+            return False
+        pa, pb = dic._parse_label(dic._ocr_fix(a)), dic._parse_label(dic._ocr_fix(b))
+        return bool(pa[0]) and pa[0].lower() == pb[0].lower() and not pa[2] and not pb[2]
+    k_ = 0
+    while k_ < len(sys_):
+        lab = labels.get(sys_[k_], "") or ""
+        e_ = k_
+        while e_ + 1 < len(sys_) and _same(labels.get(sys_[e_ + 1], "") or "", lab):
+            e_ += 1
+        n_ = e_ - k_ + 1
+        # ("Viol. II." twice: the second violins divided, not violin 1 then violin 2)
+        if n_ >= 2 and lab and not re.search(r"\d", dic._ocr_fix(lab)) and not dic.is_divisi(lab) \
+                    and not dic._parse_label(dic._ocr_fix(lab))[2]:
+            ins_ = dic.match_instrument(lab, sins)[0]
+            if ins_ is not None:
+                nums_ = sorted({int(sp.number) for sp in specs[:M]
+                                if (sp.instrument or dic.name_id(sp.name)) == ins_["name"] and (sp.number or "").isdigit()
+                                and not is_extra_staff(sp.name)})
+                if len(nums_) == n_:
+                    for i_, nb in enumerate(nums_):
+                        labels[sys_[k_ + i_]] = f"{lab} {nb}"
+                        first_of[sys_[k_ + i_]] = True
+        k_ = e_ + 1
     # parts continuing the instrument of the previous part (divisi staves, 2nd staff of the harp): a written
     # name rather designates the first
     ins_of = [specs[j].instrument or specs[j].name for j in order]
@@ -2027,19 +2485,23 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
     exp = [_clef_key_of(parts[j], specs[j]) if j < len(parts) else (None, None) for j in order]
     multi = [(specs[j].instrument or "") in MULTI_STAFF for j in order]
     never = [IMPOSSIBLE_CLEFS.get(specs[j].instrument or "", set()) for j in order]
-    if _os_env("PS_NOCLEFNEVER"):
-        never = [set() for _ in order]
     full_sys = N >= sum(1 for j in range(M) if not is_extra_staff(specs[j].name))
     # keyboard joined by a brace (2 or 3 staves) in a system that hides other instruments (choir with
     # organ, voice and piano): the staves of the brace are the keyboard's, in order; the clef alone took
     # them for the alto and the bass (organ separated by an empty tenor staff)
     kb_rank: dict = {}
-    if not _os_env("PS_NOKBBRACE"):
-        for g in groups or []:
-            a_, b_, sign_ = g[0], g[1], g[2]
-            if sign_ == "brace" and 0 <= a_ < b_ < len(sys_) and 2 <= b_ - a_ + 1 <= 3:
-                for r_, i_ in enumerate(sys_[a_:b_ + 1]):
-                    kb_rank[i_] = r_
+    for g in groups or []:
+        a_, b_, sign_ = g[0], g[1], g[2]
+        if sign_ == "brace" and 0 <= a_ < b_ < len(sys_) and 2 <= b_ - a_ + 1 <= 3:
+            for r_, i_ in enumerate(sys_[a_:b_ + 1]):
+                kb_rank[i_] = r_
+    # name centred on a brace that was not seen: the only two staves in a row without a name, treble then bass
+    if not kb_rank and labels and 2 * len(labels) > len(sys_):
+        un = [k_ for k_, i_ in enumerate(sys_) if not labels.get(i_) and i_ not in (lost or {})]
+        for a_, b_ in zip(un, un[1:]):
+            cl_ = [getattr(getattr(res_by_idx.get(sys_[k_]), "clef", None), "sign", None) for k_ in (a_, b_)]
+            if b_ == a_ + 1 and cl_ == ["G", "F"] and a_ - 1 not in un and b_ + 1 not in un:
+                kb_rank.update({sys_[a_]: 0, sys_[b_]: 1})
     from ..layout import is_grand_staff_extra as _gse
     kb_part = [(0 if multi[p] and not is_extra_staff(specs[order[p]].name) else
                 (extra_staff_root(specs[order[p]].name)[1] - 1 if _gse(specs[order[p]].name) else None))
@@ -2048,6 +2510,44 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
     pv = [pos_of[j] for j in (prev_vis or []) if j in pos_of]
     same_n = prev_vis is not None and len(pv) == N
     prev_set = set(pv)
+    _vfam = {i["name"] for i in dic.load().get("instruments", []) if i.get("family") == "voices"}
+    is_voice = [(specs[order[j]].instrument or dic.name_id(specs[order[j]].name)) in _vfam for j in range(M)]
+
+    # (parts already printed on a system)
+    has_sung = [j < len(parts) and any(getattr(m, "bbox", None) is not None for m in parts[j].measures) for j in order]
+
+    def _n_notes(r_):
+        return sum(1 for _x, ev in (getattr(r_, "events", None) or []) if getattr(ev, "notes", None))
+    # lyrics read on this system: a busy staff without lyrics is an instrument ("Vln I" unread, taken for the
+    # mezzo-soprano)
+    sys_sung = any(_n_lyrics(res_by_idx[i_]) >= 2 for i_ in idxs)
+    # parts named on the neighbouring staves (score order positions): an unnamed staff just above "Vln II" is
+    # rather the part just before it (Violin 1) than a voice
+    near_tg = {}
+    for i_ in idxs:
+        lb_ = labels.get(i_, "") or ""
+        if lb_:
+            near_tg[i_] = {pos_of[t[0]] for t in staff_targets(lb_, specs[:M])
+                           if t[0] in pos_of and not is_extra_staff(specs[t[0]].name)}
+    _main = [p_ for p_ in range(M) if not is_extra_staff(specs[order[p_]].name)]
+    prev_main = {b_: a_ for a_, b_ in zip(_main, _main[1:])}
+    next_main = {a_: b_ for a_, b_ in zip(_main, _main[1:])}
+    _common = [x in dic.COMMON_INSTRUMENTS and not is_extra_staff(specs[order[p_]].name) for p_, x in enumerate(ins_of)]
+    for p_ in range(M):   # (a staff without a name under the flutes: the oboe rather than "Flute 3")
+        if dic.family_of(ins_of[p_]) == "woodwinds" and ins_of[p_] in ins_of[:p_]:
+            _common[p_] = False
+    # above the oboes: the flutes as well as the piccolo, rarer, that the list has between them
+    prev_common = {b_: max((a_ for a_ in _main if a_ < b_ and _common[a_]), default=None) for b_ in _main}
+    # strings at the foot of the system: from the first staff named so, all the names below being strings (a staff without
+    # a name among them is one of them). str_top: rank of that staff
+    ins_fam = [dic.family_of(x) for x in ins_of]
+    str_top = None
+    for k_ in range(len(sys_) - 1, -1, -1):
+        e_ = dic.match_instrument(labels[sys_[k_]])[0] if labels.get(sys_[k_]) else None
+        if e_ is not None:
+            if e_["name"] not in ("Violin", "Viola", "Cello", "Double Bass"):
+                break
+            str_top = k_
     opts = []   # per staff: [(lo, hi, targets, score, anchored)]
     for s, idx in enumerate(idxs):
         r = res_by_idx[idx]
@@ -2055,7 +2555,7 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
         divlab = dic.is_divisi(lab)
         orig_lab = first_of.get(idx, labels0.get(idx, "") == lab and bool(lab))
         tg = staff_targets(lab, specs[:M]) if lab else []
-        if tg and not divlab and not _os_env("PS_DIVTARGET"):
+        if tg and not divlab:
             # name without "div." ("Violoncelle"): the part itself, not its divisi staff ("Violoncelle div.
             # 2", created by a misread system) — otherwise the whole rest of the instrument went into the
             # divisi part
@@ -2066,16 +2566,21 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
         extra_of_tg = {pos_of[j] for j in range(M) if j in pos_of and is_extra_staff(specs[j].name)
                        and extra_staff_root(specs[j].name)[0] in _roots}
         fam = set()
-        named = False
+        named = numbered = False
         if lab:
-            ins, _, _ = dic.match_instrument(lab, sins)
+            ins, _, nb_ = dic.match_instrument(lab, sins)
             if ins is not None:
                 named = True
+                numbered = divlab and bool(nb_) and bool(tg_set)   # "1. Viol. geth.": the first violins only
                 fam = {pos_of[j] for j in range(M) if (specs[j].instrument or dic.name_id(specs[j].name)) == ins["name"]}
             elif tg:
                 named = True
         rclef = getattr(r, "clef", None)
         csign = rclef.sign if rclef is not None else None
+        lost_ = (lost or {}).get(idx)
+        if csign is None and lost_ and lost_[1]:   # (clef not read: that of the other staves of the group)
+            csign = next((c_.sign for i_ in idxs if (lost.get(i_) or (None,))[0] == lost_[0]
+                          for c_ in [getattr(res_by_idx[i_], "clef", None)] if c_ is not None and c_.sign), None)
         hist = None
         if seen and lab:
             key = _label_hist_key(lab)
@@ -2085,9 +2590,34 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
                 hist = pos_of.get(hj)
         rkey = getattr(r, "key", None)
         nl = getattr(r.staff, "n_lines", 5) or 5
+        n_lyr = _n_lyrics(r)
+        sung = n_lyr >= 2 and not (named and ins is not None and ins["name"] not in _vfam and dic.exact_name(lab, ins))
+        unsung = sys_sung and n_lyr == 0 and _n_notes(r) >= 8
+        nxt_tg = near_tg.get(idxs[s + 1], set()) if not lab and s + 1 < len(idxs) else set()
+        prv_tg = near_tg.get(idxs[s - 1], set()) if not lab and s > 0 else set()
+        among = str_top is not None and sys_.index(idx) > str_top and not lab
+        near_ok = {prev_main.get(t_) for t_ in nxt_tg} | {next_main.get(t_) for t_ in prv_tg} \
+            | {prev_common.get(t_) for t_ in nxt_tg}
         o = []
         for j in range(M):
             sc = 0.0
+            if sung:
+                # staff with lyrics: a singer, not an instrument ("Meu." taken for the cornet)
+                sc += 1.0 if is_voice[j] else 0.0 if placeholder[j] else -5.0   # ("Staff 6", without a name: perhaps)
+            elif unsung and is_voice[j]:
+                sc -= 3.0
+            elif not lab and is_voice[j] and not has_sung[j]:
+                sc -= 4.0   # singer of a later page (list made from all pages), without a name nor lyrics here
+            if lost_ and lost_[0] != idx and cont[j] and is_extra_staff(specs[order[j]].name):
+                sc += 8.0
+            if not lab and _common[j]:
+                sc += 0.6   # (the flutes rather than the piccolo)
+            if lost_ and lost_[0] == idx and ins_of[j] in lost_[1]:
+                sc -= 8.0   # numbers starting again at 1: neither the instrument above nor the one below
+            if among and ins_fam[j] and ins_fam[j] != "strings":
+                sc -= 8.0   # no bassoon under the violins of a full score
+            if j in near_ok:
+                sc += 1.0   # the part next to the one named on the neighbouring staff
             if hist is not None and j == hist:
                 sc += 6.0   # same name assigned to this part on the previous systems
             if named:
@@ -2095,14 +2625,14 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
                     sc += 1.0   # instrument still without a name ("Staff 6"): named by this page
                 else:
                     # "C.B. Div.": one of the staves of the section, not necessarily the first
-                    exact = j in tg_set and not (divlab and len(fam) > 1)
+                    exact = j in tg_set and not (divlab and len(fam) > 1 and not numbered)
                     # extra staff of the named part ("Harp II" repeated in front of the 2nd staff of harp 2)
                     of_target = j in extra_of_tg
-                    sc += 8.0 if exact else (7.0 if of_target else (4.0 if (j in fam or j in tg_set) else -6.0))
+                    sc += 8.0 if exact else (7.0 if of_target else (
+                        (0.0 if numbered else 4.0) if (j in fam or j in tg_set) else -6.0))
                 if j in fam and not cont[j] and orig_lab and not dic.is_divisi(lab):
                     sc += 1.5
-                if tg_set and j not in tg_set and not divlab and " div. " in specs[order[j]].name \
-                        and not _os_env("PS_DIVTARGET"):
+                if tg_set and j not in tg_set and not divlab and " div. " in specs[order[j]].name:
                     # "Violoncelle": the part itself rather than its divisi staff
                     sc -= 4.0
             elif dic.is_divisi(lab) and cont[j]:
@@ -2133,12 +2663,12 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
                 sc += 0.5
             if has_kb and idx in kb_rank and not named:
                 sc += 3.0 if kb_part[j] == kb_rank[idx] else (-1.5 if kb_part[j] is None else 0.0)
-            if has_kb and not named and not _os_env("PS_NOTIEFIRST"):
+            if has_kb and not named:
                 # exact tie between parts of the same clef (soprano or tenor for a lone treble staff above the
                 # organ): the first one in the score
                 sc -= 0.01 * j
             o.append((j, j, [(order[j], "direct", 0)], sc, named and j in tg_set))
-            if use_div and s > 0 and not extra_next[j]:
+            if s > 0 and not extra_next[j]:
                 # (an extra staff already exists under this part: that is the one taken); extra staff of the
                 # part of the staff above (divided section, "Velles Div." over 2 or 3 staves): same part, no
                 # advance in the order
@@ -2150,6 +2680,8 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
                                                     (1.0 if j in fam else -6.0))
                 elif dic.is_divisi(lab):
                     dsc += 4.0
+                elif lost_ and lost_[0] != idx:
+                    dsc += 8.0   # "4." under "1.2.": same instrument as above
                 if csign and ec:
                     if (csign == "percussion") != (ec == "percussion"):
                         dsc -= 4.0
@@ -2165,14 +2697,16 @@ def _plan_by_alignment(sys_, labels, specs, res_by_idx, n_specs0, parts, prev_vi
                     dsc -= 3.0   # percussion: no divisi
                 if (specs[order[j]].instrument or "") not in DIVISI_SECTIONS:
                     dsc -= 4.0   # winds: two staves = two sections, not a divisi
-                if full_sys and not dic.is_divisi(lab) and not _os_env("PS_NOFULLSYS"):
+                if full_sys and not dic.is_divisi(lab):
                     # as many staves as instruments (complete system): each staff has its instrument, an extra
                     # staff of a section would force skipping one
                     dsc -= 3.0
                 o.append((j, j, [], dsc, ("div", order[j])))
         if len(tg) > 1 and len(tg_set) == len(tg):
             lo, hi = min(tg_set), max(tg_set)
-            o.append((lo, hi, tg, 8.0 + 1.0 * (len(tg) - 1), True))
+            # (as good as the best of them alone: "Fl. I. II." is both flutes, also when the clef and the key are read)
+            alone = max((x[3] for x in o if x[0] == x[1] and x[0] in tg_set and not isinstance(x[4], tuple)), default=8.0)
+            o.append((lo, hi, tg, max(8.0, alone) + 1.0 * (len(tg) - 1), True))
         opts.append(o)
 
     def isdiv(op):
@@ -2399,19 +2933,21 @@ def _ts_from_quarters(q, hint=None):
     return (int(q * 2), 8)
 
 
-def _share_time_signatures(parts: list[Part], raw: bool = False) -> None:
+def _share_time_signatures(parts: list[Part], raw: bool = False, pages=(), before=None) -> None:
     """Full score: a time signature read on most staves applies to all. raw (before the rhythmic
     corrections): the readings of the same column vote together ("2/8" read on one staff
     confirms "12/8" read on another) with the duration of the following measures (a time
     signature read on few staves is kept if the measures confirm it); and a time signature
     change that no staff read is deduced from the measure durations when, after a system
     start or a double barline, almost all measures of all staves have the same other
-    duration."""
+    duration. pages: those of the measures; a time signature seen on the whole system (column_time) is taken as it is.
+    before: time signature in force before the first measure, when it is known."""
+    from .column_time import printed
     if len(parts) < 2:
         return
-    raw = raw and not _os_env("PS_NOTSVOTE")
     n = max(len(p.measures) for p in parts)
-    cur: dict = {}
+    cur: dict = {id(p): before for p in parts} if before else {}
+    first = -1 if before else 0   # measure whose time signature is taken whatever the number of staves
     cols = sorted({mi for p in parts for mi, m in enumerate(p.measures) if m.time})
 
     def next_col(mi):
@@ -2420,14 +2956,20 @@ def _share_time_signatures(parts: list[Part], raw: bool = False) -> None:
         ts = [p.measures[mi].time for p in parts if mi < len(p.measures) and p.measures[mi].time]
         if not ts:
             continue
+        if (4, 4) in ts and (2, 2) in ts:
+            # "C" and "¢" (same sign, the stroke seen or not on a scan): one reading, the majority one
+            # (a "C" on a scan often seems crossed by a stem or a smudge: "¢" only when clearly in the majority)
+            maj = (2, 2) if ts.count((2, 2)) >= 1.5 * ts.count((4, 4)) else (4, 4)
+            ts = [maj if t in ((4, 4), (2, 2)) else t for t in ts]
         best = max(set(ts), key=ts.count)
         # staves printed in this system only: the instruments left out of it (rests added) do not vote
         n_vote = len(parts)
-        if not _os_env("PS_NOTSPRESENT"):
-            n_vote = sum(1 for p in parts if mi < len(p.measures) and p.measures[mi].bbox is not None) or len(parts)
-        enough = ts.count(best) >= max(2, 0.4 * n_vote) or mi == 0
+        n_vote = sum(1 for p in parts if mi < len(p.measures) and p.measures[mi].bbox is not None) or len(parts)
+        enough = ts.count(best) >= max(2, 0.4 * n_vote) or mi == first
         prev = max(set(cur.values()), key=list(cur.values()).count) if cur else None
-        if raw and mi > 0 and prev is not None:
+        sure = printed(parts, pages, mi)
+        enough = enough or sure
+        if raw and not sure and mi != first and prev is not None:
             end = min(next_col(mi), mi + 12)
 
             def support(c):
@@ -2450,9 +2992,9 @@ def _share_time_signatures(parts: list[Part], raw: bool = False) -> None:
                 best, enough = chosen, True
             elif not enough or (best != prev and _column_fit(parts, mi, end, _ts_quarters(best))[0]
                                 < _column_fit(parts, mi, end, _ts_quarters(prev))[0]
-                                and ts.count(best) < 0.75 * len(parts)):
+                                and ts.count(best) < 0.75 * n_vote):
                 best, enough = prev, False
-        if raw and (mi == 0 or prev is None) and len(set(ts)) > 1:
+        if raw and not sure and (mi == first or prev is None) and len(set(ts)) > 1:
             # first time signature: a digit misread on most staves ("2/4" read as "9/4" in an old font);
             # another reading that the measure duration clearly confirms wins
             end = min(next_col(mi), mi + 12)
@@ -2466,7 +3008,7 @@ def _share_time_signatures(parts: list[Part], raw: bool = False) -> None:
                 if _ts_better(parts, mi, end, c, best, strict=True):
                     best, enough = c, True
                     break
-        if not enough and mi > 0:
+        if not enough and mi != first:
             for p in parts:
                 if mi < len(p.measures) and p.measures[mi].time and p.measures[mi].time != cur.get(id(p)):
                     p.measures[mi].time = None  # isolated time signature: reading error
@@ -2484,7 +3026,7 @@ def _infer_missed_time_changes(parts: list[Part]) -> int:
     barline, the following measures (up to the next time signature, at most 12 columns)
     almost all have, in all staves, the same duration different from the time signature in
     force: this time signature is deduced. Returns the number of additions."""
-    if _os_env("PS_NOTSINFER") or len(parts) < 2:
+    if len(parts) < 2:
         return 0
     from collections import Counter
     ref = parts[0]
@@ -2627,6 +3169,15 @@ def _stabilise_keys(parts: list[Part], together: bool = False) -> None:
             if cur is None:
                 first = [x for v in votes[:3] for x in v] or allv
                 k = mode(first)
+                v0 = votes[i]
+                end0 = sys_idx[1] if len(sys_idx) > 1 else len(ref.measures)
+                if v0 and k is not None and \
+                        max(v0.count(x) for x in v0) >= 0.7 * len(v0) and mode(v0) != k and \
+                        any(parts[g].measures[j].key == k for g in grp for j in range(mi + 1, end0)
+                            if j < len(parts[g].measures)):
+                    # key signature read on the first system, then a change to the key of the next systems read in
+                    # the middle of this one: the start keeps the key read there
+                    k = mode(v0)
             else:
                 k = mode(votes[i], prefer=cur)
                 if k is None:
@@ -2670,6 +3221,11 @@ def _place_directions(m: Measure, dirs, evs, d: float) -> None:
                 right = [e for ex, e in seq if ex >= x - tol]
                 if right:
                     target = right[0]
+                elif dr.kind == "wedge" and dr.value != "stop":
+                    # hairpin starting under the last note (whole note held, the hairpin begins a little after
+                    # its head): it starts on that note. Placed after it, it started at the end of the measure,
+                    # where its end also is: no length, not drawn
+                    target = seq[-1][1]
                 else:
                     target, after = seq[-1][1], True
         if target is not None:
@@ -2785,16 +3341,16 @@ def _staff_measures(score: Score, part: Part, st_state: dict, r: StaffResult, pr
                 c = cl
         return c
 
+    syn = getattr(r, "_synthetic", False)   # system not re-read: its measures as they were
     bars = [(x, t) for x, t in r.barlines if x > staff.x0 + 1.5 * d and x > r.header_end - 0.3 * d]
     start = max(r.header_end, staff.x0)
-    if not os.environ.get("PS_NOBARFIX"):
+    if not syn:
         bars = _fix_barlines(bars, r, start, staff, r.time or st_state.get("time"), d)
     lead_repeat = False
     if bars and bars[0][1] in ("repeat-start", "heavy-light") and bars[0][0] - start < 6 * d \
             and not any(start - 0.5 * d <= x < bars[0][0] for x, _ in r.events) \
             and not any(start - 0.5 * d <= x < bars[0][0] for x, _ in
-                        list(r.time_changes) + list(getattr(r, "key_changes", []))) \
-            and not _os_env("PS_NOLEADREPEAT"):
+                        list(r.time_changes) + list(getattr(r, "key_changes", []))):
         # start repeat (or section barline) just after the clef and key of the system: it opens the first
         # measure, it does not close an empty one (before: empty measure reported as wrong at each start of a
         # repeated section)
@@ -2805,13 +3361,14 @@ def _staff_measures(score: Score, part: Part, st_state: dict, r: StaffResult, pr
     types = [t for _, t in bars] + ["regular"]
     measures = []
     prev = st_state["clef"]
+    shown_ = prev
     xm = (staff.x0 + staff.x1) / 2
     for i in range(len(bounds) - 1):
         a, b = bounds[i], bounds[i + 1]
         evs = [(x, e) for x, e in r.events if a <= x < b]
         if i == len(bounds) - 2 and not evs and bars:
             break  # nothing after the last barline
-        if i == len(bounds) - 2 and bars and not _os_env("PS_NOCOURTESY"):
+        if i == len(bounds) - 2 and bars and not syn:
             # end of system: "courtesy" time or key signature after the last barline (double barline, then 9/8
             # announcing the next system) — not a measure
             cour = any(a - 0.5 * d <= tx < b for tx, _ in r.time_changes) or \
@@ -2844,12 +3401,16 @@ def _staff_measures(score: Score, part: Part, st_state: dict, r: StaffResult, pr
             m.repeat_start = True
         first_x = evs[0][0] if evs else b
         start_clef = clef_at(first_x, prev)
-        if start_clef is not None and start_clef != prev:
+        # (clef change after the last note of the previous measure, before the barline: "prev" already
+        # includes it, it is the clef shown at the end of the previous measure that counts)
+        ref_ = shown_
+        if start_clef is not None and (ref_ is None or (start_clef.sign, start_clef.line, start_clef.octave_change)
+                                       != (ref_.sign, ref_.line, ref_.octave_change)):
             m.clef = start_clef
         cur_ = m.clef or prev
         for x, e in evs:
             eff = clef_at(x, prev) or Clef()
-            if not os.environ.get("PS_NOMIDCLEF") and m.events and eff is not None and cur_ is not None \
+            if m.events and eff is not None and cur_ is not None \
                     and (eff.sign, eff.line, eff.octave_change) != (cur_.sign, cur_.line, cur_.octave_change):
                 # clef change in the middle of the measure: placed in front of this note
                 e.clef = eff
@@ -2933,11 +3494,12 @@ def _staff_measures(score: Score, part: Part, st_state: dict, r: StaffResult, pr
                 measures.append(extra)
             # the end barline belongs to the last measure of the rest
             measures[-1].barline_right, m.barline_right = m.barline_right, "regular"
+        shown_ = cur_ if evs else (m.clef or shown_)
         prev = clef_at(b, prev)
     st_state["clef"] = prev
     if not measures:
         return measures
-    if bars and not _os_env("PS_NOOPENEND"):
+    if bars:
         # no barline at the end of the staff: the measure continues on the next system
         last = measures[-1]
         if last.bbox is not None and last.bbox.x + last.bbox.w >= staff.x1 - 0.5 * d and \

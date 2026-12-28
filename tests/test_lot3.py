@@ -91,18 +91,17 @@ def test_homr_only_replaces_every_measure(monkeypatch):
 
 
 def test_grand_staff_split():
-    """Grand staff (piano): upper and lower symbols separated, mixed chords split."""
-    from partiscan.omr import homr_reader as HR
+    """Grand staff (piano): notes, chords, rests and clefs of each staff separated."""
+    from fractions import Fraction
+    from partiscan.omr.grand_staff import Seen, two_lines
     from partiscan.omr.homr.transformer.vocabulary import EncodedSymbol as S
     syms = [S("clef_G2", position="upper"), S("chord"), S("clef_F4", position="lower"),
             S("note_4", "C5", position="upper"), S("chord"), S("note_4", "C3", position="lower"),
             S("note_4", "D5", position="upper"), S("chord"), S("note_4", "F5", position="upper"),
-            S("rest_2", position="lower"), S("barline")]
-    up = HR._split_staff(syms, False)
-    lo = HR._split_staff(syms, True)
-    assert [(s.rhythm, s.pitch) for s in up if s.rhythm != "chord"] == [
-        ("clef_G2", "."), ("note_4", "C5"), ("note_4", "D5"), ("note_4", "F5"), ("barline", ".")]
-    assert [s.rhythm for s in up].count("chord") == 1  # D5 + F5: chord kept
-    assert [(s.rhythm, s.pitch, s.position) for s in lo if s.rhythm != "chord"] == [
-        ("clef_F4", ".", "upper"), ("note_4", "C3", "upper"), ("rest_2", ".", "upper"), ("barline", ".", ".")]
-    assert "chord" not in [s.rhythm for s in lo]
+            S("chord"), S("rest_4", position="lower"), S("barline")]
+    seen = Seen(expected=Fraction(2), joined=False, counts=(2, 1), places=None, space=16, rests=False)
+    up, lo, _marks = two_lines(syms, [seen])
+    heads = [[[f"{n.pitch.step}{n.pitch.octave}" for n in e.notes] for e in m[0].events if e.notes] for m in (up, lo)]
+    assert (up[0].clef.sign, lo[0].clef.sign) == ("G", "F")
+    assert [[sorted(c) for c in h] for h in heads] == [[["C5"], ["D5", "F5"]], [["C3"]]]
+    assert not any(e.is_rest for e in up[0].events)

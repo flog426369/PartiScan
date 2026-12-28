@@ -8,6 +8,9 @@ The transposition in force at a measure replaces Part.transpose_chromatic / tran
 is computed."""
 from __future__ import annotations
 
+import threading
+from contextlib import contextmanager
+
 from . import dictionaries as dic
 
 
@@ -58,7 +61,30 @@ def find_tone(part, tid: str) -> dict:
     return {"key": key, "octave": octv, "no_key": False}
 
 
+_CHANGES_MEMO = threading.local()   # (the reading applies its rules in its own thread)
+
+
+@contextmanager
+def changes_memo():
+    """Read-only passes over the whole score (checks): has_changes computed once per part instead of
+    once per measure."""
+    outer = getattr(_CHANGES_MEMO, "tab", None) is not None
+    if not outer:
+        _CHANGES_MEMO.tab = {}
+    try:
+        yield
+    finally:
+        if not outer:
+            _CHANGES_MEMO.tab = None
+
+
 def has_changes(part) -> bool:
+    memo = getattr(_CHANGES_MEMO, "tab", None)
+    if memo is not None:
+        r = memo.get(id(part))
+        if r is None:
+            r = memo[id(part)] = (part, any(getattr(m, "tone", "") for m in part.measures))
+        return r[1]
     return any(getattr(m, "tone", "") for m in part.measures)
 
 
@@ -86,13 +112,12 @@ def shift_at(part, mi: int) -> int:
 
 
 def no_key_at(part, mi: int) -> bool:
-    """The instrument is written without a key signature at this measure (natural horn…): always
-    (Part.no_key), or in the key of the instrument in force there."""
+    """The instrument is written without a key signature (natural horn…). The setting is global
+    for the instrument (Part.no_key, decided in December 2026); a project saved before, where some of
+    its keys were written without a key signature, has the whole instrument without one."""
     if getattr(part, "no_key", False):
         return True
-    if not getattr(part, "tones", None):
-        return False
-    return bool(tone_at(part, mi).get("no_key"))
+    return any(t.get("no_key") for t in (getattr(part, "tones", None) or []) if isinstance(t, dict))
 
 
 def _norm(k: int) -> int:
@@ -141,12 +166,14 @@ def _unpitched(part) -> bool:
 def concert_key_at(score, mi: int, skip=()) -> int | None:
     """Concert key signature at the measure, voted by the pitched parts written with a key
     signature (except those of skip)."""
+    return _vote([(p, score.attributes_at(p, mi)[1], shift_at(p, mi)) for p in score.parts
+                  if not (p in skip or mi >= len(p.measures) or _unpitched(p) or no_key_at(p, mi))])
+
+
+def _vote(rows) -> int | None:
+    """Concert key signature most often found. rows: [(part, its written key signature, shift_at)]."""
     from collections import Counter
-    votes = Counter()
-    for p in score.parts:
-        if p in skip or mi >= len(p.measures) or _unpitched(p) or no_key_at(p, mi):
-            continue
-        votes[_norm(score.attributes_at(p, mi)[1] - shift_at(p, mi))] += 1
+    votes = Counter(_norm(key - shift) for _p, key, shift in rows)
     return votes.most_common(1)[0][0] if votes else None
 
 
@@ -165,18 +192,96 @@ def ensure_tone(part, t: dict) -> str:
     return tid
 
 
+def piece_keys(score) -> dict | None:
+    """Full score: {measure: concert key signature} of the piece at its start and at each change, voted by all the
+    instruments. None when there are too few of them to tell."""
+    ps = [p for p in score.parts if p.measures and not _unpitched(p) and not no_key_at(p, 0)]
+    if getattr(score, "kind", "") != "score" or len(ps) < 3:
+        return None
+    force = {}   # id(part) → key signature in force at each measure
+    for p in ps:
+        key, row = 0, []
+        for m in p.measures:
+            key = key if m.key is None else m.key
+            row.append(key)
+        force[id(p)] = row
+    out: dict = {}
+    last = None
+    with changes_memo():
+        for k in sorted({0} | {k for p in score.parts for k, m in enumerate(p.measures) if m.key is not None}):
+            rows = [(p, force[id(p)][k], shift_at(p, k)) for p in ps if k < len(p.measures)]
+            c = NO_SIGNS if _no_signs(rows) else _vote(rows)
+            if c is not None and c != last:
+                out[k] = last = c
+    return out if 0 in out else None
+
+
+NO_SIGNS = "none"    # nobody has a key signature there, transposing instruments included
+
+
+def _no_signs(rows) -> bool:
+    """Passage written without any key signature, whatever the key of the instruments. rows: see _vote."""
+    from .layout import _flexible
+    told = [key for p, key, shift in rows if shift
+            and (not _flexible(p) or "clarinet" in (p.instrument or p.name or "").lower())]
+    return len(told) >= 2 and told.count(0) >= 0.8 * len(told) and \
+        sum(1 for _p, key, _s in rows if key == 0) >= 0.8 * len(rows)
+
+
+def follow_piece(score, part, keys: dict | None, m0: int = 0, m1: int | None = None, respell: bool = True) -> bool:
+    """Written key signatures of the part on the measures m0..m1 (all by default): those of the piece (piece_keys) for the
+    key the instrument is in at each place, whatever was written there before. The accidentals are never changed, only
+    the pitches follow. To call after any change of instrument, of key of an instrument, or of the staff given to it.
+    respell False: the caller gives the pitches again itself, once, after several changes."""
+    if not keys or not part.measures or _unpitched(part):
+        return False
+    from .model import respell_measures
+    n = len(part.measures)
+    m1 = n - 1 if m1 is None else min(m1, n - 1)
+    at = sorted(keys)
+
+    def piece(k):
+        return keys[max((a for a in at if a <= k), default=at[0])]
+    after = score.attributes_at(part, m1 + 1)[1] if m1 + 1 < n else None
+    for k in range(m0, m1 + 1):
+        m = part.measures[k]
+        c = piece(k)
+        m.key = (0 if c == NO_SIGNS else written_key(part, k, c)) \
+            if k in (0, m0) or k in keys or getattr(m, "tone", "") else None
+    if after is not None and part.measures[m1 + 1].key is None:
+        part.measures[m1 + 1].key = after    # the rest of the part keeps its own
+    for k in range(m0, min(m1 + 2, n)):
+        m = part.measures[k]
+        if k and m.key is not None and not getattr(m, "tone", "") and m.key == score.attributes_at(part, k - 1)[1]:
+            m.key = None
+    if respell:
+        respell_measures(score, part, range(m0, n))
+    return True
+
+
+def declare_changes(part) -> None:
+    """The keys of the changes placed on the measures are listed in the part (Part.tones): pages merged
+    into the score bring their measures, not the list."""
+    for m in part.measures:
+        if getattr(m, "tone", ""):
+            key, octv = parse_tone(m.tone)
+            ensure_tone(part, {"key": key, "octave": octv})
+
+
 def rewrite_keys(score, part, m0: int, m1: int, concerts: dict | None = None) -> None:
     """Written key signatures of the part on the measures m0..m1 recomputed for the key of the
     instrument in force there (concert key signature unchanged). concerts: {measure: concert key
     signature} known beforehand (otherwise voted by the other parts). The accidentals read
     before the notes are never changed: the pitches follow the new key signature."""
-    from .model import respell_measure
+    from .model import respell_measures
     n = len(part.measures)
     m1 = min(m1, n - 1)
     todo = [k for k in range(m0, m1 + 1) if k == m0 or part.measures[k].key is not None
             or getattr(part.measures[k], "tone", "")]
     if m1 + 1 < n:
         todo.append(m1 + 1)
+    # key signature changes of the piece that this part had missed (given in concerts)
+    todo = sorted(set(todo) | {k for k in (concerts or {}) if m0 <= k <= m1})
     for k in todo:
         c = (concerts or {}).get(k)
         if c is None:
@@ -190,8 +295,18 @@ def rewrite_keys(score, part, m0: int, m1: int, concerts: dict | None = None) ->
                 and part.measures[k].key == score.attributes_at(part, k - 1)[1] \
                 and not getattr(part.measures[k], "tone", ""):
             part.measures[k].key = None
-    for k in range(m0, n):
-        respell_measure(score, part, k)
+    respell_measures(score, part, range(m0, n))
+
+
+def key_from_tone(score, part, k: int) -> bool:
+    """The key signature written at the measure only follows the change of key of the instrument placed
+    there: the piece itself keeps its key signature."""
+    if not 0 < k < len(part.measures) or not getattr(part.measures[k], "tone", "") or part.measures[k].key is None:
+        return False
+    if no_key_at(part, k):
+        return True
+    return _norm(score.attributes_at(part, k)[1] - shift_at(part, k)) == \
+        _norm(score.attributes_at(part, k - 1)[1] - shift_at(part, k - 1))
 
 
 def fix_tone_keys(score) -> list[tuple[int, int]]:
@@ -268,13 +383,49 @@ def concert_map(score, part) -> dict:
     change of the part: read on the part itself, or voted by the other parts where it is written
     without a key signature."""
     out = {}
+    full = getattr(score, "kind", "") == "score"
+    others = set()
+    if full:
+        # measures where the other parts change key signature
+        for q in score.parts:
+            if q is not part and not _unpitched(q):
+                others.update(k for k, m in enumerate(q.measures) if k and m.key is not None)
     for k, m in enumerate(part.measures):
-        if not (k == 0 or m.key is not None or getattr(m, "tone", "")):
+        if not (k == 0 or m.key is not None or getattr(m, "tone", "") or k in others):
             continue
-        if no_key_at(part, k):
+        c = None
+        if no_key_at(part, k) or (getattr(score, "kind", "") == "score"):
+            # full score: the concert key voted by the other parts (the part's own key signature may be
+            # misread, or written for its former key: cornet in A with the key signature of B♭)
             c = concert_key_at(score, k, skip=(part,))
-        else:
+        if c is None and not no_key_at(part, k):
             c = _norm(score.attributes_at(part, k)[1] - shift_at(part, k))
         if c is not None:
             out[k] = c
     return out
+
+
+def keys_shown(part) -> list[str]:
+    """Keys of the instrument to show after its name ("Cor en Mi♭ / Sol"): the starting key then those of
+    the changes, in the order of the piece; a single key: the sounding key ("" if not worth showing)."""
+    from .dictionaries import sounding_key
+    first = sounding_key(part)
+    ms = getattr(part, "measures", None)
+    out = []
+    if ms is not None and has_changes(part):
+        out.append(start_tone(part)["key"])
+        for m in ms:
+            tid = getattr(m, "tone", "")
+            if tid:
+                k = parse_tone(tid)[0]
+                if k not in out:
+                    out.append(k)
+    elif ms is None and len(getattr(part, "tones", None) or []) > 1:
+        out = [first or (getattr(part, "instrument_key", "") or "C")]
+        for t in part.tones[1:]:
+            k = t.get("key", "C")
+            if k not in out:
+                out.append(k)
+    if len(out) > 1:
+        return out
+    return [first] if first else []

@@ -23,6 +23,7 @@ from ..model import BBox, Clef, Event, Note, Pitch
 from ..params import P
 from .classifier import active_classifier
 from .features import component_features
+from .rest_numbers import pixel_number
 from .staves import PageStaves, Staff
 
 ACCIDENTALS = {"sharp", "flat", "natural", "double_sharp", "double_flat"}
@@ -31,11 +32,9 @@ ACC_MUSICXML = {"sharp": "sharp", "flat": "flat", "natural": "natural",
 REST_TYPES = {"rest_quarter": "quarter", "rest_8th": "eighth", "rest_16th": "16th", "rest_32nd": "32nd"}
 BEAM_TYPES = {0: "quarter", 1: "eighth", 2: "16th", 3: "32nd", 4: "64th"}
 
-# nearest-neighbour distance threshold for accepting an isolated symbol
-ACCEPT_DIST = 8.5
 
 
-@dataclass
+@dataclass(eq=False)   # (compared by identity: two pieces of the same size are not the same one)
 class Comp:
     x: int
     y: int
@@ -110,6 +109,7 @@ class StaffResult:
     key_changes: list = field(default_factory=list)  # (x, fifths): key signature change after a barline
     simile_marks: list = field(default_factory=list)  # (x, 1 or 2): measure repeat sign ⁒
     tentative: list = field(default_factory=list)  # (x, Event): discarded possible readings (solver)
+    clef_end: float = 0.0   # right edge of the clef at the start of the staff (0: not seen)
 
 
 def _os_env(k):
@@ -146,6 +146,7 @@ class StaffReader:
         self.x_hi = min(removed.shape[1], int(staff.x1 + 2))
         self.R = removed[y_lo:y_hi, self.x_lo:self.x_hi].copy()
         self.B = binary[y_lo:y_hi, self.x_lo:self.x_hi]
+        self.page_ink = self.B   # (stays whole when the signs given to a neighbouring staff are erased from B)
         self.expected_key = expected_key
         self.clf = active_classifier()
         # low-resolution page: the grey image serves the fine decisions
@@ -196,9 +197,37 @@ class StaffReader:
                             p.dist = min(p.dist, P("symbol_accept") - 0.01)
                         c.label = "split"
                         extra.extend(parts)
-        comps = [c for c in comps if c.label != "split"] + extra
+        comps = self._joined_quarter_rests([c for c in comps if c.label != "split"] + extra)
         self.lab = lab
         self.comps = comps
+
+    def _joined_quarter_rests(self, comps: list[Comp]) -> list[Comp]:
+        """Quarter rest whose thin middle has gone in the scan: its two halves pass for digits, one above the other. They
+        are joined again when each looks like nothing known and the whole looks like a rest."""
+        d = self.d
+        tops, lows = [], []
+        for c in comps:
+            if c.dist < 5.0 or not 0.7 * d <= c.w <= 1.3 * d or c.label.startswith("clef"):
+                continue
+            pos = self.pos(c.cy, c.cx)
+            if 4.3 <= pos <= 5.6 and 1.2 * d <= c.h <= 2.4 * d:
+                tops.append(c)
+            elif 1.5 <= pos <= 2.8 and 0.8 * d <= c.h <= 1.6 * d:
+                lows.append(c)
+        for a in tops:
+            for b in lows:
+                if abs(a.cx - b.cx) > 0.4 * d or not -0.3 * d <= b.y - a.y1 <= 0.5 * d:
+                    continue
+                x0, x1, y0, y1 = min(a.x, b.x), max(a.x1, b.x1), min(a.y, b.y), max(a.y1, b.y1)
+                mask = np.zeros((y1 - y0, x1 - x0), np.uint8)
+                for c in (a, b):
+                    mask[c.y - y0:c.y1 - y0, c.x - x0:c.x1 - x0] |= c.mask
+                whole = Comp(x0, y0, x1 - x0, y1 - y0, mask)
+                self._classify([whole])
+                if whole.label == "rest_quarter" and whole.dist < P("symbol_accept"):
+                    comps = [c for c in comps if c is not a and c is not b] + [whole]
+                    break
+        return comps
 
     def _merge_fragments(self, lab, raw):
         """Re-joins the pieces of a symbol cut by the erasing of a staff line (flats, thin
@@ -383,7 +412,7 @@ class StaffReader:
             # slightly overflowing block (scan ink): centred between two lines (breve) or on a line (long),
             # edges within a third of a staff space of their lines
             mid = (hi + lo) / 2
-            if _os_env("PS_NOBLOCKLOOSE") or abs(hi - 2 * round(hi / 2)) > 0.65 or \
+            if abs(hi - 2 * round(hi / 2)) > 0.65 or \
                     abs(lo - 2 * round(lo / 2)) > 0.65 or \
                     abs(mid - (2 * round((mid - 1) / 2) + 1 if n == 2 else 2 * round(mid / 2))) > 0.35:
                 return 0
@@ -401,9 +430,11 @@ class StaffReader:
         """Thick horizontal bar of a multi-measure rest ("H bar"), centred on the 3rd line, with or
         without small vertical strokes at the ends."""
         d = self.d
+        mid = (top + bot) / 2
+        if self._is_thin_h_bar(c, mid):
+            return True
         if c.w < 2.5 * d or c.h > 3.2 * d or c.h < 0.3 * d:
             return False
-        mid = (top + bot) / 2
         if not (top + 0.8 * d <= c.cy <= bot - 0.8 * d):
             return False
         rows = c.mask.mean(axis=1)
@@ -412,6 +443,24 @@ class StaffReader:
             return False
         ys = np.nonzero(full)[0] + c.y
         return bool(abs(ys.mean() - mid) < 0.8 * d)
+
+    def _is_thin_h_bar(self, c: Comp, mid: float) -> bool:
+        """"H" bar whose horizontal stroke is thin, or short: two vertical strokes of two staff spaces, joined on the
+        3rd line, and nothing else."""
+        d = self.d
+        if not (1.6 * d <= c.w <= 14 * d and 1.6 * d <= c.h <= 2.5 * d and abs(c.cy - mid) <= 0.35 * d):
+            return False
+        m = c.mask > 0
+        e = max(2, int(round(0.55 * d)))   # (width of a vertical stroke, at most)
+        if min(m[:, :e].any(axis=1).mean(), m[:, -e:].any(axis=1).mean()) < 0.9:
+            return False
+        inner = m[:, e:-e]
+        full = np.nonzero(inner.mean(axis=1) >= 0.85)[0]
+        if len(full) < 0.15 * d or full[-1] - full[0] + 1 > 0.6 * d or abs(c.y + full.mean() - mid) > 0.35 * d:
+            return False
+        k = max(1, int(round(0.12 * d)))   # (rough edges of the stroke)
+        rest = np.delete(inner, slice(max(0, full[0] - k), full[-1] + 1 + k), axis=0)
+        return bool(rest.size and rest.mean() <= 0.05)
 
     def _split_middle(self, c: Comp):
         xg = self.gx(c.cx)
@@ -508,6 +557,77 @@ class StaffReader:
         xs = int(np.argmax(runs))
         return runs[xs] >= 1.5 * self.d and xs > 0.6 * (m.shape[1] - 1)
 
+    def _join_whole_halves(self, comps: list) -> list:
+        """Whole note whose thin top and bottom (light on a scan, or erased with a staff or ledger line)
+        are gone: two crescents side by side, of the same height, each too narrow for a head. They are
+        joined into one whole-note head (otherwise the measure is read as a rest)."""
+        d = self.d
+        # (a half beside the time signature can be read as a small digit: "ts_5" one space high, too
+        # small for a digit of the time signature, which is two spaces high)
+        cand = [c for c in comps if (c.label in ("head_whole", "head_breve")
+                                     or (c.label.startswith("ts_") and c.h <= 1.1 * d))
+                and c.w < 1.2 * d and 0.65 * d <= c.h <= 1.5 * d]
+        # chord of whole notes a third apart (one shape two spaces high, "8"), cut the same way: the
+        # right half is often read as a digit "3"
+        cand += [c for c in comps if c.label in ("whole_stack", "ts_3", "ts_8", "ts_0")
+                 and c.w < 1.2 * d and 1.6 * d <= c.h <= 3.2 * d]
+        if len(cand) < 2:
+            return comps
+        cand.sort(key=lambda c: c.x)
+        drop, add = set(), []
+        for i, a in enumerate(cand):
+            if id(a) in drop:
+                continue
+            for b in cand[i + 1:]:
+                if id(b) in drop:
+                    continue
+                gap = b.x - a.x1
+                if gap > 0.6 * d:
+                    break
+                if gap < -1 or abs(b.cy - a.cy) > 0.3 * d or abs(b.h - a.h) > 0.3 * d:
+                    continue
+                x0, y0 = a.x, min(a.y, b.y)
+                x1, y1 = max(a.x1, b.x1), max(a.y1, b.y1)
+                if not (1.2 * d <= x1 - x0 <= 2.6 * d):
+                    continue
+                m = np.zeros((y1 - y0, x1 - x0), np.uint8)
+                m[a.y - y0: a.y1 - y0, a.x - x0: a.x1 - x0] |= a.mask
+                m[b.y - y0: b.y1 - y0, b.x - x0: b.x1 - x0] |= b.mask
+                # the white of the head between them: the joined head is hollow in its middle (the two
+                # crescents can touch column to column when their inner edges are slanted: the hole is then
+                # inside the joined shape)
+                if gap < 1:
+                    hh_, ww_ = m.shape
+                    core_ = m[hh_ // 3: hh_ - hh_ // 3, max(0, a.x1 - x0 - 3): a.x1 - x0 + 3]
+                    if gap < 0 or core_.size == 0 or core_.mean() > 0.5:
+                        continue
+                j = Comp(x0, y0, x1 - x0, y1 - y0, m)
+                self._classify([j])
+                stack_ = y1 - y0 > 1.5 * d
+                if stack_:
+                    # (stack: the left half read as such, and the hollow between the two halves)
+                    hh_, ww_ = m.shape
+                    core_ = m[hh_ // 6: hh_ - hh_ // 6, max(0, a.x1 - x0 - 2): a.x1 - x0 + 2]
+                    if a.label != "whole_stack" or core_.size == 0 or core_.mean() > 0.5:
+                        continue
+                elif not (a.label.startswith("head") and b.label.startswith("head")) \
+                        and j.label not in ("head_whole", "head_breve"):
+                    continue   # (a half read as a digit: the joined shape must be a whole note itself)
+                if _os_env("PS_DBGWHOLE"):
+                    print("HALVES", self.page, round(self.gx(j.cx)), round(self.gy(j.cy)), j.label,
+                          round(j.dist, 2), round(j.conf, 2), flush=True)
+                if j.label not in ("head_whole", "head_breve"):
+                    # the joined shape is read as something else: kept as a whole-note head if both halves were
+                    j.label, j.conf, j.dist = "head_whole", max(a.conf, b.conf), min(a.dist, b.dist)
+                j.label = "whole_stack" if stack_ else "head_whole"
+                j._halves = True
+                add.append(j)
+                drop.update((id(a), id(b)))
+                break
+        if not add:
+            return comps
+        return [c for c in comps if id(c) not in drop] + add
+
     def _looks_like_note(self, c: Comp) -> bool:
         d = self.d
         col = c.mask.astype(np.int16)
@@ -538,9 +658,11 @@ class StaffReader:
         sym_mask = np.zeros_like(self.R)
         struct = np.zeros_like(self.R)
         self.symbols: list[Comp] = []
+        self.comps = self._join_whole_halves(self.comps)
         for c in self.comps:
             region = (slice(c.y, c.y1), slice(c.x, c.x1))
-            if self.is_symbol(c):
+            if self.is_symbol(c) or (c.label == "whole_stack" and getattr(c, "_halves", False)):
+                # (chord of whole notes rebuilt from its two halves: read as such, its holes being open)
                 self.symbols.append(c)
                 sym_mask[region] |= c.mask
             else:
@@ -557,7 +679,7 @@ class StaffReader:
             if w < 0.7 * d or h < 0.55 * d or w > 4 * d:
                 continue
             fill = a / float(w * h)
-            if h >= 3.5 * d and w <= 1.4 * d and not _os_env("PS_NOTHICKBAR2"):
+            if h >= 3.5 * d and w <= 1.4 * d:
                 # thick and solid vertical stroke (thick barline of a repeat, heavy-ink engraving): it passes
                 # the disc opening, and cut in height it would give a stack of false black heads
                 sub_ = hlab[y:y + h, x:x + w] == hi_
@@ -575,7 +697,7 @@ class StaffReader:
                 continue
             ny = max(1, int(round(h / (0.92 * d)))) if h > 1.45 * d else 1
             nx = max(1, int(round(w / (1.2 * d)))) if w > 1.9 * d else 1
-            if ny >= 2 and nx == 1 and not _os_env("PS_NOSTACKN"):
+            if ny >= 2 and nx == 1:
                 # heads stacked in thirds: height ≈ (k − 1) staff spaces + one head; the number of heads
                 # giving the most plausible head height is kept
                 def _hh(k_):
@@ -623,7 +745,7 @@ class StaffReader:
         # --- small heads (grace notes): finer opening, outside the heads already seen
         k2 = max(3, int(round(0.4 * d)))
         smalls: list[Head] = []
-        if k2 < k and not _os_env('PS_NOSMALL'):
+        if k2 < k:
             op2 = cv2.morphologyEx(struct, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k2, k2)))
             _, hc2 = _components(op2, int(0.12 * d * d))
             for (_, x, y, w, h, a) in hc2:
@@ -661,10 +783,10 @@ class StaffReader:
             if w > wmax:
                 # stem welded to a tight chord (heads stacked tall enough to pass the vertical opening): only
                 # the columns with the height of a stem are kept
-                if _os_env("PS_NOWIDESTEM") or w > 3 * d:
+                if w > 3 * d:
                     continue
                 sub = slab[y:y + h, x:x + w] == i
-                if w <= 0.8 * d and h >= 3.5 * d and not _os_env("PS_NOTHICKBAR"):
+                if w <= 0.8 * d and h >= 3.5 * d:
                     # thick vertical stroke (barline of a heavy-ink scan, slightly slanted): each row stays
                     # thin, the stroke is straight
                     rw = sub.sum(axis=1)
@@ -681,7 +803,7 @@ class StaffReader:
                 groups_ = []
                 if len(tall) and tall[-1] - tall[0] + 1 <= wmax and tall[-1] - tall[0] + 1 == len(tall):
                     groups_ = [tall]
-                elif not _os_env("PS_NOBEAMSTEMS"):
+                else:
                     # stack of beams (thirty-seconds) welded to the stems: the columns clearly taller than the
                     # beam are the stems, one per group
                     base = float(np.median(cnt[cnt > 0])) if (cnt > 0).any() else 0.0
@@ -778,7 +900,6 @@ class StaffReader:
                 q = self.pos(cy, h.cx)
                 if abs(q - round(q)) < 0.3 and int(round(q)) != h.pos and abs(q - p_) < 0.9:
                     h.pos = int(round(q))
-                    h._net_pos = True
 
     def _net_accidentals(self, events, header_end) -> None:
         """Accidentals stuck to another sign (slur, neighbouring stem, beam): they do not form a
@@ -883,7 +1004,7 @@ class StaffReader:
                 continue
             # chord (or two voices): the spot is the accidental already read of a head in the same column, at
             # the height of the spot (G sharp above an E)
-            if not _os_env("PS_NONETACCCOL") and any(
+            if any(
                     o is not h and o.accidental is not None and not getattr(o, "_net_acc", False)
                     and abs(o.x0 - h.x0) < 0.6 * d and ytop <= o.cy <= ybot
                     and abs(o.cy - (ytop + ybot) / 2) < abs(h.cy - (ytop + ybot) / 2) for o in allh):
@@ -897,7 +1018,7 @@ class StaffReader:
         """Heads proposed by the network and not seen by the rules (added), and filled / open clue
         for each head (used by the solver)."""
         net = self._net_probs()
-        if net is None or _os_env("PS_NONETHEADS"):
+        if net is None:
             return
         prob, y0 = net
         from .symbol_net import CLASSES
@@ -925,7 +1046,7 @@ class StaffReader:
             if pb + ph + pw > 0.2:
                 h.net_hollow = (ph + pw) / (pb + ph + pw)
                 h.hollow_score = h.net_hollow - 0.5  # replaces the clue from the page templates
-        if beamlike and not _os_env("PS_NONETBEAMHEAD"):
+        if beamlike:
             heads[:] = [h for h in heads if h not in beamlike]
         # missed heads: sharp network zones without a head from the rules
         import cv2
@@ -1084,7 +1205,7 @@ class StaffReader:
                 if not (near_right or near_left or inside):
                     continue
                 dist = min(abs(s.x - h.x1), abs(s.x - h.x0))
-                if not _os_env("PS_NOSIDEPEN") and (near_right or near_left) and not (near_right and near_left):
+                if (near_right or near_left) and not (near_right and near_left):
                     # side of the stem: up-stem to the right of the head, down-stem to the left. The other
                     # side only exists for the second of a chord; between two neighbouring stems (two voices a
                     # second apart), the one on the right side wins (an upward "stem" to the left of a head is
@@ -1118,7 +1239,7 @@ class StaffReader:
             for si, s in enumerate(self.stems):
                 if not s.heads:
                     continue
-                if len(s.heads) >= 2 and not _os_env("PS_NOSLASHHEAD"):
+                if len(s.heads) >= 2:
                     # open head(s) at one end of the stem, lone "black head" at the other end: it is the thick
                     # stroke of a measured tremolo (slashed half note = repeated eighths), not a note
                     hs_ = [(hi, self.heads[hi]) for hi in s.heads]
@@ -1137,7 +1258,7 @@ class StaffReader:
                                 break
                         if changed:
                             continue
-                if len(s.heads) >= 2 and not _os_env("PS_NOHEADFRAG"):
+                if len(s.heads) >= 2:
                     # piece of a head (flat, cut by a staff line) stuck to a whole head of the same stem:
                     # duplicate
                     def _frag(hi):
@@ -1161,22 +1282,21 @@ class StaffReader:
                             self.heads[hi].used = True
                         changed = True
                         continue
-                if not _os_env("PS_NOFLATHEAD"):
-                    # "open head" at the foot of a stroke rising from its left edge: it is the belly of a flat
-                    # (an up-stem is to the right of the head)
-                    ys_ = [self.heads[h].cy for h in s.heads]
-                    up_ = np.mean(ys_) > (s.y0 + s.y1) / 2
-                    fl = [hi for hi in s.heads if not self.heads[hi].filled and up_
-                          and s.x < self.heads[hi].cx - 0.2 * d and self.heads[hi].x1 - self.heads[hi].x0 < 1.1 * d]
-                    if fl:
-                        for hi in fl:
-                            cands.pop(hi, None)
-                            self.heads[hi].stroke = True
-                            self.heads[hi].used = True
-                            self.heads[hi]._flatbowl = True
-                        changed = True
-                        continue
-                if len(s.heads) >= 2 and not _os_env("PS_NOHOOKHEAD"):
+                # "open head" at the foot of a stroke rising from its left edge: it is the belly of a flat
+                # (an up-stem is to the right of the head)
+                ys_ = [self.heads[h].cy for h in s.heads]
+                up_ = np.mean(ys_) > (s.y0 + s.y1) / 2
+                fl = [hi for hi in s.heads if not self.heads[hi].filled and up_
+                      and s.x < self.heads[hi].cx - 0.2 * d and self.heads[hi].x1 - self.heads[hi].x0 < 1.1 * d]
+                if fl:
+                    for hi in fl:
+                        cands.pop(hi, None)
+                        self.heads[hi].stroke = True
+                        self.heads[hi].used = True
+                        self.heads[hi]._flatbowl = True
+                    changed = True
+                    continue
+                if len(s.heads) >= 2:
                     # "head" touching a long beam (partial flag of a sixteenth in a dotted group) while
                     # another head of the stem is free: end of a beam, not a head
                     bn = {hi: self._beam_near(hi) for hi in s.heads}
@@ -1192,7 +1312,7 @@ class StaffReader:
                 ys = [self.heads[h].cy for h in s.heads]
                 mid = (s.y0 + s.y1) / 2
                 s.direction = "up" if np.mean(ys) > mid else "down"
-                if len(s.heads) >= 2 and not _os_env("PS_NOFLATTIP"):
+                if len(s.heads) >= 2:
                     # flat "head" at the end of the stem (tremolo stroke, tenuto) while the other heads have
                     # the normal height of a head
                     hh = lambda k: self.heads[k].y1 - self.heads[k].y0  # noqa: E731
@@ -1222,7 +1342,7 @@ class StaffReader:
                     rt, rb = hrun(top_h), hrun(bot_h)
                     fake = bot_h if rb > 1.8 * d and rt <= 1.6 * d else \
                         top_h if rt > 1.8 * d and rb <= 1.6 * d else None
-                    if fake is None and not _os_env("PS_NOHOOKHEAD"):
+                    if fake is None:
                         # partial sixteenth flag (dotted group) stuck under the beam: the "head" touches a
                         # long horizontal beam
                         def beam_near(hi):
@@ -1298,20 +1418,26 @@ class StaffReader:
                 h.stem = si
 
         # cross heads (percussion, spoken notes…) at the end of the stems left free
-        if not _os_env("PS_NOX"):
-            from .noteheads import find_x_heads
-            for si, s in enumerate(self.stems):
-                if s.heads or s.y1 - s.y0 > 7 * d:
-                    continue
-                for (x0, y0, x1, y1, up) in find_x_heads(self.R, s.x, s.y0, s.y1, s.w, d):
-                    h = Head((x0 + x1) / 2, (y0 + y1) / 2, x0, y0, x1, y1, True)
-                    h.shape = "x"
-                    h.stem = si
-                    self.heads.append(h)
-                    s.heads.append(len(self.heads) - 1)
-                    s.direction = "up" if up else "down"
-        if not _os_env("PS_NOHOLLOW2"):
-            self._hollow_heads_on_free_stems()
+        from .noteheads import find_x_heads
+        dbx_ = _os_env("PS_DBGXH")
+        for si, s in enumerate(self.stems):
+            if dbx_:
+                bx0, bx1, by0, by1 = (float(v) for v in dbx_.split(","))
+                if bx0 <= self.gx(s.x) <= bx1 and by0 <= self.gy((s.y0 + s.y1) / 2) <= by1:
+                    print("XSTEM", round(self.gx(s.x)), round(self.gy(s.y0)), round(self.gy(s.y1)), len(s.heads),
+                          [(round(self.gx(self.heads[k].cx)), round(self.gy(self.heads[k].cy)), getattr(self.heads[k], "shape", ""))
+                           for k in s.heads],
+                          None if s.heads else find_x_heads(self.R, s.x, s.y0, s.y1, s.w, d), flush=True)
+            if s.heads or s.y1 - s.y0 > 7 * d:
+                continue
+            for (x0, y0, x1, y1, up) in find_x_heads(self.R, s.x, s.y0, s.y1, s.w, d):
+                h = Head((x0 + x1) / 2, (y0 + y1) / 2, x0, y0, x1, y1, True)
+                h.shape = "x"
+                h.stem = si
+                self.heads.append(h)
+                s.heads.append(len(self.heads) - 1)
+                s.direction = "up" if up else "down"
+        self._hollow_heads_on_free_stems()
 
     def apply_page_templates(self, tpl) -> None:
         """Each head compared with the page templates: "open" clue (positive: rather open) kept for
@@ -1387,7 +1513,7 @@ class StaffReader:
                 continue
             _, hx, hy, up = best
             hd = Head(hx + w / 2.0, hy + h / 2.0, hx, hy, hx + w, hy + h, False)
-            if not _os_env("PS_NODUPHOLLOW") and any(
+            if any(
                     min(o.x1, hd.x1) - max(o.x0, hd.x0) > 0.5 * w and min(o.y1, hd.y1) - max(o.y0, hd.y0) > 0.5 * h
                     for o in self.heads):
                 # on an already found head (the stroke of a neighbouring flat taken for a stem)
@@ -1401,8 +1527,6 @@ class StaffReader:
         """Slightly slanted straight stroke (barline of a skewed scan, crossing the whole system):
         each row is thin, the centre slides regularly. A zigzag quarter rest, on the other hand,
         goes back and forth."""
-        if _os_env("PS_NOSLANTBAR"):
-            return False
         d = self.d
         m = c.mask > 0
         rw = m.sum(axis=1)
@@ -1456,7 +1580,7 @@ class StaffReader:
                             & np.isin(lab[y0:y1, x0:x1], list(ids)) & self._thick[y0:y1, x0:x1])
                     if mass.sum() > P("barline_mass") * d * d:
                         ok = False
-                if ok and not _os_env("PS_NOHEADBAR"):
+                if ok:
                     # a head attached to one end of the stroke (left at the bottom, right at the top): stem of
                     # a note (sixteenth of a dotted group, attached to a beam above the staff), not a barline
                     for hd in self.heads:
@@ -1468,8 +1592,8 @@ class StaffReader:
                                  hd.x0 <= s.x + 0.35 * d):
                             ok = False
                             break
-                if ok and st.n_lines > 1 and not _os_env("PS_NORESTBAR"):
-                    # quarter rest of old engraving (Schirmer, Peters…): large almost vertical stroke,
+                if ok and st.n_lines > 1:
+                    # quarter rest of old engraving: large almost vertical stroke,
                     # thickened over a good part of its height, starting from the top line but stopping above
                     # the last line. A barline is thin and goes down to the bottom (a thick final barline too:
                     # it is not concerned).
@@ -1517,32 +1641,31 @@ class StaffReader:
                 if c.y > top + 0.5 * d or c.y1 < bot - 0.5 * d:
                     c.label = "other"  # rehearsal-mark frame, repeat bracket…: not a barline
                     continue
-                if (c.mask > 0).mean(axis=0).max() < 0.75 and not _os_env("PS_NOBARSTRAIGHT") and \
+                if (c.mask > 0).mean(axis=0).max() < 0.75 and \
                         not self._slanted_line(c):
                     # not a straight stroke over the whole height: thick zigzag quarter rest (scan), read as a
                     # barline; it is a rest
                     c.label = "other"
                     continue
-                if not _os_env("PS_NOBARCHORD"):
-                    # chord stem crossing the whole staff (heads above and below, old engraving) taken for a
-                    # barline: stemless black heads attached to the stroke, one of them outside the staff → it
-                    # is a stem
-                    hs = [i for i, hd in enumerate(self.heads) if hd.stem is None and hd.filled
-                          and c.x - 0.6 * d <= hd.cx <= c.x1 + 0.6 * d and c.y - 0.9 * d <= hd.cy <= c.y1 + 0.9 * d]
-                    out_ = [i for i in hs if self.heads[i].cy < top - 0.3 * d or self.heads[i].cy > bot + 0.3 * d]
-                    if len(hs) >= 2 and out_:
-                        c.label = "other"
-                        colcov = (c.mask > 0).sum(axis=0)
-                        xl = float(c.x + int(np.argmax(colcov)))
-                        hy = [self.heads[i].cy for i in hs]
-                        down = (c.y1 - max(hy)) > (min(hy) - c.y)
-                        y0 = int(min(c.y, min(self.heads[i].y0 for i in hs)))
-                        y1 = int(max(c.y1, max(self.heads[i].y1 for i in hs)))
-                        self._paint_stem(xl, y0, y1)
-                        self.stems.append(Stem(xl, y0, y1, 2, list(hs), 0, -1, "down" if down else "up"))
-                        for i in hs:
-                            self.heads[i].stem = len(self.stems) - 1
-                        continue
+                # chord stem crossing the whole staff (heads above and below, old engraving) taken for a
+                # barline: stemless black heads attached to the stroke, one of them outside the staff → it
+                # is a stem
+                hs = [i for i, hd in enumerate(self.heads) if hd.stem is None and hd.filled
+                      and c.x - 0.6 * d <= hd.cx <= c.x1 + 0.6 * d and c.y - 0.9 * d <= hd.cy <= c.y1 + 0.9 * d]
+                out_ = [i for i in hs if self.heads[i].cy < top - 0.3 * d or self.heads[i].cy > bot + 0.3 * d]
+                if len(hs) >= 2 and out_:
+                    c.label = "other"
+                    colcov = (c.mask > 0).sum(axis=0)
+                    xl = float(c.x + int(np.argmax(colcov)))
+                    hy = [self.heads[i].cy for i in hs]
+                    down = (c.y1 - max(hy)) > (min(hy) - c.y)
+                    y0 = int(min(c.y, min(self.heads[i].y0 for i in hs)))
+                    y1 = int(max(c.y1, max(self.heads[i].y1 for i in hs)))
+                    self._paint_stem(xl, y0, y1)
+                    self.stems.append(Stem(xl, y0, y1, 2, list(hs), 0, -1, "down" if down else "up"))
+                    for i in hs:
+                        self.heads[i].stem = len(self.stems) - 1
+                    continue
                 ys, xs = np.nonzero(c.mask)
                 self.barlines.append((float(c.x + xs.mean()), c.w))
         self.barlines.sort()
@@ -1586,11 +1709,9 @@ class StaffReader:
         """Stems broken by the scan (old engraving, thin strokes): a stem stopping just before a beam
         is extended up to it; a stemless black head, with a stem stub turned towards a nearby
         beam, receives one."""
-        if _os_env("PS_NOBRIDGE"):
-            return
         d = self.d
         for st in self.stems:
-            if not st.heads or _os_env("PS_NOBRIDGE_EXT"):
+            if not st.heads:
                 continue
             if st.direction == "up":
                 y = self._beam_row(st.x, st.y0, -1, 1.6 * d)
@@ -1608,8 +1729,6 @@ class StaffReader:
         for hi, h in enumerate(self.heads):
             if h.stem is not None or not h.filled or getattr(h, "stroke", False) or getattr(h, "small", False):
                 continue
-            if _os_env("PS_NOBRIDGE_NEW"):
-                break
             for up in (True, False):
                 x = h.x1 - 1 if up else h.x0 + 1
                 xi = int(round(x))
@@ -1648,8 +1767,7 @@ class StaffReader:
                 h.stem = len(self.stems) - 1
                 break
         self._net_stems()
-        if not _os_env("PS_NOLEDGERHOLLOW"):
-            self._ledger_hollow_heads()
+        self._ledger_hollow_heads()
 
     def _ledger_hollow_heads(self) -> None:
         """Open head on a ledger line: when the line is removed, the ring is cut into two arcs and the
@@ -1751,8 +1869,6 @@ class StaffReader:
         """Stems too thin or too pale for the classic analysis (old engraving): a head left without a
         stem receives one if the network sees a stem starting from its edge (right going up, left
         going down) and the ink is there."""
-        if _os_env("PS_NONETSTEMS"):
-            return
         net = self._net_probs()
         if net is None:
             return
@@ -1876,24 +1992,22 @@ class StaffReader:
                 x0, x1 = max(0, int(h.x0 - 1)), min(W, int(h.x1 + 1))
                 rem[y0:y1, x0:x1] = 0
         stems_only = cv2.bitwise_and(self.vopen, self.struct)
-        if not _os_env("PS_NOBEAMSTEMS"):
-            # a stack of welded beams passes the vertical opening: only the columns of the found stems count
-            # as stems (otherwise the beam is erased before counting)
-            smask = np.zeros_like(self.struct)
-            for st_ in self.stems:
-                xa = int(round(st_.x - st_.w / 2 - 1))
-                xb = int(round(st_.x + st_.w / 2 + 1)) + 1
-                smask[max(0, int(st_.y0)):min(H, int(st_.y1) + 1), max(0, xa):min(W, xb)] = 1
-            wide = cv2.bitwise_and(stems_only, cv2.bitwise_not(smask * 255) // 255)
-            # opening components wider than a stem: beam, not stem
-            nw, lw, sw, _ = cv2.connectedComponentsWithStats(stems_only, connectivity=8)
-            wmax_ = max(0.4 * d, 3 * self.staff.line_thickness)
-            big = np.zeros(nw, bool)
-            big[1:] = sw[1:, cv2.CC_STAT_WIDTH] > 2 * wmax_
-            stems_only = np.where(big[lw] & (wide > 0), 0, stems_only).astype(stems_only.dtype)
+        # a stack of welded beams passes the vertical opening: only the columns of the found stems count
+        # as stems (otherwise the beam is erased before counting)
+        smask = np.zeros_like(self.struct)
+        for st_ in self.stems:
+            xa = int(round(st_.x - st_.w / 2 - 1))
+            xb = int(round(st_.x + st_.w / 2 + 1)) + 1
+            smask[max(0, int(st_.y0)):min(H, int(st_.y1) + 1), max(0, xa):min(W, xb)] = 1
+        wide = cv2.bitwise_and(stems_only, cv2.bitwise_not(smask * 255) // 255)
+        # opening components wider than a stem: beam, not stem
+        nw, lw, sw, _ = cv2.connectedComponentsWithStats(stems_only, connectivity=8)
+        wmax_ = max(0.4 * d, 3 * self.staff.line_thickness)
+        big = np.zeros(nw, bool)
+        big[1:] = sw[1:, cv2.CC_STAT_WIDTH] > 2 * wmax_
+        stems_only = np.where(big[lw] & (wide > 0), 0, stems_only).astype(stems_only.dtype)
         rem = cv2.bitwise_and(rem, cv2.bitwise_not(stems_only * 255) // 255)
         self._tremolos(rem)
-        self.remainder = rem
         # grouping: stems + rest, connected components
         conn = cv2.bitwise_or(rem, stems_only)
         n, lab = cv2.connectedComponents(conn, connectivity=8)
@@ -1954,7 +2068,7 @@ class StaffReader:
                     best = max(best, int(np.median([count(c) for c in cols])))
             s._flag = int(np.median([count(f) for f in flags])) if flags else 0
             s.beams = min(best, 4)
-            if s._flag == 0 and best == 0 and not _os_env("PS_NOFARFLAG"):
+            if s._flag == 0 and best == 0:
                 s._flag = self._far_flag(s, rem)
             if _os_env("PS_DBGFLAG2"):
                 import os as _o
@@ -1962,6 +2076,12 @@ class StaffReader:
                 if abs(self.gx(s.x) - _ax) < 1.5 * d and abs(self.gy((s.y0 + s.y1) / 2) - _ay) < 3 * d:
                     print("FLAG2", round(self.gx(s.x)), round(self.gy(s.y0)), round(self.gy(s.y1)), s.direction,
                           s.beams, s._flag, flags, round(bt, 1), round(d, 1), flush=True)
+        if _os_env("PS_DBGSTEMS"):
+            _bx0, _bx1, _by0, _by1 = (float(v) for v in _os_env("PS_DBGSTEMS").split(","))
+            for s in self.stems:
+                if s.heads and _bx0 <= self.gx(s.x) <= _bx1 and _by0 <= self.gy((s.y0 + s.y1) / 2) <= _by1:
+                    print("STEM", round(self.gx(s.x)), round(self.gy(s.y0)), round(self.gy(s.y1)), s.direction,
+                          "group", s.group, "beams", s.beams, "flag", getattr(s, "_flag", None), flush=True)
         # groups: at least two stems sharing a beam
         from collections import Counter
         cnt = Counter(s.group for s in self.stems if s.heads and s.group >= 0)
@@ -1982,8 +2102,6 @@ class StaffReader:
         """Beam lying exactly on a staff line: erased with the line, it is no longer seen (or its
         pieces are taken for rests). Neighbouring stems stopping on the same line, connected on
         the original image by a stroke thicker than a line, form a group of eighths."""
-        if _os_env("PS_NOLINEBEAM"):
-            return
         d = self.d
         st = self.staff
         lt = max(1.0, float(st.line_thickness))
@@ -2166,63 +2284,10 @@ class StaffReader:
                 rem[y0c:y0c + hc, x0c:x0c + wc][sub] = 0
 
     # ------------------------------------------------------------ 3. assemblage
-    def _gray_hollow(self) -> None:
-        """Low resolution: blur fills the inside of open heads, which the threshold fills in. In
-        grey, the hollow stays lighter than a black head: a head read as filled whose centre
-        (outside staff lines) is light enough becomes open."""
-        G = self.G.astype(np.float32)
-        d = self.d
-        inkpx = G[self.B > 0]
-        if inkpx.size < 50:
-            return
-        ink = float(np.percentile(inkpx, 20))
-        paper = float(np.percentile(G, 90))
-        if paper - ink < 40:
-            return
-        lt = max(1.0, float(self.staff.line_thickness or 0.12 * d))
-        H, W = G.shape
-        for h in self.heads:
-            if not h.filled or getattr(h, "small", False) or getattr(h, "stroke", False):
-                continue
-            if h.stem is not None and h.stem < len(self.stems):
-                s_ = self.stems[h.stem]
-                if s_.beams > 0 or getattr(s_, "_flag", 0):
-                    continue  # beam or flag: never a half note
-            else:
-                # stemless head: time signature, clef, text taken for a head at low resolution — only inside
-                # the staff (or very close), after the header
-                xg = self.gx(h.cx)
-                if xg < (self.staff.header_end or 0) + 0.5 * d:
-                    continue
-                top = float(self.staff.top(xg)) - self.y_lo
-                bot = float(self.staff.bottom(xg)) - self.y_lo
-                if h.cy < top - 1.2 * d or h.cy > bot + 1.2 * d:
-                    continue
-            a, b = 0.32 * d, 0.2 * d
-            x0, x1 = int(round(h.cx - a)), int(round(h.cx + a)) + 1
-            y0, y1 = int(round(h.cy - b)), int(round(h.cy + b)) + 1
-            if x0 < 0 or y0 < 0 or x1 > W or y1 > H:
-                continue
-            rows = np.arange(y0, y1)
-            lines = [ly - self.y_lo for ly in self.staff.line_ys(self.gx(h.cx))]
-            ok = np.array([all(abs(r - ly) > lt / 2 + 0.5 for ly in lines) for r in rows])
-            if ok.sum() < 1:
-                continue
-            vals = G[y0:y1, x0:x1][ok]
-            lev = (float(np.percentile(vals, 85)) - ink) / (paper - ink)
-            h._gray_level = lev
-            if _os_env("PS_DBGGRAY"):
-                print("GRAYHEAD", self.page, round(self.gx(h.cx)), round(self.gy(h.cy)), round(lev, 2), h.stem is not None)
-            if lev > float(_os_env("PS_GRAYT") or 0.35):
-                h.filled = False
-                h._gray_hollow = True
-
     def assemble(self) -> StaffResult:
         d = self.d
         st = self.staff
         res = StaffResult(staff=st)
-        if self.G is not None and _os_env("PS_GRAYHEAD"):  # low-resolution experiment (not validated)
-            self._gray_hollow()
         syms = sorted(self.symbols, key=lambda c: c.x)
         x_start = st.x0 - self.x_lo
         clef_comp = None
@@ -2230,7 +2295,7 @@ class StaffReader:
         # a group bracket or the system line (scan) may pass for a treble clef: a clef well placed on the
         # staff is preferred
         good = [c for c in cands_clef if self._clef_placement_ok(c, check_dist=False)]
-        if len(good) >= 2 and not _os_env("PS_NOCLEFBRACE"):
+        if len(good) >= 2:
             # curled end of the brace or of the system line (old engraving) taken for a treble clef: a real
             # clef follows it closely — that is the one
             g2 = [c for c in good[1:] if c.x - good[0].x1 < 2.5 * d and c.x > good[0].x + 0.5 * d]
@@ -2254,62 +2319,60 @@ class StaffReader:
                     if h.stem is None and not h.filled and c.x <= h.cx <= c.x1 + 1.0 * d and c.y <= h.cy <= c.y1 \
                             and h.x0 < c.x1 + 0.3 * d:
                         h.stroke = True
-        if not _os_env("PS_NOFLAGWHOLE"):
-            # flags (often double) at the end of a stem, outside the head: the small loop they form is not a
-            # whole note; the stem keeps its flags
-            for h in self.heads:
-                if h.stem is not None or h.filled or getattr(h, "stroke", False):
+        # flags (often double) at the end of a stem, outside the head: the small loop they form is not a
+        # whole note; the stem keeps its flags
+        for h in self.heads:
+            if h.stem is not None or h.filled or getattr(h, "stroke", False):
+                continue
+            for s in self.stems:
+                if not s.heads or s.beams > 0:
                     continue
-                for s in self.stems:
-                    if not s.heads or s.beams > 0:
-                        continue
-                    tip = s.y1 if s.direction == "down" else s.y0
-                    if s.x - 0.4 * d <= h.x0 <= s.x + 0.5 * d and h.y0 - 0.6 * d <= tip <= h.y1 + 0.6 * d \
+                tip = s.y1 if s.direction == "down" else s.y0
+                if s.x - 0.4 * d <= h.x0 <= s.x + 0.5 * d and h.y0 - 0.6 * d <= tip <= h.y1 + 0.6 * d \
                             and all(abs(self.heads[k].cy - h.cy) > 1.2 * d for k in s.heads):
-                        h.stroke = True
-                        if not getattr(s, "_flag", 0):
-                            s._flag = 2 if (h.y1 - h.y0) >= 0.9 * d else 1
-                            if s.group < 0:
-                                s.beams = s._flag
-                        break
-        if not _os_env("PS_NOFLAGWHOLE"):
-            # short stem and flags of an eighth / sixteenth merged into a spot under (or over) the head: read
-            # as a whole note, and the head stays without a stem. Stemless black head + "whole note" just
-            # below / above, connected by a vertical stroke → the stem and its flags.
-            Bb = self.B > 0
-            for hi_, f in enumerate(self.heads):
-                if f.stem is not None or not f.filled or getattr(f, "stroke", False) or getattr(f, "small", False):
-                    continue
-                for h in self.heads:
-                    if h is f or h.stem is not None or h.filled or getattr(h, "stroke", False):
-                        continue
-                    dy = h.cy - f.cy
-                    if abs(h.cx - f.cx) > 0.7 * d or not (1.5 * d <= abs(dy) <= 3.6 * d):
-                        continue
-                    down = dy > 0
-                    ya, yb = (int(f.cy), int(h.cy)) if down else (int(h.cy), int(f.cy))
-                    best = None
-                    # stem at the edge of the head: left going down, right going up; the flags go to the right
-                    # of the stem
-                    edge = int(f.x0) if down else int(f.x1)
-                    for x in range(edge - 2, edge + 3):
-                        if 0 <= x < Bb.shape[1]:
-                            cov = Bb[ya:yb, x].mean() if yb > ya else 0
-                            if best is None or cov > best[0]:
-                                best = (cov, x)
-                    if best is None or best[0] < 0.85:
-                        continue
-                    xs_ = best[1]
-                    if h.cx < xs_ + 0.15 * d:
-                        continue
-                    y0s, y1s = (int(f.y0), int(h.y1)) if down else (int(h.y0), int(f.y1))
-                    nfl = 2 if (h.y1 - h.y0) >= 1.0 * d else 1
-                    self.stems.append(Stem(float(xs_), y0s, y1s, 2, [hi_], nfl, -1, "down" if down else "up"))
-                    self.stems[-1]._flag = nfl
-                    f.stem = len(self.stems) - 1
                     h.stroke = True
+                    if not getattr(s, "_flag", 0):
+                        s._flag = 2 if (h.y1 - h.y0) >= 0.9 * d else 1
+                        if s.group < 0:
+                            s.beams = s._flag
                     break
-        if clef_comp is not None and not _os_env("PS_NOKEYWELD"):
+        # short stem and flags of an eighth / sixteenth merged into a spot under (or over) the head: read
+        # as a whole note, and the head stays without a stem. Stemless black head + "whole note" just
+        # below / above, connected by a vertical stroke → the stem and its flags.
+        Bb = self.B > 0
+        for hi_, f in enumerate(self.heads):
+            if f.stem is not None or not f.filled or getattr(f, "stroke", False) or getattr(f, "small", False):
+                continue
+            for h in self.heads:
+                if h is f or h.stem is not None or h.filled or getattr(h, "stroke", False):
+                    continue
+                dy = h.cy - f.cy
+                if abs(h.cx - f.cx) > 0.7 * d or not (1.5 * d <= abs(dy) <= 3.6 * d):
+                    continue
+                down = dy > 0
+                ya, yb = (int(f.cy), int(h.cy)) if down else (int(h.cy), int(f.cy))
+                best = None
+                # stem at the edge of the head: left going down, right going up; the flags go to the right
+                # of the stem
+                edge = int(f.x0) if down else int(f.x1)
+                for x in range(edge - 2, edge + 3):
+                    if 0 <= x < Bb.shape[1]:
+                        cov = Bb[ya:yb, x].mean() if yb > ya else 0
+                        if best is None or cov > best[0]:
+                            best = (cov, x)
+                if best is None or best[0] < 0.85:
+                    continue
+                xs_ = best[1]
+                if h.cx < xs_ + 0.15 * d:
+                    continue
+                y0s, y1s = (int(f.y0), int(h.y1)) if down else (int(h.y0), int(f.y1))
+                nfl = 2 if (h.y1 - h.y0) >= 1.0 * d else 1
+                self.stems.append(Stem(float(xs_), y0s, y1s, 2, [hi_], nfl, -1, "down" if down else "up"))
+                self.stems[-1]._flag = nfl
+                f.stem = len(self.stems) - 1
+                h.stroke = True
+                break
+        if clef_comp is not None:
             # key signature of sharps welded into a single component (heavy-ink engraving): not recognised, it
             # passed for a note (black head and stem) just after the clef
             syms = self._welded_sharps(clef_comp, syms)
@@ -2320,14 +2383,13 @@ class StaffReader:
         # time signature at the start of the staff (two stacked digits): nothing before it is a note (belly of
         # a key-signature flat taken for a black head)
         ts_head = None
-        if not _os_env("PS_NOKEYTS"):
-            digs = [c for c in syms if c.label.startswith("ts_") and c.label[3:].isdigit()
-                    and after < c.x < after + 9 * d and -1.0 <= self.pos(c.cy, c.cx) <= 9.0]
-            for a_ in digs:
-                if any(b_ is not a_ and abs(b_.cx - a_.cx) < 0.5 * d and b_.cy > a_.cy + 1.2 * d for b_ in digs):
-                    if not any(bx < a_.x for (bx, _) in self.barlines if bx > after):
-                        ts_head = a_.x
-                    break
+        digs = [c for c in syms if c.label.startswith("ts_") and c.label[3:].isdigit()
+                and after < c.x < after + 9 * d and -1.0 <= self.pos(c.cy, c.cx) <= 9.0]
+        for a_ in digs:
+            if any(b_ is not a_ and abs(b_.cx - a_.cx) < 0.5 * d and b_.cy > a_.cy + 1.2 * d for b_ in digs):
+                if not any(bx < a_.x for (bx, _) in self.barlines if bx > after):
+                    ts_head = a_.x
+                break
         if ts_head is not None:
             after = max(after, ts_head - 0.1 * d)
         cands = [v for v in cands if v > after]
@@ -2337,6 +2399,7 @@ class StaffReader:
         if clef_comp is not None:
             res.clef = self._clef_from(clef_comp)
             header_end = clef_comp.x1
+            res.clef_end = float(self.gx(clef_comp.x1))
         key_accs = []
         ts_digits = []
         clef_frags: list = []
@@ -2349,7 +2412,7 @@ class StaffReader:
                 continue  # before the clef (brace, group bracket…)
             if clef_comp is not None and clef_comp.label == "clef_F" and not key_accs and not ts_digits \
                     and c.label not in ("sharp", "flat") and c.w <= 0.8 * d and c.x1 <= clef_comp.x1 + 1.3 * d \
-                    and c.h <= 2.2 * d and 4.0 <= self.pos(c.cy, c.cx) <= 8.0 and not _os_env("PS_NOKEYWELD"):
+                    and c.h <= 2.2 * d and 4.0 <= self.pos(c.cy, c.cx) <= 8.0:
                 header_end = max(header_end, c.x1)
                 continue   # dots of the bass clef (welded: read as "3", rest…): not a time signature
             if c.label == "double_flat":
@@ -2357,7 +2420,7 @@ class StaffReader:
             if clef_comp is not None and res.clef is not None and res.clef.sign == "C" \
                     and c.label.startswith("ts_") and not key_accs and not ts_digits \
                     and c.x <= clef_comp.x1 + 0.4 * d and c.y >= clef_comp.y - 0.3 * d \
-                    and c.y1 <= clef_comp.y1 + 0.3 * d and not _os_env("PS_NOCLEFFRAG") \
+                    and c.y1 <= clef_comp.y1 + 0.3 * d \
                     and any(o.label in ("sharp", "flat") and c.x1 - 0.2 * d <= o.x <= c.x1 + 1.0 * d for o in syms):
                 # piece of the clef (lobes of a C clef read as a "9"): not a time signature
                 clef_frags.append(c)
@@ -2368,7 +2431,7 @@ class StaffReader:
             if c.label.startswith("ts_") and key_accs and not ts_digits and key_accs[-1].label == "sharp" \
                     and c.x - key_accs[-1].x1 < 0.8 * d and 0.55 * key_accs[-1].h <= c.h <= 1.3 * key_accs[-1].h \
                     and c.x1 > key_accs[-1].x1 + 0.3 * d and 0.0 <= self.pos(c.cy, c.cx) <= 8.0 \
-                    and self._count_verticals(c) in (1, 2) and not _os_env("PS_NOKEYWELD") \
+                    and self._count_verticals(c) in (1, 2) \
                     and not any(o is not c and o.label.startswith("ts_") and abs(o.cx - c.cx) < 0.6 * d for o in syms):
                 c.label = "sharp"   # key-signature sharp (heavy ink) read as a digit
             if c.label in ("sharp", "flat") and clef_comp is not None and not ts_digits:
@@ -2380,13 +2443,13 @@ class StaffReader:
         # a last sharp/flat very close to the first note: accidental; two accidentals one above the other just
         # before the first note: those of a chord (a key signature never stacks two signs in the same column)
         col_ = [c for c in key_accs if key_accs and abs(c.cx - key_accs[-1].cx) < 0.5 * d]
-        if not _os_env("PS_NOKEYCOL") and len(col_) >= 2 and not ts_digits \
+        if len(col_) >= 2 and not ts_digits \
                 and first_event_x - min(c.x1 for c in col_) < 1.5 * d:
             key_accs = [c for c in key_accs if c not in col_]
         elif key_accs and not ts_digits and first_event_x - key_accs[-1].x1 < 1.2 * d and \
                 getattr(key_accs[-1], "_n_sharps", 0) < 2 and \
                 not (ts_head is None and clef_comp is not None and {c.label for c in key_accs} == {"flat"}
-                     and not _os_env("PS_NOKEYCHAIN") and self._flat_chain(key_accs) > len(key_accs)):
+                     and self._flat_chain(key_accs) > len(key_accs)):
             n_exp = abs(self.expected_key) if self.expected_key is not None else None
             if n_exp is None or len(key_accs) > n_exp:
                 key_accs = key_accs[:-1]
@@ -2397,8 +2460,7 @@ class StaffReader:
             # key-signature flats between the clef and the time signature: one vertical stroke each (attached
             # bellies make the symbol recognition lose flats)
             flat_strokes = len(self._header_strokes(clef_comp.x1 + 0.15 * d, ts_head - 0.15 * d))
-        elif ts_head is None and clef_comp is not None and key_accs and kinds == {"flat"} and \
-                not _os_env("PS_NOKEYCHAIN"):
+        elif ts_head is None and clef_comp is not None and key_accs and kinds == {"flat"}:
             # no time signature (following pages): the flats following the first one, at regular intervals,
             # belong to it (belly read as a rest or a head)
             chain = self._flat_chain(key_accs, xs=True)
@@ -2412,7 +2474,7 @@ class StaffReader:
         if len(kinds) == 1:
             n = 0
             for c in key_accs:
-                if c.w < 1.45 * d and not _os_env("PS_NOKEYWIDTH"):
+                if c.w < 1.45 * d:
                     n += 1  # too narrow for two welded signs (the belly of a flat counts as one stroke)
                     continue
                 v = self._count_verticals(c)
@@ -2432,8 +2494,7 @@ class StaffReader:
             if res.time is not None and res.time[1] not in (1, 2, 4, 8, 16, 32) or \
                     res.time is not None and res.time[1] == 1 and res.time[0] > 4:
                 res.time = None  # "19/1": not a time signature
-            if res.time is None and key_accs and len(kinds) == 1 and "flat" in kinds and \
-                    not _os_env("PS_NOKEYBROKEN"):
+            if res.time is None and key_accs and len(kinds) == 1 and "flat" in kinds:
                 # key-signature flat broken in two (stem and belly, scan) read as digits: each group stuck
                 # after the key signature is one more flat
                 last = max(c.x1 for c in key_accs)
@@ -2506,8 +2567,7 @@ class StaffReader:
             typed.append((x, t))
         res.barlines = [(self.gx(x), t) for x, t in typed]
         # ---- measure repeats (⁒): thick oblique stroke between two dots
-        if not _os_env('PS_NOSIMILE'):
-            res.simile_marks = [(self.gx(x), n) for x, n in self._simile_marks(syms, used, header_end)]
+        res.simile_marks = [(self.gx(x), n) for x, n in self._simile_marks(syms, used, header_end)]
         # ---- notated events
         events: list[tuple[float, Event, list[Head]]] = []
         ref = self._head_reference()
@@ -2517,7 +2577,7 @@ class StaffReader:
             hs = [self.heads[i] for i in s.heads]
             if max(h.x1 for h in hs) < header_end:
                 continue
-            if len(hs) == 1 and not hs[0].filled and s.group < 0 and not _os_env("PS_NOFLAGHALF"):
+            if len(hs) == 1 and not hs[0].filled and s.group < 0:
                 fix = self._flags_read_as_half(s, hs[0])
                 if fix is not None:
                     hs[0].used = True
@@ -2540,7 +2600,7 @@ class StaffReader:
             ev.tremolo = s.tremolo
             if getattr(s, "_slash_trem", 0) and not ev.tremolo:
                 ev.tremolo = s._slash_trem
-            if not filled and not ev.tremolo and s.group < 0 and not _os_env("PS_NOSLASHHEAD"):
+            if not filled and not ev.tremolo and s.group < 0:
                 # thick tremolo stroke at the end of a half note's stem, seen as a black head left free
                 far = s.y0 if s.direction == "up" else s.y1
                 for o in self.heads:
@@ -2561,7 +2621,7 @@ class StaffReader:
             shapes = {getattr(h, "shape", None) or self._shape_of(h, s) for h in hs}
             if len(shapes) == 1 and "" not in shapes:
                 ev.notehead = shapes.pop()
-            if filled and not ev.notehead and not _os_env('PS_NOGRACE') and self._small_heads(hs, s, ref):
+            if filled and not ev.notehead and self._small_heads(hs, s, ref):
                 ev._grace_cand = True
             events.append((s.x, ev, hs))
         self._mark_graces(events)
@@ -2569,14 +2629,13 @@ class StaffReader:
         loose = [h for h in self.heads if h.stem is None and not h.filled and not getattr(h, "stroke", False)
                  and h.x0 > header_end
                  and self._ledger_ok(h.x0, h.x1, h.cy)]
-        if not _os_env("PS_NOLOOSEACC"):
-            # stemless "open head" stuck just before a note, at its height: the hollow of a natural or a
-            # sharp, not a whole note
-            stemmed = [self.heads[i] for st in self.stems for i in st.heads]
-            loose = [h for h in loose if not any(
-                -0.2 * d <= o.x0 - h.x1 <= 0.7 * d and abs(o.cy - h.cy) <= 1.2 * d for o in stemmed)]
-            # nor straddling a barline (loop of a flag closed by the barline)
-            loose = [h for h in loose if not any(h.x0 - 0.1 * d < bx < h.x1 + 0.1 * d for bx, _ in self.barlines)]
+        # stemless "open head" stuck just before a note, at its height: the hollow of a natural or a
+        # sharp, not a whole note
+        stemmed = [self.heads[i] for st in self.stems for i in st.heads]
+        loose = [h for h in loose if not any(
+            -0.2 * d <= o.x0 - h.x1 <= 0.7 * d and abs(o.cy - h.cy) <= 1.2 * d for o in stemmed)]
+        # nor straddling a barline (loop of a flag closed by the barline)
+        loose = [h for h in loose if not any(h.x0 - 0.1 * d < bx < h.x1 + 0.1 * d for bx, _ in self.barlines)]
         loose.sort(key=lambda h: h.cx)
         chords: list[list[Head]] = []
         for h in loose:
@@ -2604,9 +2663,15 @@ class StaffReader:
                     ev._comp = x
                     events.append((x.cx, ev, []))
                 break
+            if _os_env("PS_DBGWHOLE") and c.label in ("head_whole", "head_breve", "whole_stack"):
+                print("WHOLE0", self.page, round(self.gx(c.cx)), round(self.gy(c.cy)), "staff_top",
+                      round(float(self.staff.top((self.staff.x0 + self.staff.x1) / 2))), id(c) in used, flush=True)
             if id(c) in used:
                 continue
             if c.label in ("head_whole", "head_breve", "whole_stack"):
+                if _os_env("PS_DBGWHOLE"):
+                    print("WHOLE", self.page, round(self.gx(c.cx)), round(self.gy(c.cy)), c.w, c.h,
+                          round(self.pos(c.cy, c.cx), 1), c.x < header_end, flush=True)
                 if c.x < header_end or not self._ledger_ok(c.x, c.x1, c.cy):
                     continue
                 n_h = max(1, int(round(c.h / (1.0 * d)))) if c.label == "whole_stack" else 1
@@ -2648,13 +2713,13 @@ class StaffReader:
                     c._deferred = True
                     deferred.append(c)  # decided after the whole notes (possible tremolo)
                     continue
-                if c.label == "rest_block" and not _os_env("PS_NOBLOCKSQUEEZE") and \
+                if c.label == "rest_block" and \
                         any(h.x0 < c.x and c.x - 0.5 * d <= h.x1 for h in self.heads if h.stem is not None) and \
                         any(h.x1 > c.x1 and h.x0 <= c.x1 + 0.5 * d for h in self.heads if h.stem is not None):
                     # block squeezed between two neighbouring notes: piece of a slur, not a rest
                     used.add(id(c))
                     continue
-                if c.label == "rest_block" and not _os_env("PS_NOBLOCKSHAPE"):
+                if c.label == "rest_block":
                     # whole / half rest: a solid block (several consecutive full rows), not a piece of slur
                     # (thin curved stroke)
                     mk = c.mask > 0
@@ -2677,7 +2742,7 @@ class StaffReader:
                         c._not_rest = True  # possible tremolo stroke (seen further on)
                         used.add(id(c))
                         continue
-                if c.label in ("rest_quarter", "rest_8th") and not _os_env("PS_NOGRACEREST"):
+                if c.label in ("rest_quarter", "rest_8th"):
                     gh = self._grace_from_rest(c)
                     if gh is not None and _os_env("PS_DBGGR"):
                         print("GRACEREST", self.page, round(self.gx(c.cx)), round(self.gy(c.cy)), c.w, c.h, round(d, 1),
@@ -2713,20 +2778,18 @@ class StaffReader:
         for x, ev, hs in events:
             for h in hs:
                 h.pos = int(round(self.pos(h.cy, h.cx)))
-        if not _os_env("PS_NONETPOS"):
-            self._net_head_positions(events)
-        if not _os_env("PS_NOMIDHEAD"):
-            # three heads in a column on three neighbouring positions: impossible (a second always moves one
-            # head to the other side of the stem); the middle one is the staff line between the two heads of a
-            # third
-            for x, ev, hs in events:
-                if len(hs) < 3:
-                    continue
-                for h in sorted(hs, key=lambda h: h.pos):
-                    lo = [o for o in hs if o.pos == h.pos - 1 and abs(o.cx - h.cx) < 0.3 * d]
-                    hi = [o for o in hs if o.pos == h.pos + 1 and abs(o.cx - h.cx) < 0.3 * d]
-                    if lo and hi and len(hs) >= 3:
-                        hs.remove(h)
+        self._net_head_positions(events)
+        # three heads in a column on three neighbouring positions: impossible (a second always moves one
+        # head to the other side of the stem); the middle one is the staff line between the two heads of a
+        # third
+        for x, ev, hs in events:
+            if len(hs) < 3:
+                continue
+            for h in sorted(hs, key=lambda h: h.pos):
+                lo = [o for o in hs if o.pos == h.pos - 1 and abs(o.cx - h.cx) < 0.3 * d]
+                hi = [o for o in hs if o.pos == h.pos + 1 and abs(o.cx - h.cx) < 0.3 * d]
+                if lo and hi and len(hs) >= 3:
+                    hs.remove(h)
         if self.staff.n_lines == 1:
             # one-line staff: a note attached to the line (above or below, depending on the engraving) is on
             # the line; above / below is only kept if both sides are used (two instruments on the same line)
@@ -2736,10 +2799,8 @@ class StaffReader:
                     for h in hs:
                         if 3 <= h.pos <= 5:
                             h.pos = 4
-        if not _os_env("PS_NOTREM2"):
-            self._double_tremolos(events, used)
-        if not _os_env("PS_NOTREMBARS"):
-            self._tremolo_bars(events, used)
+        self._double_tremolos(events, used)
+        self._tremolo_bars(events, used)
         # ---- accidentals stuck to their head (tight engraving): separated then classified
         extra_acc = self._touching_accidentals(events)
         # slightly small accidental (cut by a staff line) stuck in front of a head
@@ -2769,23 +2830,22 @@ class StaffReader:
                                                                          round(self.gy(st_.y1))), round(d, 1), flush=True)
         # ---- discarded flat belly (first taken for an open head): flat of the head following it at its
         # height, if no accidental was seen for it
-        if not _os_env("PS_NOFLATHEAD"):
-            for fb in self.heads:
-                if not getattr(fb, "_flatbowl", False):
-                    continue
-                best = None
-                for _, ev, hs in events:
-                    for h in hs:
-                        dx = h.x0 - fb.x1
-                        if -0.3 * d <= dx <= 1.0 * d and abs(h.cy - fb.cy) <= 0.6 * d:
-                            if best is None or dx < best[0]:
-                                best = (dx, h)
-                if best is not None:
-                    h = best[1]
-                    near = any(c.label in ACCIDENTALS and 0 <= h.x0 - c.x1 <= 1.5 * d and c.y <= h.cy <= c.y1 + 0.3 * d
-                               for c in syms)
-                    if h.accidental is None and not near:
-                        h.accidental = "flat"
+        for fb in self.heads:
+            if not getattr(fb, "_flatbowl", False):
+                continue
+            best = None
+            for _, ev, hs in events:
+                for h in hs:
+                    dx = h.x0 - fb.x1
+                    if -0.3 * d <= dx <= 1.0 * d and abs(h.cy - fb.cy) <= 0.6 * d:
+                        if best is None or dx < best[0]:
+                            best = (dx, h)
+            if best is not None:
+                h = best[1]
+                near = any(c.label in ACCIDENTALS and 0 <= h.x0 - c.x1 <= 1.5 * d and c.y <= h.cy <= c.y1 + 0.3 * d
+                           for c in syms)
+                if h.accidental is None and not near:
+                    h.accidental = "flat"
         # ---- key signature changes after a barline (cancelling naturals included)
         res.key_changes = self._key_changes(typed, syms, used, events, res.clef)
         if res.key_changes:
@@ -2811,8 +2871,7 @@ class StaffReader:
             if best is not None:
                 best.accidental = ACC_MUSICXML[c.label]
                 used.add(id(c))
-        if not _os_env("PS_NONETACC"):
-            self._net_accidentals(events, header_end)
+        self._net_accidentals(events, header_end)
         # ---- dots (augmentation or staccato)
         dot_x: dict[int, list[float]] = {}
         for c in syms:
@@ -2873,7 +2932,7 @@ class StaffReader:
         for c in self.comps:
             if id(c) in used:
                 continue
-            if not _os_env("PS_NODOT2") and self._double_dot(c):
+            if self._double_dot(c):
                 for x, ev, hs in events:
                     if ev.is_rest or not hs:
                         continue
@@ -2896,7 +2955,7 @@ class StaffReader:
                 if 0.1 * d <= c.cx - hx1 <= 1.6 * d and min(abs(h.cy - c.cy) for h in hs) <= 0.9 * d:
                     ev._dot_cand = True
                     # second dot just to the right: possible double dot
-                    if not _os_env("PS_NODOT2") and any(
+                    if any(
                             o is not c and id(o) not in used and 0.15 * d <= o.w <= 0.65 * d and
                             0.15 * d <= o.h <= 0.65 * d and 0.3 * d <= o.cx - c.cx <= 0.9 * d and
                             abs(o.cy - c.cy) <= 0.2 * d for o in self.comps):
@@ -2923,6 +2982,8 @@ class StaffReader:
             bar = [v for v in self.comps if v not in grp and v.w <= 0.5 * d and v.h >= 2.4 * d
                    and gx0 - 0.1 * d <= v.cx <= gx1 + 0.3 * d and v.y < gy0 and v.y1 > gy1]
             cut = bool(bar) or any(c.label == "ts_cut" for c in grp)
+            if self._not_a_time_change(grp, res, events):
+                continue
             res.time_changes.append((self.gx(gx0), (2, 2) if cut else (4, 4)))
             used.update(id(c) for c in grp + bar)
             for v in bar:
@@ -2936,7 +2997,7 @@ class StaffReader:
                 groups_ts.append([c])
         for gts in groups_ts:
             t = self._time_from(gts)
-            if t is not None:
+            if t is not None and not self._not_a_time_change(gts, res, events):
                 res.time_changes.append((self.gx(min(g.x for g in gts)), t))
                 used.update(id(g) for g in gts)
         # ---- clef changes in the middle of the staff
@@ -2944,7 +3005,8 @@ class StaffReader:
             bx0, bx1, by0, by1 = (float(v) for v in _os_env("PS_DBGSYMS").split(","))
             for c in self.comps:
                 gx_, gy_ = self.gx(c.cx), c.cy + self.y_lo
-                if bx0 <= gx_ <= bx1 and by0 <= gy_ <= by1:
+                if bx0 <= gx_ <= bx1 and by0 <= gy_ <= by1 or (_os_env("PS_DBGSYMSOV") and self.gx(c.x) <= bx1 and self.gx(c.x1) >= bx0
+                                                              and c.y + self.y_lo <= by1 and c.y1 + self.y_lo >= by0):
                     print("SYM", c.label, int(self.gx(c.x)), int(c.y + self.y_lo), c.w, c.h, id(c) in used,
                           any(c.x <= h.cx <= c.x1 and c.y <= h.cy <= c.y1 for h in self.heads),
                           c in syms, flush=True)
@@ -2960,45 +3022,94 @@ class StaffReader:
                 # time signature (two digits welded on a scan), not a second clef
                 if clef_comp is not None and res.time is None and c.x1 < first_event_x and \
                         not any(bx < c.x for bx, _ in self.barlines if bx > header_end + d) and \
-                        not (c.label in ("clef_C", "clef_F") and c.h < 0.85 * clef_comp.h
-                             and not _os_env("PS_NOSMALLCLEF")):
+                        not (c.label in ("clef_C", "clef_F") and c.h < 0.85 * clef_comp.h):
                     continue  # (a reduced change clef is not a time signature)
                 res.clef_changes.append((self.gx(c.x), self._clef_from(c)))
                 used.add(id(c))
-        if not _os_env("PS_NOCLEFHEAD"):
-            # clef (bass, C) in the middle of the staff, a piece of which was taken for a stemless head (whole
-            # note): the clef wins, the whole note disappears
-            for c in self.comps:
-                if _os_env("PS_DBGSYMS") and c.label in ("clef_C", "clef_F"):
-                    print("CC", int(self.gx(c.x)), id(c) in used, any(c is s_ for s_ in syms), c is clef_comp, c.x <= header_end, c.h,
-                          self._clef_placement_ok(c), round(c.dist, 2), flush=True)
-                # (identity: comparing two components compares their images, ambiguous)
-                if id(c) in used or c.label not in ("clef_F", "clef_C") or c is clef_comp \
+        # clef (bass, C) in the middle of the staff, a piece of which was taken for a stemless head (whole
+        # note): the clef wins, the whole note disappears
+        for c in self.comps:
+            if _os_env("PS_DBGSYMS") and c.label in ("clef_C", "clef_F"):
+                print("CC", int(self.gx(c.x)), id(c) in used, any(c is s_ for s_ in syms), c is clef_comp, c.x <= header_end, c.h,
+                      self._clef_placement_ok(c), round(c.dist, 2), flush=True)
+            # (identity: comparing two components compares their images, ambiguous)
+            if id(c) in used or c.label not in ("clef_F", "clef_C") or c is clef_comp \
                         or any(c is s_ for s_ in syms):
-                    continue
-                if c.x <= header_end or c.h < 2.2 * d or not self._clef_placement_ok(c):
-                    continue
-                inside = [h for h in self.heads if c.x <= h.cx <= c.x1 and c.y <= h.cy <= c.y1]
+                continue
+            if c.x <= header_end or c.h < 2.2 * d or not self._clef_placement_ok(c):
+                continue
+            inside = [h for h in self.heads if c.x <= h.cx <= c.x1 and c.y <= h.cy <= c.y1]
 
-                def _stem_in_clef(h):
-                    # "stem" that is only one of the vertical strokes of the C clef
-                    st_ = self.stems[h.stem] if isinstance(h.stem, int) and 0 <= h.stem < len(self.stems) else None
-                    return st_ is not None and c.x - 0.2 * d <= st_.x <= c.x1 + 0.2 * d and \
+            def _stem_in_clef(h):
+                # "stem" that is only one of the vertical strokes of the C clef
+                st_ = self.stems[h.stem] if isinstance(h.stem, int) and 0 <= h.stem < len(self.stems) else None
+                return st_ is not None and c.x - 0.2 * d <= st_.x <= c.x1 + 0.2 * d and \
                         st_.y0 >= c.y - 0.6 * d and st_.y1 <= c.y1 + 0.6 * d
-                if _os_env("PS_DBGSYMS"):
-                    print("CLEFHEAD", int(self.gx(c.x)), c.label, len(inside), [(h.stem, _stem_in_clef(h)) for h in inside],
-                          [(self.stems[h.stem].x, self.stems[h.stem].y0, self.stems[h.stem].y1, c.x, c.x1, c.y, c.y1)
-                           for h in inside if isinstance(h.stem, int)], flush=True)
-                if not inside or any(h.stem is not None and not _stem_in_clef(h) for h in inside):
-                    continue
-                ids_ = {id(h) for h in inside}
-                ghost = [t for t in events if t[2] and all(id(h) in ids_ for h in t[2])]
-                if not ghost or any(t[1].duration_type not in ("whole", "half") for t in ghost):
-                    continue
-                for t in ghost:
-                    events.remove(t)
-                res.clef_changes.append((self.gx(c.x), self._clef_from(c)))
-                used.add(id(c))
+            if _os_env("PS_DBGSYMS"):
+                print("CLEFHEAD", int(self.gx(c.x)), c.label, len(inside), [(h.stem, _stem_in_clef(h)) for h in inside],
+                      [(self.stems[h.stem].x, self.stems[h.stem].y0, self.stems[h.stem].y1, c.x, c.x1, c.y, c.y1)
+                       for h in inside if isinstance(h.stem, int)], flush=True)
+            if not inside or any(h.stem is not None and not _stem_in_clef(h) for h in inside):
+                continue
+            ids_ = {id(h) for h in inside}
+            ghost = [t for t in events if t[2] and all(id(h) in ids_ for h in t[2])]
+            if not ghost or any(t[1].duration_type not in ("whole", "half") for t in ghost):
+                continue
+            for t in ghost:
+                events.remove(t)
+            res.clef_changes.append((self.gx(c.x), self._clef_from(c)))
+            used.add(id(c))
+        # bass clef in the middle of the staff taken for a note (its round body read as a head, touching a
+        # rest or a slur): shape and placement of an F clef — top on the top line, two dots on the right
+        # between lines 4-5 and 3-4, no stem
+        for c in self.comps:
+            if id(c) in used or c.label not in ("note", "head_whole", "other") or c is clef_comp \
+                        or c.x <= header_end:
+                continue
+            if _os_env("PS_DBGFR") and c.h > 2 * d:
+                print("FR", int(self.gx(c.x)), c.label, round(c.w / d, 2), round(c.h / d, 2), self._has_long_vertical(c), flush=True)
+            if not (2.4 * d <= c.h <= 4.0 * d and 1.7 * d <= c.w <= 2.8 * d) or self._has_long_vertical(c):
+                continue
+            xg_ = self.gx(c.cx)
+            top_ = float(self.staff.top(xg_)) - self.y_lo
+            if abs(c.y - top_) > 0.8 * d or self.clf is None:
+                continue
+            # shape of an F clef: round body at the top (on line 4), tail going down to the left (towards
+            # line 1-2), nothing at the bottom right, the dots column on the right with ink around lines
+            # 4-5 and 3-4
+            m_ = c.mask > 0
+            H_, W_ = m_.shape
+
+            def _row(pos_):
+                return int(round(float(self.staff.pos_to_y(pos_, xg_)) - self.y_lo - c.y))
+            r2, r3, r4 = _row(2.5), _row(3.5), _row(6.5)
+            if not (0 < r4 < r3 < r2 < H_):
+                continue
+            bl = m_[r2:, : W_ // 3].mean() if r2 < H_ else 0.0
+            br = m_[r3:, W_ // 2:].mean()
+            top_mid = m_[:r3, W_ // 3: 3 * W_ // 4].mean()
+            dcol = m_[:, int(W_ * 0.8):]
+            dy = np.nonzero(dcol.any(axis=1))[0]
+            dpos = [self.pos(c.y + int(y_), xg_) for y_ in dy]
+            # (the two dots reach from about position 7.4 down to 4.6: a dynamic "f" crossing the staff
+            # stops short of that)
+            ok_dots = bool(len(dpos)) and 4.0 <= min(dpos) <= 4.9 and 7.1 <= max(dpos) <= 8.0
+            if _os_env("PS_DBGFR"):
+                print("FR2", self.staff.index, int(self.gx(c.x)), int(c.y + self.y_lo), round(bl, 2), round(br, 2), round(top_mid, 2),
+                      [round(p_, 1) for p_ in dpos[:1] + dpos[-1:]], ok_dots, flush=True)
+            if not (bl >= 0.15 and br <= 0.05 and top_mid >= 0.4 and ok_dots):
+                continue
+            inside = [h for h in self.heads if c.x <= h.cx <= c.x1 and c.y <= h.cy <= c.y1]
+            if any(h.stem is not None for h in inside):
+                continue
+            ids_ = {id(h) for h in inside}
+            for t in [t for t in events if t[2] and all(id(h) in ids_ for h in t[2])]:
+                events.remove(t)
+            if _os_env("PS_DBGFR"):
+                print("FRACC", self.page, self.staff.index, int(self.gx(c.x)), int(c.y + self.y_lo), flush=True)
+            c.label = "clef_F"
+            res.clef_changes.append((self.gx(c.x), self._clef_from(c)))
+            used.add(id(c))
         # ---- triolets
         evx = sorted([(x, ev) for x, ev, _ in events], key=lambda t: t[0])
         for c in syms:
@@ -3062,13 +3173,12 @@ class StaffReader:
             res.events.append((self.gx(x), ev))
         res.events.sort(key=lambda e: e[0])
         self._curves(events, header_end)
-        if not _os_env("PS_NOGLISS"):
-            self._glissandos(events)
+        self._glissandos(events)
         # numbers written above the staff (number of measures of a multi-measure rest); digits the size of a
         # time signature, just above the staff (a tempo, a fingering or a text are smaller or higher)
         digits = [c for c in self.comps if c.label.startswith("ts_") and c.label[3:].isdigit()
                   and id(c) not in used and c.dist < P("symbol_accept") + 2.0 and c.x > header_end
-                  and 7.5 <= self.pos(c.cy, c.cx) <= (13.5 if _os_env("PS_MRHIGH") else 12.2)
+                  and 7.5 <= self.pos(c.cy, c.cx) <= (12.2)
                   and 1.4 * d <= c.h <= 2.8 * d]   # (higher: tempo "♩ = 148")
         for g in self._digit_groups(digits):
             try:
@@ -3082,11 +3192,10 @@ class StaffReader:
         if span is not None:
             # false notes read on the digits of the time signature
             res.events = [(x, e) for x, e in res.events if not (span[0] - 0.4 * d <= x <= span[1] + 0.4 * d)]
-        if not _os_env("PS_NOTENTATIVE"):
-            try:
-                res.tentative = self._tentative_events(used, header_end, res.events)
-            except Exception:  # noqa: BLE001 — optional hypotheses
-                res.tentative = []
+        try:
+            res.tentative = self._tentative_events(used, header_end, res.events)
+        except Exception:  # noqa: BLE001 — optional hypotheses
+            res.tentative = []
         return res
 
     REST_TYPES = {"rest_quarter": "quarter", "rest_8th": "eighth", "rest_16th": "16th"}
@@ -3208,6 +3317,10 @@ class StaffReader:
             if id(c) in used or c.x < header_end or c.label.startswith(("clef", "barline", "head")) \
                     or c.label in ("multirest",):
                 continue
+            if _os_env("PS_DBGSIM"):
+                bx0, bx1, by0, by1 = (float(v) for v in _os_env("PS_DBGSIM").split(","))
+                if bx0 <= self.gx(c.cx) <= bx1 and by0 <= c.cy + self.y_lo <= by1:
+                    print("SIMC", c.label, int(self.gx(c.x)), int(c.y + self.y_lo), c.w, c.h, self._slash_like(c), flush=True)
             if self._slash_like(c):
                 slashes.append(c)
         if not slashes:
@@ -3233,13 +3346,20 @@ class StaffReader:
                   and x0 - 0.9 * d <= p.cx and p.cy >= y0 - 0.5 * d and p.cx <= cx]
             lr = [p for p in dots if p.cx > cx + 0.2 * d and p.cy > cy + 0.2 * d
                   and p.cx <= x1 + 0.9 * d and p.cy <= y1 + 0.5 * d]
+            if _os_env("PS_DBGSIM"):
+                print("SIMG", int(self.gx(x0)), int(y0 + self.y_lo), len(grp), len(ul), len(lr),
+                      any(x0 - 2.0 * d < h.cx < x1 + 2.0 * d for h in self.heads), flush=True)
             if not ul or not lr:
-                continue  # the sign has its two dots (top left, bottom right)
+                # the sign has its two dots (top left, bottom right); one of them can be lost with a staff
+                # line it sits on (scan): one dot is enough for a stroke centred on the middle line
+                if not (ul or lr) or abs(self.pos(cy, cx) - 4.0) > 1.0:
+                    continue
             # a note (even stemless) or a rest very close: not an isolated sign
             if any(x0 - 2.0 * d < h.cx < x1 + 2.0 * d for h in self.heads):
                 continue
+            dots_ = {id(p) for p in ul[:1] + lr[:1]}
             if any(o.label.startswith(("head", "rest")) and id(o) not in used and o not in grp
-                   and x0 - 1.5 * d < o.cx < x1 + 1.5 * d for o in syms):
+                   and id(o) not in dots_ and x0 - 1.5 * d < o.cx < x1 + 1.5 * d for o in syms):
                 continue
             for c in grp + ul[:1] + lr[:1]:
                 used.add(id(c))
@@ -3474,8 +3594,6 @@ class StaffReader:
     def _shape_of(self, h, s=None) -> str:
         """Shape of a detected head: '' (oval) or 'diamond'."""
         from .noteheads import classify_head
-        if _os_env("PS_NOX"):
-            return ""
         try:
             sh = classify_head(self.B, h.x0, h.y0, h.x1, h.y1, self.d, h.filled,
                                s.x if s is not None else None, s.w if s is not None else 0)
@@ -3560,6 +3678,11 @@ class StaffReader:
             limit = (min(nxt) - 0.25 * d) if nxt else bx + 9 * d
             cand = sorted([c for c in syms if id(c) not in used and c.label in ("sharp", "flat", "natural")
                            and bx < c.cx and c.x1 <= limit and c.x < bx + 9 * d], key=lambda c: c.x)
+            if os.environ.get("PS_DBGKEYCH"):
+                print("KEYCH bar", round(self.gx(bx)), _t, "limit", round(limit - bx, 1), "cand",
+                      [(c.label, round(c.x - bx, 1), id(c) in used) for c in cand],
+                      "near", [(c.label, round(c.x - bx, 1), id(c) in used) for c in syms
+                               if bx < c.cx < bx + 9 * d], flush=True)
             if not cand or cand[0].x - bx > 2.8 * d:
                 continue
             group = [cand[0]]
@@ -3614,6 +3737,8 @@ class StaffReader:
                     if k < 7 and abs(cpos - (ref[k] - shift)) <= 1.3:
                         ok += 1
                     k += 1
+                if os.environ.get("PS_DBGKEYCH"):
+                    print("KEYCH pos", round(self.gx(bx)), "ok", ok, "tested", tested, "n", n, "shift", shift, flush=True)
                 if tested == 0 or ok < 0.7 * tested:
                     for c in group:
                         if hasattr(c, "_merged_acc"):
@@ -3630,6 +3755,8 @@ class StaffReader:
                            min(abs(self.pos(c.cy, c.cx) - q) for q in places) <= 1.0 for c in group):
                     continue
                 fifths = 0
+            if os.environ.get("PS_DBGKEYCH"):
+                print("KEYCH out", round(self.gx(bx)), fifths, flush=True)
             out.append((self.gx(group[0].x), fifths))
             used.update(id(c) for c in group)
             self._key_comps.update(id(c) for c in group)
@@ -3850,20 +3977,19 @@ class StaffReader:
         lt = max(1.0, self.staff.line_thickness)
         k = max(3, int(round(0.32 * d)))
         thick = cv2.morphologyEx(R, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-        if not _os_env("PS_NOTHICKARC"):
-            # thick middle of a slur (digital engraving: the curve thickens in the centre): long and thin, it
-            # stays in the curve image. Heads (round) and beams (thicker) are erased.
-            nt, lt_lab, st_t, _ = cv2.connectedComponentsWithStats(thick, connectivity=8)
-            for j in range(1, nt):
-                x_, y_, w_, h_, a_ = st_t[j]
-                if w_ >= 1.2 * d and h_ <= 1.0 * d and a_ / float(w_) <= 0.38 * d:
-                    sub_ = thick[y_:y_ + h_, x_:x_ + w_]
-                    sub_[lt_lab[y_:y_ + h_, x_:x_ + w_] == j] = 0
+        # thick middle of a slur (digital engraving: the curve thickens in the centre): long and thin, it
+        # stays in the curve image. Heads (round) and beams (thicker) are erased.
+        nt, lt_lab, st_t, _ = cv2.connectedComponentsWithStats(thick, connectivity=8)
+        for j in range(1, nt):
+            x_, y_, w_, h_, a_ = st_t[j]
+            if w_ >= 1.2 * d and h_ <= 1.0 * d and a_ / float(w_) <= 0.38 * d:
+                sub_ = thick[y_:y_ + h_, x_:x_ + w_]
+                sub_[lt_lab[y_:y_ + h_, x_:x_ + w_] == j] = 0
         thin = R.copy()
         thin[cv2.dilate(thick, np.ones((3, 3), np.uint8)) > 0] = 0
         thin[cv2.dilate(self.vopen, np.ones((1, 3), np.uint8)) > 0] = 0
         for c in self.symbols:
-            if c.label == "barline" and not _os_env("PS_NOBARTIE"):
+            if c.label == "barline":
                 # slur touching the barline (tie over the barline): a single component; the vertical stroke is
                 # already erased (vertical opening), the curve remains
                 continue
@@ -4148,9 +4274,26 @@ class StaffReader:
                 groups.append([c])
         return groups
 
+    def _pixel_number(self, bar: Comp, used) -> int:
+        """Number above the bar in the pixel font of an old music program (rest_numbers), 0 if there is none."""
+        d = self.d
+        x0, x1 = max(0, int(bar.cx - 3 * d)), min(self.B.shape[1], int(bar.cx + 3 * d) + 1)
+        top = float(self.staff.top(self.gx(bar.cx))) - self.y_lo
+        y0, y1 = max(0, int(top - 5.5 * d)), max(0, int(top - 0.3 * d))
+        got = pixel_number(self.page_ink[y0:y1, x0:x1], bar.cx - x0, d)
+        if got is None:
+            return 0
+        for x, y, w, h in got[1]:
+            used.update(id(c) for c in self.comps if x0 + x - 2 <= c.cx <= x0 + x + w + 2
+                        and y0 + y - 2 <= c.cy <= y0 + y + h + 2)
+        return got[0]
+
     def _multirest_count(self, bar: Comp, syms, used) -> int:
         """Number written above (or below) a multi-measure rest bar."""
         d = self.d
+        n = self._pixel_number(bar, used)
+        if n:
+            return n
         # the number is centred above the bar (a tempo "♩ = 66" written higher starts at the start of the
         # measure); a digit just above the centre counts even if it was already used elsewhere (also read as a
         # tuplet, time signature…)
@@ -4158,9 +4301,9 @@ class StaffReader:
         digits = [c for c in self.comps if c.label.startswith("ts_") and c.label[3:].isdigit()
                   and (id(c) not in used or (abs(c.cx - bar.cx) <= half and 7.5 <= self.pos(c.cy, c.cx) <= 11.5))
                   and bar.x - 0.5 * d <= c.cx <= bar.x1 + 0.5 * d
-                  and (_os_env("PS_NOMRCENTER") or abs(c.cx - bar.cx) <= half + 1.5 * d)
+                  and (abs(c.cx - bar.cx) <= half + 1.5 * d)
                   and c.dist < P("symbol_accept") + 2.0
-                  and (self.pos(c.cy, c.cx) >= (7.5 if not _os_env("PS_MRDIGIT85") else 8.5)
+                  and (self.pos(c.cy, c.cx) >= (7.5)
                        or self.pos(c.cy, c.cx) <= -0.5)]
         if not digits:
             return 1
@@ -4177,8 +4320,7 @@ class StaffReader:
         for c in g:
             used.update(id(x) for x in getattr(c, "_parts", [c]))
         labs = [c.label[3:] for c in g]
-        if not _os_env("PS_NOMRDIGIT"):
-            labs = [_digit_shape_fix(c.mask, l) for c, l in zip(g, labs)]
+        labs = [_digit_shape_fix(c.mask, l) for c, l in zip(g, labs)]
         try:
             n = int("".join(labs))
         except ValueError:
@@ -4231,12 +4373,8 @@ class StaffReader:
                 missing.append(lp)
         if not missing:
             pass
-        elif _os_env("PS_NOLEDGERTOL") or len(need) < 2 or len(missing) > 1 or missing[0] == need[-1]:
+        elif len(need) < 2 or len(missing) > 1 or missing[0] == need[-1]:
             return False
-        # (a line far from the head may be missing on a cleaned scan: the others are enough, including the one
-        # touching the head)
-        if _os_env("PS_NOLEDGEROVER"):
-            return True
         # the line closest to the head extends beyond the head on both sides and stays thin: otherwise it is
         # the stroke of a letter ("B" of a rehearsal mark, "tr"…)
         y = int(round(float(self.staff.pos_to_y(need[-1], xm)) - self.y_lo))
@@ -4454,7 +4592,23 @@ class StaffReader:
         """Clef change in the middle of the staff: the clef occupies the staff like a clef (a dynamic
         "f", a chord with its flats, a text are not placed that way)."""
         d = self.d
-        if check_dist and c.dist > P("symbol_accept") - 2.0:
+        lim = P("symbol_accept") - 2.0
+        if c.label == "clef_C" and 1.1 * d <= c.w <= 2.8 * d:
+            # C clef in the middle of the staff (change clef, often drawn thinner than the model): its distance is
+            # higher; a placement that fits a C clef exactly (reduced: centred on a line; full size: top and bottom
+            # shifted by the same whole number of spaces) is a strong enough clue
+            pc_ = self.pos(c.cy, c.cx)
+            xg_ = self.gx(c.cx)
+            ot_ = (c.y - (float(self.staff.top(xg_)) - self.y_lo)) / d
+            ob_ = (c.y1 - (float(self.staff.bottom(xg_)) - self.y_lo)) / d
+            if 2.2 * d <= c.h <= 3.6 * d:
+                tight = abs(pc_ - 2 * round(pc_ / 2)) <= 0.35 and 2 <= round(pc_) <= 8
+            else:
+                tight = 3.6 * d < c.h <= 4.6 * d and abs(ot_ - ob_) <= 0.4 and abs(ot_) <= 2.3 \
+                    and abs(abs(ot_) - round(abs(ot_))) <= 0.25
+            if tight:
+                lim = P("symbol_accept") - 1.0
+        if check_dist and c.dist > lim:
             return False
         xg = self.gx(c.cx)
         top = float(self.staff.top(xg)) - self.y_lo
@@ -4488,13 +4642,13 @@ class StaffReader:
             # alto C clef: the clef covers the staff; tenor C clef, soprano, mezzo-soprano: shifted by one or
             # two staff spaces, top and bottom by the same amount
             off_t, off_b = c.y - top, c.y1 - bot
-            if not _os_env("PS_NOCLEFCSMALL") and 2.2 * d <= c.h <= 3.6 * d and c.w <= 2.6 * d:
+            if 2.2 * d <= c.h <= 3.6 * d and c.w <= 2.6 * d:
                 # reduced C clef (change in the middle of the staff): centred on its line
                 pc_ = self.pos(c.cy, c.cx)
                 if abs(pc_ - 2 * round(pc_ / 2)) <= 0.45 and 2 <= round(pc_) <= 8:
                     return True
             return abs(off_t - off_b) <= 0.8 * d and abs(off_t) <= 2.3 * d and \
-                (abs(off_t) <= 0.8 * d or not _os_env("PS_NOCLEFC4") and abs(abs(off_t) / d - round(abs(off_t) / d)) <= 0.4)
+                (abs(off_t) <= 0.8 * d or abs(abs(off_t) / d - round(abs(off_t) / d)) <= 0.4)
         # treble clef (possibly reduced): extends beyond the staff at the top and bottom
         return c.y <= top - 0.2 * d and c.y1 >= bot + 0.5 * d and 4.6 * d <= c.h <= 9.5 * d
 
@@ -4533,46 +4687,45 @@ class StaffReader:
                 if len(digits) == 2 and digits[1] in (2, 4, 8, 16) and 1 <= digits[0] <= 16:
                     return (digits[0], digits[1]), [a, b]
         clef_seen = any(c.label in ("clef_G", "clef_F", "clef_C") and c.x1 <= x_min + 0.5 * d for c in self.comps)
-        if not _os_env("PS_NOTALLTS"):
-            # digits of a narrow font touching on the 3rd line (scan): a single component four staff spaces
-            # tall, cut in two on the middle line
-            tall = [c for c in self.comps if c.x >= x_min and c.x1 <= x_max and 3.0 * d <= c.h <= 4.9 * d
-                    and 0.8 * d <= c.w <= 2.2 * d and c.x <= x_min + (7.0 if clef_seen else 12.0) * d
-                    and c.label not in ("clef_G", "clef_F", "clef_C")
-                    and (c.label != "note" or c.w >= 1.5 * d)  # a stemmed note is narrower
-                    # a quarter rest (three staff spaces tall) is not a welded "3/4"
-                    and (not c.label.startswith("rest") or c.w >= 1.3 * d or _os_env("PS_NOTALLREST"))
-                    and self.pos(c.y, c.cx) >= 7.0 and self.pos(c.y1, c.cx) <= 1.0]
-            for c in tall:
-                # row of the middle line (position 4) in the component's mask
-                ys = [yy for yy in range(c.y, c.y1) if self.pos(yy, c.cx) <= 4.0]
-                if not ys:
-                    continue
-                cut = ys[0] - c.y
-                digits = []
-                for k, sub in enumerate((c.mask[:cut], c.mask[cut:])):
-                    rows = np.nonzero(sub.any(axis=1))[0]
-                    cols = np.nonzero(sub.any(axis=0))[0]
-                    if len(rows) < 0.8 * d or len(cols) == 0:
-                        break
-                    sub = sub[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
-                    kk = int(round(self.staff.line_thickness)) + 3
-                    sub_ = cv2.morphologyEx(np.pad(sub, ((kk, kk), (0, 0))), cv2.MORPH_CLOSE,
-                                            np.ones((kk, 1), np.uint8))[kk:-kk]
-                    dh = sub_.shape[0]
-                    if sub_.shape[1] / dh < 0.55:
-                        sub_ = (cv2.resize(sub_ * 255, (max(3, int(0.72 * dh)), dh), interpolation=cv2.INTER_LINEAR)
-                                > 127).astype(np.uint8)
-                    f = component_features(sub_, dh / 2.0, 8.0 if k == 0 else 4.0, 4.0 if k == 0 else 0.0)
-                    dg = _digit_by_topology(clf, sub_, f)
-                    if dg is None:
-                        break
-                    digits.append(dg)
-                if len(digits) == 2 and digits[1] in (2, 4, 8, 16) and 1 <= digits[0] <= 16:
-                    if _os_env("PS_DEBUG_TALLTS"):
-                        print("TALLTS", self.page, int(self.gx(c.x)), int(self.gy(c.y)), c.w, c.h, round(d, 1),
-                              digits, round((c.x - x_min) / d, 1), c.label)
-                    return (digits[0], digits[1]), [c]
+        # digits of a narrow font touching on the 3rd line (scan): a single component four staff spaces
+        # tall, cut in two on the middle line
+        tall = [c for c in self.comps if c.x >= x_min and c.x1 <= x_max and 3.0 * d <= c.h <= 4.9 * d
+                and 0.8 * d <= c.w <= 2.2 * d and c.x <= x_min + (7.0 if clef_seen else 12.0) * d
+                and c.label not in ("clef_G", "clef_F", "clef_C")
+                and (c.label != "note" or c.w >= 1.5 * d and c.dist >= 4.0)  # a stemmed note is narrower
+                # a quarter rest (three staff spaces tall) is not a welded "3/4"
+                and (not c.label.startswith("rest") or c.w >= 1.3 * d)
+                and self.pos(c.y, c.cx) >= 7.0 and self.pos(c.y1, c.cx) <= 1.0]
+        for c in tall:
+            # row of the middle line (position 4) in the component's mask
+            ys = [yy for yy in range(c.y, c.y1) if self.pos(yy, c.cx) <= 4.0]
+            if not ys:
+                continue
+            cut = ys[0] - c.y
+            digits = []
+            for k, sub in enumerate((c.mask[:cut], c.mask[cut:])):
+                rows = np.nonzero(sub.any(axis=1))[0]
+                cols = np.nonzero(sub.any(axis=0))[0]
+                if len(rows) < 0.8 * d or len(cols) == 0:
+                    break
+                sub = sub[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+                kk = int(round(self.staff.line_thickness)) + 3
+                sub_ = cv2.morphologyEx(np.pad(sub, ((kk, kk), (0, 0))), cv2.MORPH_CLOSE,
+                                        np.ones((kk, 1), np.uint8))[kk:-kk]
+                dh = sub_.shape[0]
+                if sub_.shape[1] / dh < 0.55:
+                    sub_ = (cv2.resize(sub_ * 255, (max(3, int(0.72 * dh)), dh), interpolation=cv2.INTER_LINEAR)
+                            > 127).astype(np.uint8)
+                f = component_features(sub_, dh / 2.0, 8.0 if k == 0 else 4.0, 4.0 if k == 0 else 0.0)
+                dg = _digit_by_topology(clf, sub_, f)
+                if dg is None:
+                    break
+                digits.append(dg)
+            if len(digits) == 2 and digits[1] in (2, 4, 8, 16) and 1 <= digits[0] <= 16:
+                if _os_env("PS_DEBUG_TALLTS"):
+                    print("TALLTS", self.page, int(self.gx(c.x)), int(self.gy(c.y)), c.w, c.h, round(d, 1),
+                          digits, round((c.x - x_min) / d, 1), c.label)
+                return (digits[0], digits[1]), [c]
         return None
 
     def _merge_broken_digit(self, row: list, other: list, upper: bool) -> list:
@@ -4608,8 +4761,6 @@ class StaffReader:
         """Tuplet digit: very close to the notes of the group (at the end of the stems, on the beam,
         or above the heads) — not several staff spaces further, where the dynamics are (an "f"
         read as "3"). heads_lists: heads of each note."""
-        if _os_env("PS_NOTUPNEAR"):
-            return True
         d = self.d
         hs = [h for hl in heads_lists for h in (hl or [])]
         if not hs:
@@ -4667,7 +4818,7 @@ class StaffReader:
         for c in self.comps:
             if any(c is p for p in pool) or c.label in ("barline", "multirest") or c.label.startswith("clef"):
                 continue
-            if not _os_env("PS_NOTSINNER") and any(p.x <= c.x and c.x1 <= p.x1 and p.y <= c.y and c.y1 <= p.y1
+            if any(p.x <= c.x and c.x1 <= p.x1 and p.y <= c.y and c.y1 <= p.y1
                                                    for p in digits):
                 continue  # piece inside the box of a read digit (inside of the "6"): not a broken piece
             if c.x >= x0 and c.x1 <= x1 and c.h <= 2.4 * d and c.w <= 1.6 * d \
@@ -4692,17 +4843,34 @@ class StaffReader:
             halves.append([m])
         return (halves[0], halves[1]) if changed else None
 
+    def _not_a_time_change(self, group: list[Comp], res, events: list) -> bool:
+        """Signs in the middle of the staff that look a little like a time signature: quarter rest broken in two by the scan
+        ("9/2" from its upper half), natural before a note ("¢"). Only for signs the classifier is unsure of."""
+        d = self.d
+        if min(c.dist for c in group) < 5.5:
+            return False
+        x0, x1 = min(c.x for c in group), max(c.x1 for c in group)
+        y0, y1 = min(c.y for c in group), max(c.y1 for c in group)
+        if len(group) == 1 and (y1 - y0 < 1.7 * d or x1 - x0 < 1.2 * d):
+            return True   # a single digit, or an arc much narrower than a "C"
+        gx0 = self.gx(x0)
+        start = max([x for x, _t in res.barlines if x < gx0 + 0.3 * d] + [res.header_end])
+        if any(start < self.gx(x) < gx0 - 0.5 * d for x, _ev, _hs in events):
+            return True   # in the middle of a measure
+        # (a time signature is not stuck to the note that follows it)
+        return x1 - x0 < 1.6 * d and any(
+            not ev.is_rest and hs and -0.2 * d <= min(h.x0 for h in hs) - x1 <= 1.2 * d for _x, ev, hs in events)
+
     def _time_from(self, digits: list[Comp]) -> Optional[tuple[int, int]]:
         d = self.d
         for c in digits:
             # "C" / "¢": a sign centred on the staff (not half of a "6")
             if c.label in ("ts_common", "ts_cut") and c.h >= 1.5 * d and 3.0 <= self.pos(c.cy, c.cx) <= 5.0:
                 return (4, 4) if c.label == "ts_common" else (2, 2)
-        broken = None if _os_env("PS_NOTSUNION") else self._broken_halves(digits)
+        broken = self._broken_halves(digits)
         if broken is None:
             for c in digits:
-                if c.label in ("ts_common", "ts_cut") and _os_env("PS_NOTSUNION"):
-                    return (4, 4) if c.label == "ts_common" else (2, 2)
+                pass
             top = sorted([c for c in digits if self.pos(c.cy, c.cx) > 4], key=lambda c: c.x)
             bot = sorted([c for c in digits if self.pos(c.cy, c.cx) <= 4], key=lambda c: c.x)
         else:
@@ -4906,14 +5074,13 @@ def large_time_signatures(binary: np.ndarray, removed: np.ndarray, ps: PageStave
         fill = m.mean()
         if not (0.2 <= fill <= 0.75):
             continue
-        if not _os_env("PS_NOBIGTSBAR"):
-            if _through_vertical(binary, m, x, y, d):
-                continue  # barline (with text welded to it) crossing the staves: not a time signature
-            cx_ = x + w / 2
-            x0s = [st.x0 for st in ps.staves if st.x0 - d <= cx_ <= st.x1 and
-                   float(st.top(cx_)) - 4 * d <= y + h and float(st.bottom(cx_)) + 4 * d >= y]
-            if x0s and cx_ < min(x0s) + 3.0 * d:
-                continue  # brace or bracket at the start of the system, not a time signature
+        if _through_vertical(binary, m, x, y, d):
+            continue  # barline (with text welded to it) crossing the staves: not a time signature
+        cx_ = x + w / 2
+        x0s = [st.x0 for st in ps.staves if st.x0 - d <= cx_ <= st.x1 and
+               float(st.top(cx_)) - 4 * d <= y + h and float(st.bottom(cx_)) + 4 * d >= y]
+        if x0s and cx_ < min(x0s) + 3.0 * d:
+            continue  # brace or bracket at the start of the system, not a time signature
         # two digits one above the other: cut at the narrowest row near the middle
         rows = m.sum(axis=1)
         lo, hi = int(0.4 * h), int(0.6 * h)
@@ -5149,8 +5316,27 @@ def assign_gap_components(removed: np.ndarray, staves, splits):
 LOWRES_GRAY: list = [None]  # grey image of the current page, if low resolution
 
 
+def synthetic_result(st: Staff, bars) -> StaffResult:
+    """Staff of a system that is not re-read (systems corrected by hand: system unchanged, its
+    measures are put back after the reading): one whole-measure rest per measure, at the place of
+    the measures already read. bars: [[x, width, number of measures]] (several measures: multi-
+    measure rest)."""
+    r = StaffResult(staff=st)
+    r._synthetic = True
+    r.header_end = float(bars[0][0])
+    r.barlines = [(float(x + w), "regular") for x, w, _n in bars[:-1]]
+    for x, w, n in bars:
+        e = Event(kind="rest", duration_type="whole", measure_rest=True)
+        if n > 1:
+            e.multi_rest = int(n)
+        r.events.append((float(x + w / 2), e))
+    return r
+
+
 def read_page(binary: np.ndarray, removed: np.ndarray, ps: PageStaves, page_index: int,
-              expected_keys: Optional[dict] = None) -> list[StaffResult]:
+              expected_keys: Optional[dict] = None, skip: Optional[dict] = None) -> list[StaffResult]:
+    """skip: {staff index: bars} staves not read (synthetic_result)."""
+    skip = skip or {}
     results = []
     binary = binary.copy()
     removed = removed.copy()
@@ -5159,7 +5345,7 @@ def read_page(binary: np.ndarray, removed: np.ndarray, ps: PageStaves, page_inde
     staves = ps.staves
     H = binary.shape[0]
     splits = band_splits(removed, staves)
-    use_owners = len(staves) > 1 and not _os_env("PS_NOSEAM")
+    use_owners = len(staves) > 1
     if use_owners:
         lab_all, owners = assign_gap_components(removed, staves, splits)
     readers = []
@@ -5169,7 +5355,7 @@ def read_page(binary: np.ndarray, removed: np.ndarray, ps: PageStaves, page_inde
         xm = (st.x0 + st.x1) / 2
         top, bot = float(st.top(xm)), float(st.bottom(xm))
         d = st.space
-        mg = 8.5 if _os_env("PS_WIDEMARGIN") else 6.0
+        mg = 6.0
         y_lo = int(max(0, top - mg * d))
         y_hi = int(min(H, bot + mg * d))
         if i > 0:
@@ -5183,6 +5369,9 @@ def read_page(binary: np.ndarray, removed: np.ndarray, ps: PageStaves, page_inde
                 nt = float(staves[i + 1].top(xm))
                 y_hi = int(min(H, max(y_hi, nt - 0.2 * d)))
         ek = (expected_keys or {}).get(i)
+        if i in skip:
+            results.append(synthetic_result(st, skip[i]))   # system not re-read
+            continue
         if y_hi - y_lo < 5 * d or st.x1 - st.x0 < 8 * d:
             results.append(StaffResult(staff=st))  # staff truncated at the page edge
             continue
@@ -5216,7 +5405,7 @@ def read_page(binary: np.ndarray, removed: np.ndarray, ps: PageStaves, page_inde
         results.append(None)
     # head templates learned on the page (publisher's font, scan thickness): doubtful heads retyped (filled /
     # open), missed half notes looked for
-    tpl = None if _os_env("PS_NOPAGETPL") else page_head_templates([r for _, r in readers])
+    tpl = page_head_templates([r for _, r in readers])
     for j, (k, reader) in enumerate(readers):
         _prog(0.85 + 0.06 * j / max(1, len(readers)), "rythme")
         if tpl is not None:
@@ -5232,6 +5421,10 @@ def read_page(binary: np.ndarray, removed: np.ndarray, ps: PageStaves, page_inde
     if _os_env("PS_DBGBARS"):
         for r in results:
             print("BARS1", r.staff.system, int(r.staff.top(r.staff.x0)), [int(x) for x, _ in r.barlines])
+    for k, r in enumerate(results):
+        if getattr(r, "_synthetic", False):
+            # (barlines of the system not re-read: as they were, whatever the page-wide checks)
+            results[k] = synthetic_result(r.staff, skip[k])
     for r in results:
         if r.staff.n_lines == 1 and r.clef is None:
             r.clef = Clef("percussion", 2)
@@ -5293,8 +5486,6 @@ def _system_start_barlines(results, ps: PageStaves) -> None:
     (stem of an old-engraving flat). For the key signature, the rightmost header end of the
     staves of the system is authoritative: the key signatures are aligned there. Repeat
     barlines (start of a repeat after the key signature) are kept."""
-    if _os_env("PS_NOSTARTBAR"):
-        return
     d = ps.space
     by_sys: dict = {}
     for r in results:
@@ -5309,7 +5500,7 @@ def _system_start_barlines(results, ps: PageStaves) -> None:
             x0 = r.staff.x0
             r.barlines = [(x, t) for x, t in r.barlines
                           if t != "regular" or (x > x0 + 1.5 * d and (head == 0 or x > head - 0.5 * d))]
-            if head and not _os_env("PS_NOSTARTHEAVY"):
+            if head:
                 # thick line joining the staves at the start of the system, read as a heavy barline on a
                 # staff without a clef (start of the staff seen too far left: brace)
                 r.barlines = [(x, t) for x, t in r.barlines if t != "heavy" or x > head - 0.5 * d]
@@ -5336,7 +5527,7 @@ def _system_barlines(results, ps: PageStaves) -> None:
         # "system" that is not one (separate part whose staves touch: ledger lines, slurs): its barlines
         # almost never align
         shared = sum(1 for cl in clusters if len({k for _, k in cl}) >= 2)
-        if clusters and shared < 0.3 * len(clusters) and not _os_env("PS_SYSBARALL"):
+        if clusters and shared < 0.3 * len(clusters):
             continue
         for cl in clusters:
             staves_ = {k for _, k in cl}
@@ -5351,7 +5542,7 @@ def _system_barlines(results, ps: PageStaves) -> None:
                     # whose "head" is a letter touching it outside the staff ("p" of a dynamic stuck to the
                     # barline, scan)
                     near = [(ex, e) for ex, e in r.events if abs(ex - xm) < 0.6 * d]
-                    if near and len(staves_) >= 0.75 * n and not _os_env("PS_NOSTRONGBAR"):
+                    if near and len(staves_) >= 0.75 * n:
                         # barline seen on almost every staff: a "note" read exactly on it has the barline as
                         # its stem (accent, text letter touching it); the notes beside it stay
                         on_ = {id(e) for ex, e in near if abs(ex - xm) < 0.35 * d and not e.is_rest}
@@ -5363,7 +5554,7 @@ def _system_barlines(results, ps: PageStaves) -> None:
                         fake = [(ex, e) for ex, e in near if not e.is_rest and e.bbox is not None
                                 and (e.bbox.y > bot_ + 1.0 * d or e.bbox.y + e.bbox.h < top_ - 1.0 * d)
                                 and abs(ex - xm) < 0.35 * d]
-                        if len(fake) != len(near) or _os_env("PS_NOFAKEBAR"):
+                        if len(fake) != len(near):
                             continue
                         fake_ids = {id(e) for _, e in fake}
                         r.events = [it for it in r.events if id(it[1]) not in fake_ids]
@@ -5391,20 +5582,19 @@ def _apply_large_ts(results, big_ts, ps: PageStaves) -> None:
         for r in results:
             if r.staff.system not in sys_ids:
                 continue
-            if not _os_env("PS_NOBIGTSJUNK"):
-                # pieces of the giant digit spilling onto the staff: false rests, false notes
-                def _inside(e):
-                    b = e.bbox
-                    if b is None or b.w <= 0 or b.h <= 0:
-                        return False
-                    ix = min(b.x + b.w, x1) - max(b.x, x0)
-                    iy = min(b.y + b.h, y1) - max(b.y, y0)
-                    return ix > 0 and iy > 0 and ix * iy >= 0.5 * b.w * b.h
-                r.events = [(x, e) for x, e in r.events if not _inside(e)]
+            # pieces of the giant digit spilling onto the staff: false rests, false notes
+            def _inside(e):
+                b = e.bbox
+                if b is None or b.w <= 0 or b.h <= 0:
+                    return False
+                ix = min(b.x + b.w, x1) - max(b.x, x0)
+                iy = min(b.y + b.h, y1) - max(b.y, y0)
+                return ix > 0 and iy > 0 and ix * iy >= 0.5 * b.w * b.h
+            r.events = [(x, e) for x, e in r.events if not _inside(e)]
             first_x = min((x for x, _ in r.events), default=r.staff.x1)
             # a time signature in the middle of the line (staff of rests only, missed) is a time change, not
             # the header: the barlines before it are kept
-            at_start = _os_env("PS_NOBIGTSSTART") or x0 <= r.staff.x0 + 15 * d
+            at_start = x0 <= r.staff.x0 + 15 * d
             if x1 <= first_x + 0.5 * d and at_start:
                 if r.time is None or r.time != ts:
                     r.time = ts
@@ -5489,7 +5679,7 @@ def column_time_signatures(results: list, removed: np.ndarray, gray, ps) -> int:
     digit by the OCR (top half, bottom half), by vote over several staves. Returns the number
     of time signatures added."""
     from fractions import Fraction
-    if _os_env("PS_NOCOLTS") or not results or gray is None or gray.shape[:2] != removed.shape[:2]:
+    if not results or gray is None or gray.shape[:2] != removed.shape[:2]:
         return 0
     try:
         from .text import ocr_available, _ocr_engine

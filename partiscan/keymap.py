@@ -63,6 +63,10 @@ ACTIONS = [
     ("delete", "Supprimer (la note disparaît)"),
     ("delete_rest", "Supprimer en gardant un silence"),
     ("jump_bar", "Barre de saut : rechercher une commande, aller à une mesure, une page, une partie"),
+    ("play", "Lire / arrêter la lecture (depuis l'élément sélectionné)"),
+    ("play_start", "Lire depuis le début"),
+    ("play_p", "Lire / arrêter (raccourci court)"),
+    ("mixer", "Mixer"),
 ]
 LABELS = dict(ACTIONS)
 
@@ -147,6 +151,9 @@ FALLBACK = {
     "mrepeat1": "Ctrl+Alt+R", "mrepeat2": "Ctrl+Alt+Shift+R", "line_break": "Ctrl+Alt+Enter",
     "jump_bar": "J",   # comme Dorico
 }
+# playback: Space in all three programs; the mixer: F3 in Dorico, F10 in MuseScore, M in Sibelius
+for _p, _mixer in (("MuseScore", "F10"), ("Dorico", "F3"), ("Sibelius", "M")):
+    PRESETS[_p].update({"play": "Space", "play_start": "Shift+Space", "mixer": _mixer, "play_p": "P"})
 PRESETS["MuseScore"].update({"sharp": "=", "flat": "-", "natural": "Ctrl+Alt+N",
                              "line_break": "Enter"})          # (MuseScore: Enter = line break)
 PRESETS["Dorico"].update({"marcato": "Shift+[", "staccatissimo": "Shift+]"})
@@ -282,6 +289,13 @@ def candidates(key: str, code: str, ctrl: bool, shift: bool, alt: bool) -> list:
     out.append((frozenset(with_shift), kk))
     if shift and not (len(kk) == 1 and kk.isalpha()):
         out.append((frozenset(mods), kk))
+    if code and code.startswith("Digit") and len(key) == 1 and key != " " and not key.isdigit():
+        # digit row of a keyboard where the digits need Shift (AZERTY): a shortcut saved with the character of
+        # the key (Alt+" for Alt+3) works too, after the digit
+        char = normalize(key)[1]
+        out.append((frozenset(with_shift), char))
+        if shift:
+            out.append((frozenset(mods), char))
     return out
 
 

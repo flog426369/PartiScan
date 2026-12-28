@@ -7,16 +7,29 @@ from __future__ import annotations
 import os
 import re
 
+import contextlib
 import copy
+import gc
 import pickle
 import uuid
+import zlib
 from fractions import Fraction
 from typing import Optional
 
-from .model import (STEP_SEMITONES, TYPES, Clef, Direction, Event, Measure, Note, Part,
-                    Pitch, Score, key_alter, new_id, renumber, respell_measure)
+from . import collection
+from .model import (STEP_SEMITONES, TYPE_QUARTERS, TYPES, Clef, Direction, Event, Measure, Note, Part,
+                    Pitch, Score, key_alter, new_id, renumber, respell_measure,
+                    respell_measures)
 
 MAX_UNDO = 200
+# operations that change nothing outside the measure of the note they apply to
+LOCAL_OPS = {"move_pitch", "move_chromatic", "set_accidental", "set_duration", "toggle_dot", "toggle_articulation",
+             "add_interval"}
+# operations on the pitch: they also apply to the notes of the selected measures
+PITCH_OPS = {"move_pitch", "move_chromatic"}
+# operations on the whole chord: applied once per chord, even if several of its notes are selected
+CHORD_OPS = {"set_duration", "toggle_dot", "toggle_rest", "toggle_articulation", "set_tremolo", "set_dynamic",
+             "set_grace", "set_notehead"}
 TYPE_BEAMS_ = ("eighth", "16th", "32nd", "64th")
 
 
@@ -61,7 +74,7 @@ def chromatic_step(p: Pitch, semitones: int) -> Pitch:
     return q
 
 
-SPECIAL = ("bar:", "tup:", "attr:", "slur:", "tie:", "part:", "mark:")  # selections that are not notes
+SPECIAL = ("bar:", "tup:", "attr:", "slur:", "tie:", "part:", "mark:", "eclef:")  # selections that are not notes
 
 
 def retune_part(score, p, old_chromatic: int, keys: bool = True) -> bool:
@@ -71,8 +84,6 @@ def retune_part(score, p, old_chromatic: int, keys: bool = True) -> bool:
     a bassoon in F major turned into a B♭ clarinet is written in G major). Returns True if the
     key signatures changed."""
     from . import dictionaries as dic
-    if os.environ.get("PS_NORETUNE"):
-        return False
     try:
         e, ton, _nums = dic.match_instrument(p.name)
     except Exception:  # noqa: BLE001
@@ -84,6 +95,12 @@ def retune_part(score, p, old_chromatic: int, keys: bool = True) -> bool:
             octv = int((e.get("variants") or {}).get(ton, octv))
         if dic.transposition_of(tn, octv) == (p.transpose_chromatic, p.transpose_diatonic):
             p.instrument, p.instrument_key, p.octave = e["name"], tn, octv
+        elif e.get("name") == p.instrument:
+            # key chosen in the window ("Cornet" set in A): the key of the instrument follows its transposition
+            hit = next(((k, o) for k in dic.TRANSPOSING_KEYS for o in range(-2, 3)
+                        if dic.transposition_of(k, o) == (p.transpose_chromatic, p.transpose_diatonic)), None)
+            if hit is not None:
+                p.instrument_key, p.octave = hit
     if not keys:
         return False
     shift = dic.key_shift(p.transpose_chromatic) - dic.key_shift(old_chromatic)
@@ -110,9 +127,105 @@ class PageSnap:
     delete, split, read…): score with its pages, and copy of the image files affected (path →
     copy; None: file absent)."""
 
-    def __init__(self, data: bytes, files: list):
+    def __init__(self, data: Packed, files: list):
         self.data = data
         self.files = files
+
+
+PAGE_MARKS = ("uncertain_systems", "checked_cells", "confirm", "forced_systems", "manual_staves", "removed_staves",
+              "reread", "grouped_systems", "manual_systems")
+
+
+@contextlib.contextmanager
+def _no_collection():
+    """Without the collection of cycles: with hundreds of thousands of objects, it took half the time."""
+    on = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if on:
+            gc.enable()
+
+
+def _dumps(o) -> bytes:
+    with _no_collection():
+        return pickle.dumps(o, pickle.HIGHEST_PROTOCOL)
+
+
+def _loads(data):
+    with _no_collection():
+        return pickle.loads(data.bytes() if isinstance(data, Packed) else data)
+
+
+def clone(o):
+    """Independent copy, several times faster than copy.deepcopy on a whole score."""
+    return _loads(_dumps(o))
+
+
+class Packed:
+    """Serialised state kept for undo, compressed in the background (six to eight times smaller: with a large full
+    score, two hundred steps took several gigabytes)."""
+    SMALL = 100_000
+    _pool = None
+
+    def __init__(self, raw: bytes):
+        self._raw, self._small = raw, None
+        if len(raw) > self.SMALL:
+            if Packed._pool is None:
+                from concurrent.futures import ThreadPoolExecutor
+                Packed._pool = ThreadPoolExecutor(1, thread_name_prefix="undo")
+            try:
+                Packed._pool.submit(self._pack)
+            except RuntimeError:   # (program closing)
+                pass
+
+    def _pack(self):
+        self._small = zlib.compress(self._raw, 1)
+        self._raw = None   # (last: bytes() finds one or the other at any time)
+
+    def bytes(self) -> bytes:
+        raw = self._raw
+        return raw if raw is not None else zlib.decompress(self._small)
+
+
+class CellSnap:
+    """State of the only measures changed by an operation (Editor._snapshot, cells)."""
+
+    def __init__(self, score, cells):
+        self.cells = [(pi, mi, score.parts[pi].measures[mi].id) for pi, mi in cells]
+        self.data = _dumps(([score.parts[pi].measures[mi] for pi, mi in cells], score.corrections, score.measures_ok,
+                            score.accidentals_ok))
+
+    def again(self, score) -> "CellSnap":
+        """The same measures as they are now."""
+        return CellSnap(score, [c for c in (self._place(score, *k) for k in self.cells) if c is not None])
+
+    @staticmethod
+    def _place(score, pi, mi, mid):
+        if pi < len(score.parts) and mi < len(score.parts[pi].measures) and score.parts[pi].measures[mi].id == mid:
+            return pi, mi
+        loc = score.find(mid)   # (pages read in the meantime: the measure has moved)
+        return loc[:2] if loc else None
+
+    def restore(self, score) -> list:
+        measures, score.corrections, score.measures_ok, score.accidentals_ok = _loads(self.data)
+        out = []
+        for key, m in zip(self.cells, measures):
+            at = self._place(score, *key)
+            if at is not None:
+                score.parts[at[0]].measures[at[1]] = m
+                out.append(at)
+        return out
+
+
+class MarkSnap:
+    """State of the score, with the state marks of its pages (Editor._snapshot, marks=True)."""
+
+    def __init__(self, data: Packed, marks: dict, page=None):
+        self.data = data
+        self.marks = marks
+        self.page = page   # index of the page whose staves or systems were changed (None: operation on the score)
 
 
 class Editor(PassageOps, MoveOps, StaffOps):
@@ -120,38 +233,65 @@ class Editor(PassageOps, MoveOps, StaffOps):
         self.score = score
         self.undo_stack: list[tuple[str, Score, Optional[str]]] = []
         self.redo_stack: list[tuple[str, Score, Optional[str]]] = []
+        self._same_state: Optional[Packed] = None   # state of the score, when it is known to be this one (take_back)
         self.selection: Optional[str] = None
         self.extra: list[str] = []   # other selected elements (multiple selection)
         self.anchor: Optional[str] = None  # start of an extended selection (Shift+arrow, Shift+click)
         self._batch = False
         self.dir_multi: Optional[list[str]] = None  # several selected markings (dynamics…)
-        self.listeners = []
         self.pending_slur: Optional[str] = None  # identifier of the pending start note
         self.pending_wedge: Optional[tuple[str, str]] = None  # (start event, crescendo|diminuendo)
         self.measure_sel: list[tuple[int, int]] = []  # selected measures (double-click, Shift+arrows)
         self.clip = None  # internal clipboard (copy-paste of a passage)
+        self.touched: Optional[set] = None   # columns changed since the last checks; None: anything (live_checks)
+        self.busy_pages = set   # pages being read: their marks belong to the reading, not to undo
 
     # ---------------------------------------------------------- infrastructure
-    def _freeze(self) -> bytes:
+    def _freeze(self) -> Packed:
         """State of the score for undo: serialised (pickle), much faster than a deep copy and more
         compact; the pages (images) are not concerned."""
-        pages = self.score.pages
-        self.score.pages = []
+        pages, aside = self.score.pages, self.score.set_aside
+        self.score.pages, self.score.set_aside = [], []
         try:
-            return pickle.dumps(self.score, pickle.HIGHEST_PROTOCOL)
+            return Packed(_dumps(self.score))
         finally:
-            self.score.pages = pages
+            self.score.pages, self.score.set_aside = pages, aside
 
-    def _snapshot(self, label: str):
+    def _marks(self) -> dict:
+        """State marks of the pages (page_state) that an operation on the score can change."""
+        import copy
+        return {p.image_file: {k: copy.deepcopy(getattr(p, k)) for k in PAGE_MARKS if hasattr(p, k)}
+                for p in self.score.pages}
+
+    def _snapshot(self, label: str, marks: bool = False, cells=None):
+        """marks: the state marks of the pages come back with the score (instruments of a system). cells: [(part,
+        measure)], the only measures the operation changes, neither their number nor their clef, key and time
+        signatures: the rest of the score is not copied."""
         if self._batch:
             return
-        self.undo_stack.append((label, self._freeze(), self.selection))
+        if cells and not any(e.clef for pi, mi in cells for e in self.score.parts[pi].measures[mi].events):
+            snap = CellSnap(self.score, cells)
+            self._touch(cells)
+        else:
+            snap = self._same_state or self._freeze()
+            snap = MarkSnap(snap, self._marks()) if marks else snap
+            self.touched = None
+        self._same_state = None
+        self.undo_stack.append((label, snap, self.selection))
         if len(self.undo_stack) > MAX_UNDO:
             self.undo_stack.pop(0)
         self.redo_stack.clear()
 
+    def _touch(self, cells):
+        if self.touched is not None:
+            self.touched |= {mi for _, mi in cells}
+
+    def take_touched(self) -> Optional[set]:
+        """Columns of measures changed since the last call; None: anything may have changed."""
+        cols, self.touched = self.touched, set()
+        return cols
+
     def _freeze_pages(self, paths) -> "PageSnap":
-        import os
         import shutil
         import tempfile
         d = getattr(self, "workdir", None) or tempfile.gettempdir()
@@ -168,12 +308,13 @@ class Editor(PassageOps, MoveOps, StaffOps):
                 files.append((p, bk))
             elif p:
                 files.append((p, None))
-        return PageSnap(pickle.dumps(self.score, pickle.HIGHEST_PROTOCOL), files)
+        return PageSnap(Packed(_dumps(self.score)), files)
 
     def snapshot_pages(self, label: str, paths=()):
         """Before an operation on the pages: complete state (score, pages, images)."""
         if self._batch:
             return
+        self.touched = None
         self.undo_stack.append((label, self._freeze_pages(paths), self.selection))
         if len(self.undo_stack) > MAX_UNDO:
             self.undo_stack.pop(0)
@@ -183,10 +324,25 @@ class Editor(PassageOps, MoveOps, StaffOps):
         st = self.redo_stack if redo else self.undo_stack
         return st[-1][0] if st else None
 
-    def _restore(self, src: list, dst: list) -> Optional[str]:
+    def take_back(self) -> None:
+        """Last step undone to be applied again at once with other choices (instruments panel): nothing to redo, and the
+        state given back serves for the next snapshot (_same_state, to be forgotten if the score changes before)."""
+        snap = self.undo_stack[-1][1]
+        self._restore(self.undo_stack, None)
+        self._same_state = snap.data if isinstance(snap, MarkSnap) else None
+
+    def _restore(self, src: list, dst: Optional[list]) -> Optional[str]:
         if not src:
             return None
         label, snap, sel = src.pop()
+        if isinstance(snap, CellSnap):
+            if dst is not None:
+                dst.append((label, snap.again(self.score), self.selection))
+            self._touch(snap.restore(self.score))
+            self.selection = self.anchor = sel
+            self.extra = []
+            return label
+        self.touched = None
         if isinstance(snap, PageSnap):
             # operation on the pages: score, pages and images restored together
             import os
@@ -201,19 +357,31 @@ class Editor(PassageOps, MoveOps, StaffOps):
                         shutil.copy2(bk, path)
                 except OSError:
                     pass
-            full = pickle.loads(snap.data)
+            full = _loads(snap.data)
             self.score.__dict__.update(full.__dict__)
             self.selection = sel
             self.extra = []
             self.anchor = sel
             self.page_restored = True
             return label
-        dst.append((label, self._freeze(), self.selection))
-        if isinstance(snap, (bytes, bytearray)):
-            snap = pickle.loads(snap)
-        pages = self.score.pages  # the pages are not concerned by undo
+        if isinstance(snap, MarkSnap):
+            if dst is not None:
+                dst.append((label, MarkSnap(self._freeze(), self._marks(), snap.page), self.selection))
+            busy = self.busy_pages()
+            for p in self.score.pages:
+                if p.index in busy:
+                    continue
+                for k, v in snap.marks.get(p.image_file, {}).items():
+                    setattr(p, k, v)
+            snap = snap.data
+        elif dst is not None:
+            dst.append((label, self._freeze(), self.selection))
+        if isinstance(snap, Packed):
+            snap = _loads(snap)
+        pages, aside = self.score.pages, self.score.set_aside   # the pages are not concerned by undo
         self.score.__dict__.update(snap.__dict__)
-        self.score.pages = pages
+        self.score.pages, self.score.set_aside = pages, aside
+        collection.replaced_measures()
         self.selection = sel
         self.extra = []
         self.anchor = sel
@@ -235,6 +403,10 @@ class Editor(PassageOps, MoveOps, StaffOps):
         eid = element_id or self.selection
         if not eid:
             return None
+        if eid.startswith("eclef:"):
+            eid = eid[6:]   # clef in the middle of the measure: the chord that carries it
+        elif eid.startswith("mark:tone:"):
+            eid = eid[10:]   # change of key of the instrument: its measure
         return self.score.find(eid)
 
     def current(self):
@@ -243,9 +415,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
 
     def _finish(self, pi: int, mi_list, structural: bool = False):
         part = self.score.parts[pi]
-        for mi in mi_list:
-            if 0 <= mi < len(part.measures):
-                respell_measure(self.score, part, mi)
+        respell_measures(self.score, part, [mi for mi in mi_list if 0 <= mi < len(part.measures)])
         if structural:
             renumber(self.score)
 
@@ -342,10 +512,11 @@ class Editor(PassageOps, MoveOps, StaffOps):
         ia = next(i for i, (_, x) in enumerate(seq) if x is a[2])
         ib = next(i for i, (_, x) in enumerate(seq) if x is b[2])
         lo, hi = min(ia, ib), max(ia, ib)
-        ids = [x.element_ids()[0] for _, x in seq[lo:hi + 1]]
+        # (chords: all their notes)
+        ids = [i for _, x in seq[lo:hi + 1] for i in x.element_ids()]
         head = element_id
         self.selection = head
-        self.extra = [i for i in ids if i != head and i not in b[2].element_ids()]
+        self.extra = [i for i in ids if i != head]
         return True
 
     def extend(self, direction: int) -> bool:
@@ -378,16 +549,42 @@ class Editor(PassageOps, MoveOps, StaffOps):
     def apply(self, op, *args) -> bool:
         """Applies an editing operation to each selected element (a single undo for the whole)."""
         ids = self.selected_ids()
-        if len(ids) <= 1:
-            return op(*args)
+        whole = op.__name__ in PITCH_OPS and self.selected_measures()
+        if whole:
+            ids = [n.id for pi, mi in whole for e in self.score.parts[pi].measures[mi].events for n in e.notes]
+            if not ids:
+                return False
+        elif len(ids) <= 1 or (op.__name__ == "toggle_tie" and len(self._selected_note_events()) > 1):
+            return op(*args)   # (toggle_tie: ties the whole selection by itself)
         primary, anchor = self.selection, self.anchor
-        self._snapshot(getattr(op, "__name__", "Modification"))
+        cells = None
+        if op.__name__ in LOCAL_OPS:
+            locs = [loc for loc in map(self.locate, ids) if loc]
+            if all(loc[2] is not None for loc in locs):
+                cells = sorted({loc[:2] for loc in locs})
+        self._snapshot(getattr(op, "__name__", "Modification"), cells=cells)
         self._batch = True
         changed = False
         new_ids = []
+        done = set()
         try:
             for eid in (reversed(ids) if op.__name__ == "delete" else ids):
-                if not self.locate(eid):
+                loc = self.locate(eid)
+                if not loc:
+                    continue
+                if op.__name__ in CHORD_OPS and loc[2] is not None:
+                    if loc[2].id in done:
+                        new_ids.append(eid)
+                        continue
+                    done.add(loc[2].id)
+                if op.__name__ == "set_voice" and loc[2] is not None and len(loc[2].notes) > 1 and \
+                        set(loc[2].element_ids()) <= set(ids):
+                    # whole chord: it changes voice as it is, not note by note
+                    if loc[2].id not in done:
+                        done.add(loc[2].id)
+                        self.selection = loc[2].id
+                        changed = bool(op(*args)) or changed
+                    new_ids.append(eid)
                     continue
                 self.selection = eid
                 changed = bool(op(*args)) or changed
@@ -395,6 +592,9 @@ class Editor(PassageOps, MoveOps, StaffOps):
                     new_ids.append(self.selection)
         finally:
             self._batch = False
+        if whole:
+            self.selection = primary   # the measures stay selected
+            return changed
         keep = [i for i in new_ids if self.locate(i)]
         self.selection = primary if primary in keep else (keep[-1] if keep else None)
         self.extra = [i for i in keep if i != self.selection]
@@ -425,8 +625,10 @@ class Editor(PassageOps, MoveOps, StaffOps):
                 out.append((loc[0], loc[1], loc[2]))
         return out or None
 
-    def set_tuplet_ratio(self, actual: Optional[int], normal: Optional[int] = None) -> bool:
-        """Selected tuplet (or selected notes): new ratio, or None to remove it."""
+    def set_tuplet_ratio(self, actual: Optional[int], normal: Optional[int] = None, base: str = "") -> bool:
+        """Selected tuplet (or selected notes): new ratio, or None to remove it. base: note value
+        counted by the ratio; a selected tuplet is then filled again from its first note, while
+        selected notes are grouped as they are."""
         group = self.selected_tuplet()
         if group is None:
             ids = self.selected_ids()
@@ -435,8 +637,19 @@ class Editor(PassageOps, MoveOps, StaffOps):
             return False
         self._snapshot("N-olet")
         val = (int(actual), int(normal)) if actual else None
+        if val and base and self.selected_tuplet() is not None:
+            for _, _, e in group:
+                e.tuplet, e.tuplet_base, e.tuplet_start = None, "", False
+            pi, mi, first = group[0]
+            filled = self._fill_tuplet(pi, mi, first, *val, base)
+            self.selection = "tup:" + ",".join(e.element_ids()[0] for e in filled)
+            self.extra = []
+            return True
+        if val and not base:
+            base = self._mixed_base([e for _, _, e in group], val[0])
         for _, _, e in group:
             e.tuplet = val
+            e.tuplet_base = base if val else ""
         self._mark_tuplet_group([e for _, _, e in group])
         self._beam_tuplet([e for _, _, e in group] if val else [], sorted({(pi, mi) for pi, mi, _ in group}))
         for pi, mi in {(pi, mi) for pi, mi, _ in group}:
@@ -454,17 +667,20 @@ class Editor(PassageOps, MoveOps, StaffOps):
         """Measure where the change (clef, key signature or time signature) in force at measure mi is
         placed (a key signature restated at the start of a system is not a change)."""
         part = self.score.parts[pi]
-        if kind in ("time", "key") and not os.environ.get("PS_ATTRONEPART"):
+        if kind in ("time", "key"):
             # time signature, key signature: common to all parts; a part may carry the change at another
             # measure than the one clicked (batches read separately): the change closest to the measure,
             # across all parts
-            return max(self._origin_in(p, kind, mi) for p in self.score.parts)
+            # (key signature that only follows a change of key of another instrument: not a change of the piece)
+            from .tones import key_from_tone
+            skip = (lambda p, k: p is not part and key_from_tone(self.score, p, k)) if kind == "key" else None
+            return max(self._origin_in(p, kind, mi, skip) for p in self.score.parts)
         return self._origin_in(part, kind, mi)
 
     @staticmethod
-    def _origin_in(part, kind: str, mi: int) -> int:
+    def _origin_in(part, kind: str, mi: int, skip=None) -> int:
         for k in range(min(mi, len(part.measures) - 1), -1, -1):
-            if getattr(part.measures[k], kind) is not None:
+            if getattr(part.measures[k], kind) is not None and not (skip and skip(part, k)):
                 return k
         return 0
 
@@ -473,18 +689,27 @@ class Editor(PassageOps, MoveOps, StaffOps):
                  "fermata": "fermata"}
 
     def select_mark(self, kind: str, element_id: str) -> bool:
-        """Selection of a sign attached to a note (trill, mordent, breath mark, caesura) or of a
-        volta (element_id: identifier of the measure)."""
-        if kind != "volta" and kind not in self.MARK_ATTR:
+        """Selection of a sign attached to a note (trill, mordent, breath mark, caesura), of a volta or
+        of a change of key of the instrument, "tone" (element_id: identifier of the measure)."""
+        if kind not in ("volta", "tone") and kind not in self.MARK_ATTR:
             return False
         loc = self.score.find(element_id) if element_id else None
-        if not loc:
+        if not loc or (kind == "tone" and not self.score.parts[loc[0]].measures[loc[1]].tone):
             return False
         self.selection = f"mark:{kind}:{element_id}"
         self.mark_multi = None
         e = loc[2]
         self.extra = [e.element_ids()[0]] if e is not None else []
         return True
+
+    def volta_at(self, mi: int) -> str:
+        """Identifier of the measure where the volta in force at measure mi starts, in a part that
+        carries it ("" if there is none)."""
+        for k in range(mi, -1, -1):
+            for p in self.score.parts:
+                if k < len(p.measures) and p.measures[k].ending:
+                    return p.measures[k].id
+        return ""
 
     def select_marks(self, marks) -> int:
         """Several signs at once (filter: all breath marks and caesuras of the selection); marks:
@@ -517,7 +742,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
             return None
         _, kind, eid = sel.split(":", 2)
         loc = self.score.find(eid)
-        if not loc:
+        if not loc or (kind == "tone" and not self.score.parts[loc[0]].measures[loc[1]].tone):
             return None
         return kind, loc[0], loc[1], loc[2]
 
@@ -530,6 +755,11 @@ class Editor(PassageOps, MoveOps, StaffOps):
             m = self.score.parts[pi].measures[mi]
             self.selection = m.events[0].element_ids()[0] if m.events else m.id
             return self.set_ending("")
+        if kind == "tone":
+            # back to the key in force before: the written key signature and the pitches follow
+            from .tones import tone_at
+            t = tone_at(self.score.parts[pi], mi - 1)
+            return self.set_tone(t["key"], t["octave"])
         if e is None:
             return False
         self._snapshot("Suppression du signe")
@@ -561,6 +791,52 @@ class Editor(PassageOps, MoveOps, StaffOps):
         self.extra = []
         return True
 
+    def select_event_clef(self, element_id: str) -> bool:
+        """Selects the clef change carried by a chord (or rest) in the middle of a measure."""
+        loc = self.score.find(element_id) if element_id else None
+        if not loc or loc[2] is None or getattr(loc[2], "clef", None) is None:
+            return False
+        self.select(f"eclef:{loc[2].id}")
+        return True
+
+    def selected_event_clef(self):
+        """(part, measure, chord) of the selected clef change in the middle of a measure, or None."""
+        sel = self.selection or ""
+        if not sel.startswith("eclef:"):
+            return None
+        loc = self.score.find(sel[6:])
+        if not loc or loc[2] is None or getattr(loc[2], "clef", None) is None:
+            return None
+        return loc[0], loc[1], loc[2]
+
+    def remove_event_clef(self) -> bool:
+        """Deletes the selected clef change in the middle of a measure: the notes that follow keep their
+        place on the staff (read again with the clef in force before it)."""
+        a = self.selected_event_clef()
+        if not a:
+            return False
+        pi, mi, ev = a
+        part = self.score.parts[pi]
+        from fractions import Fraction
+        m = part.measures[mi]
+        at: dict = {}
+        starts = []
+        for e in m.events:
+            t = at.get(e.voice, Fraction(0))
+            starts.append((t, e))
+            at[e.voice] = t + (e.quarters() or 0)
+        t0 = next((t for t, e in starts if e is ev), Fraction(0))
+        old = self.score.attributes_at(part, mi)[0]
+        for t, e in sorted(starts, key=lambda x: x[0]):
+            if t < t0 and e is not ev and getattr(e, "clef", None) is not None:
+                old = e.clef
+        if not self._mid_clef(part, mi, ev, old):
+            self._snapshot("Suppression de la clé")
+        ev.clef = None
+        respell_measure(self.score, part, mi)
+        self.select(ev.element_ids()[0])
+        return True
+
     def selected_attribute(self):
         """(type, part, measure) of the selected clef / key signature / time signature."""
         sel = self.selection or ""
@@ -576,6 +852,10 @@ class Editor(PassageOps, MoveOps, StaffOps):
         if not a or a[2] == 0:
             return False
         kind, pi, mi = a
+        from . import tones as T
+        if kind == "key" and T.key_from_tone(self.score, self.score.parts[pi], mi):
+            # key signature due to the change of key of the instrument alone: that change is deleted
+            return self.select_mark("tone", self.score.parts[pi].measures[mi].id) and self.remove_mark()
         self._snapshot("Suppression du changement")
         parts = self.score.parts if kind in ("key", "time") else [self.score.parts[pi]]
         if kind == "time":
@@ -590,6 +870,8 @@ class Editor(PassageOps, MoveOps, StaffOps):
             if mi < len(p.measures):
                 setattr(p.measures[mi], kind, None)
         self._refresh_all()
+        if kind == "key":
+            T.fix_tone_keys(self.score)   # an instrument that changes key there keeps its own key signature
         m = self.score.parts[pi].measures[mi]
         self.selection = m.events[0].element_ids()[0] if m.events else m.id
         return True
@@ -1069,7 +1351,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
         if not loc or loc[2] is None:
             return False
         pi, mi, e, _ = loc
-        self._snapshot("Durée")
+        self._snapshot("Durée", cells=[(pi, mi)])
         if e.is_rest and e.bbox is not None and dtype != e.duration_type and not e.measure_rest:
             self._record("rest", dtype, e.bbox)
         e.duration_type = dtype
@@ -1082,7 +1364,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
         if not loc or loc[2] is None:
             return False
         pi, mi, e, _ = loc
-        self._snapshot("Point")
+        self._snapshot("Point", cells=[(pi, mi)])
         e.dots = 0 if e.dots == count else count
         self._finish(pi, [mi])
         return True
@@ -1137,6 +1419,116 @@ class Editor(PassageOps, MoveOps, StaffOps):
             seq[k].tuplet_start = k == a and seq[k].tuplet is not None
         if b + 1 < len(seq) and seq[b + 1].tuplet:
             seq[b + 1].tuplet_start = True
+
+    @staticmethod
+    def _written(e) -> Fraction:
+        """Written duration, without the ratio of the tuplet."""
+        return TYPE_QUARTERS.get(e.duration_type, Fraction(1)) * (2 - Fraction(1, 2 ** e.dots))
+
+    def _mixed_base(self, group: list, actual: int) -> str:
+        """Note value counted by a tuplet made of the given notes, when it is not that of the first
+        note (quarter + eighth: triplet of eighths); empty otherwise."""
+        notes = [e for e in group if not e.grace]
+        if not notes:
+            return ""
+        unit = TYPE_QUARTERS.get(notes[0].duration_type, Fraction(1)) * actual
+        acc = Fraction(0)
+        for e in notes:
+            acc += self._written(e)
+            if acc > unit:
+                break
+            if acc == unit:
+                acc = Fraction(0)
+        if not acc:
+            return ""   # one or more whole groups counted in the value of the first note
+        total = sum((self._written(e) for e in notes), Fraction(0))
+        return next((t for t, q in TYPE_QUARTERS.items() if q * actual == total), "")
+
+    def _tuplet_group_of(self, mi: int, pi: int, e) -> list:
+        """Notes and rests of the tuplet that contains e."""
+        from .musicxml_export import _tuplet_marks
+        evs = [x for x in self.score.parts[pi].measures[mi].events if x.voice == e.voice and not x.tremolo_pair]
+        marks = _tuplet_marks(evs)
+        group: list = []
+        for x in evs:
+            if marks.get(x.id) in ("start", "single"):
+                group = []
+            if x.tuplet:
+                group.append(x)
+            if marks.get(x.id) in ("stop", "single"):
+                if any(y is e for y in group):
+                    return group
+                group = []
+        return [e]
+
+    def _fill_tuplet(self, pi: int, mi: int, e, actual: int, normal: int, base: str) -> list:
+        """Tuplet of `actual` values `base` in the time of `normal`, from e to the end of its measure
+        at most. The following notes of the voice are taken until the tuplet is full, whatever their
+        number; a rest that is too long is cut. A note that is too long is left out, and rests
+        complete the tuplet. The time taken from rests (or from e, when it is longer than the whole
+        tuplet) is given back after the tuplet, unless the measure was too long. Returns the events of the tuplet."""
+        from .editing_passages import rests_for
+        m = self.score.parts[pi].measures[mi]
+        voice = [x for x in m.events if x.voice == e.voice and not x.grace]
+        overflow = max(Fraction(0), sum((x.quarters() for x in voice), Fraction(0))
+                       - self.score.expected_quarters(self.score.parts[pi], mi))
+        left = TYPE_QUARTERS.get(base, Fraction(1)) * actual
+        group, before, from_rests = [], Fraction(0), Fraction(0)
+        spare = Fraction(0)    # end of a rest that was cut
+        for x in voice[next(i for i, y in enumerate(voice) if y is e):]:
+            if left <= 0 or x.measure_rest or x.tremolo_pair:
+                break
+            q = self._written(x)
+            if q > left and x is e:
+                # tuplet shorter than the note itself: the note takes the value counted
+                before += x.quarters()
+                from_rests += x.quarters()
+                x.duration_type, x.dots = base, 0
+                group.append(x)
+                left -= self._written(x)
+                continue
+            if q > left:
+                if not x.is_rest or x.tuplet:
+                    break
+                spare = q - left
+                cut = rests_for(left, x.voice)
+                pos = m.events.index(x)
+                m.events[pos:pos + 1] = cut
+                group += cut
+                before += left
+                from_rests += left
+                left = Fraction(0)
+                break
+            group.append(x)
+            before += x.quarters()
+            if x.is_rest:
+                from_rests += x.quarters()
+            left -= q
+        end = m.events.index(group[-1]) + 1
+        if left > 0:
+            pad = self._tuplet_rests(left, base, e.voice)
+            m.events[end:end] = pad
+            group += pad
+            end += len(pad)
+        for x in group:
+            x.tuplet, x.tuplet_base = (actual, normal), base
+        lost = before - sum((x.quarters() for x in group), Fraction(0)) - overflow
+        back = spare + max(Fraction(0), min(lost, from_rests))
+        if back > 0:
+            m.events[end:end] = rests_for(back, e.voice)
+        self._mark_tuplet_group(group)
+        self._beam_tuplet(group, [(pi, mi)])
+        self._finish(pi, [mi])
+        return group
+
+    @staticmethod
+    def _tuplet_rests(q: Fraction, base: str, voice: int) -> list:
+        """Rests that complete a tuplet: the short ones first, then one per value counted."""
+        from .editing_passages import rests_for
+        unit = TYPE_QUARTERS.get(base, Fraction(1))
+        out = rests_for(q % unit, voice)
+        out.reverse()
+        return out + [Event(kind="rest", duration_type=base, voice=voice) for _ in range(int(q // unit))]
 
     def set_staff_groups(self, groups: list) -> bool:
         """Replaces the staff groups (brackets, braces, joined barlines)."""
@@ -1308,24 +1700,24 @@ class Editor(PassageOps, MoveOps, StaffOps):
             return False
         return self.set_staff_groups([g for g in self.score.staff_groups if g not in inside])
 
-    def toggle_tuplet(self, actual: int = 3, normal: int = 2) -> bool:
+    def toggle_tuplet(self, actual: int = 3, normal: int = 2, base: str = "") -> bool:
+        """Tuplet from the selected note. The ratio counts the value of this note (an eighth: three
+        eighths in the time of two), or base if it is given. Same ratio again without base: the
+        tuplet of the note is removed."""
         loc = self.current()
         if not loc or loc[2] is None:
             return False
         pi, mi, e, _ = loc
+        if e.grace or e.measure_rest or e.tremolo_pair:
+            return False
         self._snapshot("N-olet")
-        # the selected note and the following ones of its voice (grace notes excluded), as many as the tuplet
-        # counts (3 for a triplet, 4 for a quadruplet…)
-        seq = [(m_, x) for m_, x in self._voice_sequence(pi, e.voice) if not x.grace or x is e]
-        idx = next(i for i, (_, x) in enumerate(seq) if x is e)
-        group = [x for _, x in seq[idx: idx + actual]]
-        new = None if e.tuplet == (actual, normal) else (actual, normal)
-        for x in group:
-            x.tuplet = new
-        self._mark_tuplet_group(group)
-        mis = sorted({m for m, x in seq[idx: idx + actual]})
-        self._beam_tuplet(group if new else [], [(pi, m) for m in mis])
-        self._finish(pi, mis)
+        if e.tuplet and tuple(e.tuplet) == (actual, normal) and not base:
+            for x in self._tuplet_group_of(mi, pi, e):
+                x.tuplet, x.tuplet_base, x.tuplet_start = None, "", False
+            self._beam_tuplet([], [(pi, mi)])
+            self._finish(pi, [mi])
+            return True
+        self._fill_tuplet(pi, mi, e, actual, normal, base or e.duration_type)
         return True
 
     def toggle_rest(self) -> bool:
@@ -1411,7 +1803,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
         if not notes:
             return False
         pi, mi = loc[0], loc[1]
-        self._snapshot("Hauteur")
+        self._snapshot("Hauteur", cells=[(pi, mi)])
         octave = steps % 7 == 0
         for n in notes:
             # octave: the same note (alteration kept); otherwise the natural degree
@@ -1429,7 +1821,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
         if not notes:
             return False
         pi, mi = loc[0], loc[1]
-        self._snapshot("Hauteur (chromatique)")
+        self._snapshot("Hauteur (chromatique)", cells=[(pi, mi)])
         for n in notes:
             n.pitch = chromatic_step(n.pitch, semitones)
         part = self.score.parts[pi]
@@ -1442,7 +1834,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
         if not notes:
             return False
         pi, mi = loc[0], loc[1]
-        self._snapshot("Altération")
+        self._snapshot("Altération", cells=[(pi, mi)])
         for n in notes:
             new = None if (acc is None or n.accidental == acc) else acc
             if new is not None and new != n.accidental and n.bbox is not None:
@@ -1490,7 +1882,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
             return self.insert_in_voice(step, voice, rest, dtype, dots)
         part = self.score.parts[pi]
         m = part.measures[mi]
-        self._snapshot("Insertion")
+        self._snapshot("Insertion", cells=[(pi, mi)])
         if e is None:
             ref = self._ref_pitch(pi, mi, None)
             new = Event(kind="rest" if rest else "note", duration_type=dtype or "quarter", dots=dots or 0)
@@ -1515,9 +1907,36 @@ class Editor(PassageOps, MoveOps, StaffOps):
             self.selection = n.id
         else:
             self.selection = new.id
+        if not new.grace and e is not None and e.tuplet:
+            self._take_tuplet_rests(m, e, new)
+            pos = m.events.index(e) + 1
         m.events.insert(pos, new)
         self._finish(pi, [mi])
         return True
+
+    def _take_tuplet_rests(self, m, e, new) -> None:
+        """Note entered after e, inside a tuplet: it takes the place of the rests that follow e in
+        this tuplet, when they are long enough."""
+        need, taken = self._written(new), []
+        seq = [x for x in m.events if x.voice == e.voice and not x.grace]
+        for x in seq[next((i for i, y in enumerate(seq) if y is e), len(seq)) + 1:]:
+            if need <= 0 or not x.is_rest or x.tuplet != e.tuplet or x.tuplet_start \
+                    or x.tuplet_base != e.tuplet_base:
+                break
+            taken.append(x)
+            need -= self._written(x)
+        if need > 0 or not taken:
+            return
+        new.tuplet, new.tuplet_base = e.tuplet, e.tuplet_base
+        rest = self._tuplet_rests(-need, e.tuplet_base or e.duration_type, e.voice)
+        for x in rest:
+            x.tuplet, x.tuplet_base = e.tuplet, e.tuplet_base
+        pos = m.events.index(taken[0])
+        m.events[pos:pos] = rest
+        for x in taken:
+            m.events.remove(x)
+        if not new.is_rest and new.duration_type in TYPE_BEAMS_ and not e.is_rest and e.duration_type in TYPE_BEAMS_:
+            e.beam_group = new.beam_group = e.beam_group or new_id("b")
 
     def insert_in_voice(self, step: str, voice: int, rest: bool = False, dtype: Optional[str] = None,
                         dots: Optional[int] = None) -> bool:
@@ -1541,7 +1960,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
                     break
                 if not x.grace:
                     t += x.quarters()
-        self._snapshot("Insertion")
+        self._snapshot("Insertion", cells=[(pi, mi)])
         new = Event(kind="rest" if rest else "note",
                     duration_type=dtype or (e.duration_type if e is not None and not e.measure_rest else "quarter"),
                     dots=dots or 0, voice=voice)
@@ -1615,7 +2034,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
                 if x.id == after_id or any(n.id == after_id for n in x.notes):
                     pos, voice = k + 1, x.voice
                     break
-        self._snapshot("Insertion")
+        self._snapshot("Insertion", cells=[(pi, mi)])
         if m.events and all(x.measure_rest for x in m.events):
             m.events = []
             pos = 0
@@ -1644,7 +2063,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
         pi, mi, e, _ = loc
         m = self.score.parts[pi].measures[mi]
         prev = self.neighbour(-1)
-        self._snapshot("Suppression")
+        self._snapshot("Suppression", cells=[(pi, mi)])
         m.events.remove(e)
         gone = set(e.element_ids()) | {e.id}
         m.directions = [d for d in m.directions if d.event_id not in gone]
@@ -1658,7 +2077,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
         if not loc or loc[2] is None or loc[2].is_rest:
             return False
         pi, mi, e, _ = loc
-        self._snapshot("Accord")
+        self._snapshot("Accord", cells=[(pi, mi)])
         top = max(e.notes, key=lambda n: n.pitch.diatonic()).pitch
         n = Note(pitch=self._nearest_pitch(step, top, above=True))
         e.notes.append(n)
@@ -1675,7 +2094,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
         if not loc or loc[2] is None or loc[2].is_rest:
             return False
         pi, mi, e, n = loc
-        self._snapshot("Intervalle")
+        self._snapshot("Intervalle", cells=[(pi, mi)])
         pick = max if steps >= 0 else min
         base = n.pitch if n is not None else pick(e.notes, key=lambda x: x.pitch.diatonic()).pitch
         nn = Note(pitch=Pitch.from_diatonic(base.diatonic() + steps))
@@ -1780,7 +2199,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
         m = self.score.parts[pi].measures[mi]
         if e is None:
             return self.delete_measure()
-        self._snapshot("Suppression")
+        self._snapshot("Suppression", cells=[(pi, mi)])
         if n is not None and self.selection == n.id and len(e.notes) > 1:
             e.notes.remove(n)
             self.selection = e.notes[0].id
@@ -1994,7 +2413,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
             return False
         pi, mi, e, _ = loc
         m = self.score.parts[pi].measures[mi]
-        self._snapshot("Nuance" if value else "Retrait des nuances")
+        self._snapshot("Nuance" if value else "Retrait des nuances", cells=[(pi, mi)] if value else None)
         for _, dr in self.attached_directions(e):
             if dr.kind == "dynamic" and dr.bbox is not None and dr.value != value:
                 self._record("dynamic" if value else "not_dynamic", value or "", dr.bbox)
@@ -2100,53 +2519,20 @@ class Editor(PassageOps, MoveOps, StaffOps):
     def _remove_octave_line(self, pi: int, m0, start) -> None:
         """Octave line deleted (often misread): its end too, and the notes it covered go back to the
         written pitch (the reading had transposed them)."""
-        from fractions import Fraction
+        from .octave_lines import SHIFTS, covered, find_stop
         part = self.score.parts[pi]
         mi0 = part.measures.index(m0)
-        shift = {"8va": -1, "8vb": 1, "15ma": -2, "15mb": 2}.get(start.value, 0)
-
-        def onset(m, eid, after):
-            for v in m.voices():
-                t = Fraction(0)
-                for e in m.voice_events(v):
-                    if e.id == eid:
-                        return t   # start of the note (the line end covers it)
-                    if not e.grace:
-                        t += e.quarters()
-            return Fraction(0) if not after else Fraction(10 ** 6)
-        a = (mi0, onset(m0, start.event_id, False) if start.event_id else Fraction(0))
-        stop, b = None, None
-        for mi in range(mi0, len(part.measures)):
-            m = part.measures[mi]
-            for dr in m.directions:
-                if dr is start or dr.kind != "octave":
-                    continue
-                if dr.value.startswith("stop"):
-                    pos = (mi, onset(m, dr.event_id, True) if dr.event_id else Fraction(10 ** 6))
-                    if pos >= a:
-                        stop, b = (m, dr), pos
-                        break
-            if stop:
-                break
-        if b is None:
-            b = (len(part.measures), Fraction(0))
+        shift = SHIFTS.get(start.value, 0)
+        stop = find_stop(part, mi0, start)
         touched = set()
         if shift:
-            for mi in range(mi0, min(b[0] + 1, len(part.measures))):
-                m = part.measures[mi]
-                for v in m.voices():
-                    t = Fraction(0)
-                    for e in m.voice_events(v):
-                        pos = (mi, t)
-                        if a <= pos <= b and not e.is_rest:
-                            for nt in e.notes:
-                                nt.pitch.octave += shift
-                            touched.add(mi)
-                        if not e.grace:
-                            t += e.quarters()
+            for mi, e in covered(part, mi0, start, stop):
+                for nt in e.notes:
+                    nt.pitch.octave -= shift
+                touched.add(mi)
         m0.directions.remove(start)
         if stop:
-            stop[0].directions.remove(stop[1])
+            part.measures[stop[0]].directions.remove(stop[1])
         if touched:
             self._finish(pi, sorted(touched))
 
@@ -2300,7 +2686,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
         loc = self.current()
         if not loc or loc[2] is None:
             return False
-        self._snapshot("Articulation")
+        self._snapshot("Articulation", cells=[loc[:2]])
         e = loc[2]
         setattr(e, name, not getattr(e, name))
         return True
@@ -2548,7 +2934,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
         if not loc or loc[2] is None:
             return False
         pi, mi, e, n = loc
-        if n is not None and len(e.notes) >= 2 and not e.is_rest and e.voice != voice:
+        if n is not None and self.selection != e.id and len(e.notes) >= 2 and not e.is_rest and e.voice != voice:
             return self._note_to_voice(pi, mi, e, n, voice)
         if e.voice != voice and not e.grace and not e.measure_rest and not e.is_rest:
             # the event keeps its time in the measure, in the target voice
@@ -2623,10 +3009,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
         """Incomplete voice starting in the middle of the measure (the engraving does not write its
         initial rests): its events are aligned on the time of the events of the other voices at
         the same x, the gaps filled with rests."""
-        import os as _os
         from .editing_passages import rests_for
-        if _os.environ.get("PS_NOVOICEX"):
-            return
         m = self.score.parts[pi].measures[mi]
         full = self.score.expected_quarters(self.score.parts[pi], mi)
         tgt = [x for x in m.voice_events(voice) if not x.grace]
@@ -2793,8 +3176,7 @@ class Editor(PassageOps, MoveOps, StaffOps):
     def _refresh_all(self) -> None:
         renumber(self.score)
         for p in self.score.parts:
-            for k in range(len(p.measures)):
-                respell_measure(self.score, p, k)
+            respell_measures(self.score, p, range(len(p.measures)))
 
     def insert_barline(self, pi: int, mi: int, after_id: Optional[str]) -> bool:
         """Barline after element after_id of measure mi (part pi), in all parts, at the same time."""
@@ -2955,6 +3337,10 @@ class Editor(PassageOps, MoveOps, StaffOps):
         for t, e in sorted(starts, key=lambda x: x[0]):
             if t < t0 and getattr(e, "clef", None) is not None:
                 old = e.clef
+        # clef already changed at this moment (replaced): the notes are placed relative to it
+        cur_ = next((e.clef for t, e in starts if t == t0 and getattr(e, "clef", None) is not None), None)
+        if cur_ is not None:
+            old = cur_
         shift = clef.bottom_line_diatonic() - old.bottom_line_diatonic()
         # the change applies to every voice of the staff from that moment: carried by the first chord
         # (in score order) at that moment
@@ -3090,15 +3476,10 @@ class Editor(PassageOps, MoveOps, StaffOps):
                 if c is not None:
                     concerts[nxt] = c
             T.rewrite_keys(sc, p, mi, nxt - 1, concerts)
+        if (self.selection or "").startswith("mark:tone:") and self.selected_mark() is None:
+            m = src.measures[mi]    # the selected change no longer exists
+            self.selection = m.events[0].element_ids()[0] if m.events else m.id
         return True
-
-    def set_tone_no_key(self, pi: int, tid: str, no_key: bool) -> None:
-        """Key of the instrument written with or without a key signature (whole part)."""
-        from . import tones as T
-        p = self.score.parts[pi]
-        key, octv = T.parse_tone(tid)
-        T.ensure_tone(p, {"key": key, "octave": octv, "no_key": no_key})
-        T.rewrite_keys(self.score, p, 0, len(p.measures) - 1)
 
     def set_time(self, beats: int, beat_type: int) -> bool:
         loc = self.attribute_target()
@@ -3276,6 +3657,19 @@ class Editor(PassageOps, MoveOps, StaffOps):
         return True
 
 
+    def _rename_section(self, part, name: str) -> None:
+        """New name of an instrument: followed by its divisi staves and by the names kept on the pages."""
+        from .instrument_merge import _rename_marks, section
+        from .layout import extra_staff_name
+        old = part.full_name()
+        new = f"{name} {part.number}".strip() if part.number else name
+        if new == old or self.divisi_root(part.name)[1] > 1:
+            return
+        for n, q in section(self, part)[1:]:
+            q.name = extra_staff_name(new, n, part.instrument)
+        if sum(1 for q in self.score.parts if q.full_name() == old) == 1:
+            _rename_marks(self.score, old, new)
+
     def set_part(self, pi: int, name: str, chromatic: int, diatonic: int, label: str | None = None,
                  tones: list | None = None, no_key: bool | None = None) -> bool:
         """Name and transposition of the instrument (written pitches unchanged); label: custom label
@@ -3286,43 +3680,47 @@ class Editor(PassageOps, MoveOps, StaffOps):
         from . import tones as T
         if not (0 <= pi < len(self.score.parts)):
             return False
-        self._snapshot("Instrument")
+        self._snapshot("Instrument", marks=True)
         sc = self.score
         p = sc.parts[pi]
-        old_ch = p.transpose_chromatic
-        no_key_changed = no_key is not None and bool(no_key) != bool(p.no_key)
-        with_tones = bool(p.tones) or bool(tones) or bool(p.no_key) or no_key_changed
-        # concert key signatures before the change (keys of the instrument in force)
-        concerts = T.concert_map(sc, p) if with_tones else None
-        # always without a key signature: for the instrument and its divisi staves
-        others = []
-        if no_key_changed:
-            root = self.divisi_root(p.full_name())[0]
-            others = [(q, T.concert_map(sc, q)) for q in sc.parts
-                      if q is not p and self.divisi_root(q.full_name())[0] == root and bool(q.no_key) != bool(no_key)]
-        p.name, p.transpose_chromatic, p.transpose_diatonic = name, chromatic, diatonic
+        # divisi staves of the instrument written in the same key: they follow it
+        from .instrument_merge import section
+        old = (p.transpose_chromatic, p.transpose_diatonic, bool(p.no_key))
+        group = [p] + [q for _n, q in section(self, p)[1:]
+                       if (q.transpose_chromatic, q.transpose_diatonic, bool(q.no_key)) == old]
+        # key signatures of the piece, before the change: the written ones are worked out from them
+        keys = T.piece_keys(sc)
+        self._rename_section(p, name)
+        p.name = name
         if label is not None:
             p.display_label = label
-        if not with_tones:
-            retune_part(sc, p, old_ch)
-            return True
-        retune_part(sc, p, old_ch, keys=False)
-        if no_key is not None:
-            p.no_key = bool(no_key)
-        if tones is not None:
-            p.tones = [dict(t) for t in tones]
-            kept = {T.tone_id(t["key"], t["octave"]) for t in T.part_tones(p)}
-            first = T.part_tones(p)[0]
-            for m in p.measures:
-                # change to a key removed from the list, or to the starting key at the start: removed
-                if m.tone and m.tone not in kept:
-                    m.tone = ""
-            if p.measures and p.measures[0].tone == T.tone_id(first["key"], first["octave"]):
-                p.measures[0].tone = ""
-        T.rewrite_keys(sc, p, 0, len(p.measures) - 1, concerts)
-        for q, cq in others:
-            q.no_key = bool(no_key)
-            T.rewrite_keys(sc, q, 0, len(q.measures) - 1, cq)
+        for q in group:
+            q_ch = q.transpose_chromatic
+            concerts = T.concert_map(sc, q) if keys is None else None
+            tuned = bool(q.tones) or bool(tones) or bool(q.no_key) or bool(no_key) or \
+                (tones is not None and T.has_changes(q))
+            q.transpose_chromatic, q.transpose_diatonic = chromatic, diatonic
+            if keys is None and not tuned:
+                retune_part(sc, q, q_ch)   # separate part: nothing else tells the key of the piece
+                continue
+            retune_part(sc, q, q_ch, keys=False)
+            if q is not p:
+                q.instrument, q.instrument_key, q.octave = p.instrument, p.instrument_key, p.octave
+            if no_key is not None:
+                q.no_key = bool(no_key)
+            if tones is not None:
+                q.tones = [dict(t) for t in tones]
+                kept = {T.tone_id(t["key"], t["octave"]) for t in T.part_tones(q)}
+                first = T.part_tones(q)[0]
+                for m in q.measures:
+                    # change to a key that is no longer in the list (found by the reading or put there before), or
+                    # to the starting key at the start: removed
+                    if m.tone and (m.tone not in kept or len(kept) == 1):
+                        m.tone = ""
+                if q.measures and q.measures[0].tone == T.tone_id(first["key"], first["octave"]):
+                    q.measures[0].tone = ""
+            if not T.follow_piece(sc, q, keys):
+                T.rewrite_keys(sc, q, 0, len(q.measures) - 1, concerts)
         return True
 
     # ------------------------------------------------------ instrument (staff)

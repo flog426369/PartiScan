@@ -234,6 +234,19 @@ def hairpin_marks(removed: np.ndarray, staves, d: float) -> list[Mark]:
         t = int(max(0, float(st.top(xm)) - 0.3 * d))
         b = int(min(H, float(st.bottom(xm)) + 0.3 * d))
         thin[t:b, max(0, st.x0 - 5): st.x1 + 5] = 0
+    out = _hairpins_in(thin, staves, d)
+    # hairpin drawn with thin lines broken into pieces on a scan (gaps of a pixel or two): the pieces are
+    # joined along the lines, and the hairpins found only this way are added
+    k = max(3, int(round(0.3 * d)))
+    joined = cv2.morphologyEx(thin, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (k, 1)))
+    for mk in _hairpins_in(joined, staves, d):
+        if not any(min(mk.x1, o.x1) - max(mk.x0, o.x0) > 0.3 * (mk.x1 - mk.x0) and
+                   min(mk.y1, o.y1) - max(mk.y0, o.y0) > -0.5 * d for o in out):
+            out.append(mk)
+    return out
+
+
+def _hairpins_in(thin: np.ndarray, staves, d: float) -> list[Mark]:
     n, lab, stats, _ = cv2.connectedComponentsWithStats(thin, connectivity=8)
     out = []
     lines = []  # straight strokes: (x0, x1, slope, ordinate)
@@ -369,40 +382,86 @@ def expression_features(mask: np.ndarray, d: float) -> np.ndarray:
     return component_features(mask, d, 0.0, 0.0)
 
 
-EXPR_ACCEPT = 7.5
 
 
 def _octave_line_end(removed: np.ndarray, x_start: int, y0: int, y1: int, d: float):
-    """Octave line: thin strokes (dashes or dots) starting to the right of the "8" at
-    mid-height, over at least three staff spaces. Returns the end abscissa or None."""
+    """Octave line: thin strokes (dashes, dots or solid line) starting to the right of the "8", over at
+    least three staff spaces. The line is followed at its own height: high notes, accidentals or
+    articulations next to it do not count. Returns the end abscissa or None."""
     H, W = removed.shape
     yb0 = int(max(0, y0 - 0.3 * d))
     yb1 = int(min(H, y1 + 0.3 * d))
     x0 = int(x_start + 0.1 * d)
     if yb1 <= yb0 or x0 >= W - 2:
         return None
-    band = removed[yb0:yb1, x0:W] > 0
-    ink = band.any(axis=0)
-    thick = band.sum(axis=0)
-    gap_max = int(1.6 * d)
-    last = None
-    gap = 0
-    n_ink = n_thin = 0
-    for i, v in enumerate(ink):
-        if v:
-            if last is None and i > 2.0 * d:
-                return None  # nothing right after the digit
-            last = i
-            gap = 0
-            n_ink += 1
-            n_thin += thick[i] <= 0.45 * d
-        else:
-            gap += 1
-            if last is not None and gap > gap_max:
-                break
-    if last is None or last < 3.0 * d or n_ink == 0 or n_thin < 0.8 * n_ink:
+    # one staff space more on each side: hook of the end, height of the strokes that cross the line
+    top = int(max(0, yb0 - d))
+    band = removed[top:int(min(H, yb1 + d)), x0:W] > 0
+    ink = np.nonzero(band[yb0 - top:yb1 - top].any(axis=0))[0]
+    if not len(ink) or ink[0] > 2.0 * d:
+        return None  # nothing right after the digit
+    best = None
+    for y in np.arange(yb0 - top, yb1 - top, max(1.0, 0.15 * d)):
+        got = _follow_line(band, float(y), d, ink)
+        if got is not None and (best is None or got[1] > best[1]):
+            best = got
+    return None if best is None else float(x0 + best[0])
+
+
+def _follow_line(band: np.ndarray, y: float, d: float, ink: np.ndarray):
+    """Thin line followed from the left at height y (slightly sloping: scan). ink: columns with something
+    in them. Returns (last column, number of columns of the line) or None."""
+    h, w = band.shape
+    half = 0.3 * d
+    last, n_thick = None, 0
+    cols, mids, gaps = [], [], []
+    for i in range(w):
+        # (letters of "8va" may come before the line)
+        if i > 3.5 * d if last is None else i - last > 1.6 * d:
+            break
+        a, b = int(max(0, y - half)), int(min(h, y + half + 1))
+        rows = np.nonzero(band[a:b, i])[0]
+        if not len(rows):
+            continue
+        r0 = r1 = a + int(rows[np.argmin(np.abs(a + rows - y))])
+        while r0 > 0 and band[r0 - 1, i]:
+            r0 -= 1
+        while r1 < h - 1 and band[r1 + 1, i]:
+            r1 += 1
+        if r1 - r0 + 1 > 0.45 * d:
+            n_thick += 1    # stem, accidental… crossing the line
+            continue
+        if last is None and np.diff(ink[ink < i], prepend=0, append=i).max() > 1.2 * d:
+            return None     # the line follows the digit (or its "va") closely: this is something else
+        if last is not None and i - last > 1:
+            if i - last > max(0.6 * d, 1.8 * float(np.median(gaps or [0]))) and _hook_at(band, last, y, d):
+                break       # the line ended there: this is a ledger line, an accidental…
+            gaps.append(i - last)
+        last = i
+        cols.append(i)
+        mids.append((r0 + r1) / 2)
+        y += 0.1 * (mids[-1] - y)
+    n_line = len(cols)
+    if last is None or last < 3.0 * d or n_line < 0.15 * last or n_thick > 0.25 * (n_line + n_thick):
         return None
-    return float(x0 + last)
+    # straight, unlike a slur
+    slope, y0 = np.polyfit(cols, mids, 1)
+    if abs(slope) > 0.05 or np.mean(np.abs(slope * np.array(cols) + y0 - mids) <= 0.12 * d) < 0.85:
+        return None
+    return last, n_line
+
+
+def _hook_at(band: np.ndarray, x: int, y: float, d: float) -> bool:
+    """Small vertical stroke (solid or dashed) that ends an octave line, on one side of it only and with
+    nothing beside it (a slur or a note next to the line is wider)."""
+    x0, x1 = int(max(0, x - 0.6 * d)), int(x + 0.5 * d)
+    up = band[int(max(0, y - 1.2 * d)):int(max(0, y - 0.3 * d)), x0:x1]
+    down = band[int(y + 0.3 * d) + 1:int(y + 1.2 * d), x0:x1]
+    if up.any() == down.any():
+        return False
+    side = up if up.any() else down
+    cols = np.nonzero(side.any(axis=0))[0]
+    return cols[-1] - cols[0] < 0.4 * d and side.sum(axis=0).max() >= 0.25 * d
 
 
 def _arc_like(mask: np.ndarray, d: float) -> bool:
@@ -445,7 +504,8 @@ def image_marks(removed: np.ndarray, staves, d: float, results=None, hairpins=()
         feats.append(expression_features(mask, d))
     if not cand:
         return []
-    preds = clf.predict(np.array(feats))
+    preds = [tuple(p_) for p_ in clf.predict(np.array(feats))]
+    cand, masks, preds = _join_broken_letters(clf, removed, cand, masks, preds, d)
     letters = []
     marks = []
     others = []  # components that are not dynamic letters (for isolation)
@@ -453,12 +513,11 @@ def image_marks(removed: np.ndarray, staves, d: float, results=None, hairpins=()
         if os.environ.get("PS_DBGEXPR"):
             print("EXPR", x, y, w, h, lab_, round(float(conf), 2), round(float(dist), 2), flush=True)
         # slightly damaged "tr" sign (sharp or flat above, scan): a bit more tolerance
-        tol = 0.6 if lab_ == "trill" and conf >= 0.95 and not os.environ.get("PS_NOTRTOL") else 0.0
+        tol = 0.6 if lab_ == "trill" and conf >= 0.95 else 0.0
         if lab_ == "other" or dist > P("expr_accept") + tol or conf < 0.6:
             # piece of a hairpin (tight "mf > pp"): not a neighbouring letter
             if not any(hp.x0 - 0.3 * d <= x and x + w <= max(hp.x1, hp.x_end) + 0.3 * d
-                       and hp.y0 - 0.5 * d <= y and y + h <= hp.y1 + 0.5 * d for hp in hairpins) \
-                    or os.environ.get("PS_NOHPOTHER"):
+                       and hp.y0 - 0.5 * d <= y and y + h <= hp.y1 + 0.5 * d for hp in hairpins):
                 others.append((x, y, x + w, y + h))
             continue
         if lab_.startswith("fermata"):
@@ -493,17 +552,21 @@ def image_marks(removed: np.ndarray, staves, d: float, results=None, hairpins=()
             else:
                 others.append((x, y, x + w, y + h))
         elif lab_.startswith("dyn_"):
-            if "p" in lab_[4:] and h < 1.25 * d and not os.environ.get("PS_NODYNFLAT"):
+            if "p" in lab_[4:] and h < 1.25 * d:
                 # the "p" goes below the line: a flat stroke (slur) is not "ppp"
                 others.append((x, y, x + w, y + h))
                 continue
-            if len(lab_) > 5 and _arc_like(mask, d) and not os.environ.get("PS_NODYNARC"):
+            if len(lab_) > 5 and _arc_like(mask, d):
                 # slur (thin arc, fused with the neighbouring noteheads) taken for "ppp"
                 others.append((x, y, x + w, y + h))
                 continue
             # baseline: the italic "f" goes down about a quarter of its height below the other letters ("mf",
             # "sf"…)
-            base = y + h if lab_[4:] != "f" or os.environ.get("PS_NOFBASE") else y + 0.75 * h
+            base = y + h if lab_[4:] != "f" else y + 0.75 * h
+            if lab_[4:] and set(lab_[4:]) == {"p"}:
+                # the "p" goes down below the baseline (about 40 % of its height): "m" + "p" are on the same
+                # line ("mp" was read "p")
+                base = y + 0.6 * h
             letters.append((x, x + w, base, y, lab_[4:], y + h))
     letters.sort(key=lambda t: t[0])
     groups: list[list] = []
@@ -515,6 +578,11 @@ def image_marks(removed: np.ndarray, staves, d: float, results=None, hairpins=()
                 break
         else:
             groups.append([t])
+    # piece of a broken dynamic letter (the first stroke of an "m") read as a breath mark: a breath mark
+    # does not touch the letters of a dynamic on the same line
+    marks = [mk for mk in marks if mk.kind != "breath" or not any(
+        -0.3 * d <= t[0] - mk.x1 <= 0.3 * d and t[3] - 0.4 * d <= mk.y0 and mk.y1 <= t[5] + 0.4 * d
+        for t in letters)]
     for g in groups:
         v = dic.dynamic_text("".join(t[4] for t in g))
         if v is None:
@@ -530,6 +598,51 @@ def image_marks(removed: np.ndarray, staves, d: float, results=None, hairpins=()
             continue
         marks.append(Mark("dynamic", v, gx0, gy0, gx1, gy1, source="image"))
     return marks
+
+
+def _join_broken_letters(clf, removed, cand, masks, preds, d):
+    """Dynamic letter broken in two on a scan (the first stroke of an "m" apart): two neighbouring
+    pieces, one of them not read as a letter, are read again together; kept if the whole is a
+    letter read with confidence."""
+    order = sorted(range(len(cand)), key=lambda k: cand[k][0])
+    weak = lambda k: preds[k][0] in ("other", "breath") or preds[k][1] < 0.6  # noqa: E731
+    pairs = []
+    for i_, a_ in enumerate(order):
+        xa, ya, wa, ha = cand[a_]
+        for b_ in order[i_ + 1:]:
+            xb, yb, wb, hb = cand[b_]
+            if xb > xa + wa + 0.25 * d:
+                break
+            if min(ya + ha, yb + hb) - max(ya, yb) >= 0.5 * min(ha, hb) and (weak(a_) or weak(b_)):
+                pairs.append((a_, b_))
+    gone, add = set(), []
+    for a_, b_ in pairs:
+        if a_ in gone or b_ in gone:
+            continue
+        xa, ya, wa, ha = cand[a_]
+        xb, yb, wb, hb = cand[b_]
+        if xb - (xa + wa) > 0.25 * d or min(ya + ha, yb + hb) - max(ya, yb) < 0.5 * min(ha, hb):
+            continue
+        x0, y0 = min(xa, xb), min(ya, yb)
+        x1, y1 = max(xa + wa, xb + wb), max(ya + ha, yb + hb)
+        if x1 - x0 > 3.0 * d:
+            continue
+        m = np.zeros((y1 - y0, x1 - x0), np.uint8)
+        m[ya - y0: ya - y0 + ha, xa - x0: xa - x0 + wa] |= masks[a_]
+        m[yb - y0: yb - y0 + hb, xb - x0: xb - x0 + wb] |= masks[b_]
+        lab_, conf, dist = clf.predict(np.array([expression_features(m, d)]))[0]
+        if os.environ.get("PS_DBGEXPR"):
+            print("TRYJOIN", x0, y0, x1 - x0, y1 - y0, lab_, round(float(conf), 2), round(float(dist), 2), flush=True)
+        if str(lab_).startswith("dyn_") and float(conf) >= 0.8 and float(dist) <= P("expr_accept"):
+            if os.environ.get("PS_DBGEXPR"):
+                print("JOIN", x0, y0, x1 - x0, y1 - y0, lab_, round(float(conf), 2), flush=True)
+            gone.update((a_, b_))
+            add.append(((x0, y0, x1 - x0, y1 - y0), m, (lab_, conf, dist)))
+    if not add:
+        return cand, masks, preds
+    keep = [k for k in range(len(cand)) if k not in gone]
+    return ([cand[k] for k in keep] + [c for c, _, _ in add], [masks[k] for k in keep] + [m for _, m, _ in add],
+            [preds[k] for k in keep] + [p_ for _, _, p_ in add])
 
 
 # ------------------------------------------------------------- rattachement

@@ -37,7 +37,8 @@ FIXED = [
     ("Clic", "sélectionner une note, un silence, un n-olet, une armure, un chiffrage, une clé, un texte, une barre"),
     ("Ctrl+clic", "ajouter / retirer un élément de la sélection"),
     ("Maj+clic, Maj+← →", "étendre la sélection (même voix ; vers une autre portée : plage de mesures)"),
-    ("Double-clic", "sélectionner la mesure ; sur un texte, une armure, un chiffrage : le modifier"),
+    ("Double-clic", "sélectionner la mesure ; sur une note : mode insertion ; sur un texte, une armure, un chiffrage : "
+                    "le modifier"),
     ("Alt+clic", "copier l'élément sélectionné à l'endroit cliqué"),
     ("Clic droit", "menu de l'élément (durée, altération, nuance, texte, voix…) ; sur une entrée de menu : "
                    "définir son raccourci"),
@@ -50,10 +51,11 @@ FIXED = [
     ("A … G", "insérer la note la, si, do, ré, mi, fa, sol après la sélection"),
     ("Maj+A … G", "ajouter cette note à l'accord"),
     ("Espace", "écouter / arrêter"),
+    ("Maj+Espace", "écouter depuis le début"),
     ("Échap", "désélectionner, quitter le mode insertion"),
-    ("F8 / Maj+F8", "élément à vérifier suivant / précédent"),
+    ("F8 / Maj+F8", "page à traiter ou erreur suivante / précédente"),
     ("Ctrl+Maj+1 … 4", "modes Source, Reconnaissance, Corrections, Export"),
-    ("Ctrl+Entrée", "étape suivante (bouton de droite de la barre du mode)"),
+    ("Ctrl+Entrée", "mode suivant"),
 ]
 
 # key and mouse words, per language (the names Maj, Échap…: i18n_catalog.KEYS)

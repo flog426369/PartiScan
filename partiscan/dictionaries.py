@@ -39,7 +39,8 @@ _T = [
     ("Allegro vivace", "it", "relative", 152), ("Allegro assai", "it", "relative", 160), ("Vivace", "it", "relative", 160),
     ("Vivo", "it", "relative", 160), ("Presto", "it", "relative", 180), ("Prestissimo", "it", "relative", 200),
     ("Maestoso", "it", "relative", 0), ("Animato", "it", "relative", 0), ("Con moto", "it", "relative", 0),
-    ("Sostenuto", "it", "relative", 0), ("Tempo di valse", "it", "relative", 0), ("Tempo I", "it", "relative", 0),
+    ("Sostenuto", "it", "relative", 0), ("Tempo di valse", "it", "relative", 0), ("Tempo I", "it", "relative", 0), ("Tempo 1", "it", "relative", 0),
+    ("un poco sostenuto", "it", "relative", 0), ("poco sostenuto", "it", "relative", 0),
     ("Tempo primo", "it", "relative", 0), ("A tempo", "it", "relative", 0), ("L'istesso tempo", "it", "relative", 0),
     ("Meno mosso", "it", "relative", 0), ("Più mosso", "it", "relative", 0), ("Più lento", "it", "relative", 0),
     ("Più allegro", "it", "relative", 0), ("Rubato", "it", "relative", 0), ("Tempo rubato", "it", "relative", 0),
@@ -112,7 +113,41 @@ TEXTS = [{"term": t} for t in ("Solo", "Soli", "Tutti", "a 2", "a2", "a 3", "a3"
 TRANSPOSING_KEYS = {  # name → (semitones, steps) for octave 0
     "C": (0, 0), "Bb": (-2, -1), "A": (-3, -2), "G": (-5, -3), "F": (-7, -4),
     "E": (4, 2), "Eb": (3, 2), "D": (2, 1), "Db": (1, 1),
+    "Ab": (-4, -2), "B": (-1, -1),   # natural horns and trumpets (in A♭, in B)
 }
+# keys of the "Instrument in" choice of a custom instrument, in scale order
+KEY_ORDER = ["C", "Db", "D", "Eb", "E", "F", "G", "Ab", "A", "Bb", "B"]
+
+# keys (crooks) of the natural horn and trumpet, from the highest to the lowest: the Instrument window
+# offers them as a list (horn in B♭ alto … B♭ basso; trumpet in F … in G)
+TONE_SETS = {
+    "Horn": [("Bb", 0), ("A", 0), ("Ab", 0), ("G", 0), ("F", 0), ("E", -1), ("Eb", -1), ("D", -1), ("Db", -1),
+             ("C", -1), ("B", -1), ("Bb", -1)],
+    "Trumpet": [("F", 1), ("E", 0), ("Eb", 0), ("D", 0), ("Db", 0), ("C", 0), ("B", 0), ("Bb", 0), ("A", 0),
+                ("Ab", 0), ("G", 0)],
+}
+
+
+def instrument_tones(ins: dict | None) -> list[tuple[str, int]]:
+    """Keys (key, octave) in which the instrument can be written, from the highest sounding one: its
+    usual key, its variants (clarinet in A, in C…), the crooks of the natural horn and trumpet, and the
+    keys of a custom instrument ("tones")."""
+    if not ins:
+        return []
+    out = [(ins.get("key", "C") or "C", int(ins.get("octave", 0) or 0))]
+    out += [(k, int(o)) for k, o in (ins.get("variants") or {}).items()]
+    out += list(TONE_SETS.get(ins.get("name", ""), []))
+    for t in ins.get("tones") or []:
+        try:
+            out.append((t[0], int(t[1])) if isinstance(t, (list, tuple)) else (t["key"], int(t.get("octave", 0))))
+        except (KeyError, IndexError, TypeError, ValueError):
+            pass
+    seen, uniq = set(), []
+    for t in out:
+        if t[0] in TRANSPOSING_KEYS and t not in seen:
+            seen.add(t)
+            uniq.append(t)
+    return sorted(uniq, key=lambda t: -transposition_of(*t)[0])
 
 
 def _i(name, aliases, family, key="C", octave=0, clef="G", variants=None):
@@ -146,7 +181,7 @@ INSTRUMENTS = [
     _i("Horn", ["Cr.", "Cor.", "Cor en Fa", "Horn", "Hn.", "Hr.", "Corno", "Waldhorn", "French horn"], "brass",
        "F", variants={"Eb": -1, "D": -1, "E": -1, "C": -1}),
     _i("Trumpet", ["Tpt.", "Trp.", "Tp.", "Trumpet", "Tromba", "Trompete"], "brass", "Bb",
-       variants={"C": 0, "D": 0, "Eb": 0, "A": 0, "F": 0}),
+       variants={"C": 0, "D": 0, "Eb": 0, "A": 0, "F": 1}),   # trumpet in F: a fourth higher
     _i("Cornet", ["Crt.", "Cnt.", "Cornet à pistons", "Cornetto", "Kornett"], "brass", "Bb"),
     _i("Flugelhorn", ["Bgl.", "Flugelhorn", "Flgh.", "Flügelhorn", "Flicorno"], "brass", "Bb"),
     _i("Trombone", ["Tbn.", "Trb.", "Tromb.", "Posaune", "Pos.", "Trombone ténor"], "brass", "C", 0, "F",
@@ -248,7 +283,7 @@ DISPLAY_NAMES = {
 }
 # French display names of the keys and families
 DISPLAY_KEYS = {"C": "Do", "Bb": "Si♭", "A": "La", "G": "Sol", "F": "Fa", "E": "Mi", "Eb": "Mi♭", "D": "Ré",
-                "Db": "Ré♭"}
+                "Db": "Ré♭", "Ab": "La♭", "B": "Si"}
 FAMILY_LABELS = {"woodwinds": "Bois", "brass": "Cuivres", "percussion": "Percussions", "keyboards": "Claviers",
                  "voices": "Voix", "strings": "Cordes"}
 
@@ -268,6 +303,27 @@ def display_name(name: str) -> str:
 def display_key(key: str) -> str:
     """French display name of a key ("Bb" → "Si♭")."""
     return DISPLAY_KEYS.get(key, key)
+
+
+def sounding_key(part) -> str:
+    """Key of a part's instrument ("Bb"), from its transposition (what is played), otherwise its
+    chosen key; "" when it is not worth showing (non-transposing instrument that has no other key)."""
+    if not hasattr(part, "transpose_chromatic") and hasattr(part, "transposition"):
+        tc, td = part.transposition()   # PartSpec (instruments window)
+    else:
+        tc, td = getattr(part, "transpose_chromatic", 0), getattr(part, "transpose_diatonic", 0)
+    octv = getattr(part, "octave", 0) or 0
+    key = getattr(part, "instrument_key", "") or "C"
+    if transposition_of(key, octv) != (tc, td):
+        exact = [k for k in TRANSPOSING_KEYS if transposition_of(k, octv) == (tc, td)]
+        near = [k for k in TRANSPOSING_KEYS if TRANSPOSING_KEYS[k][0] % 12 == tc % 12]
+        key = (exact or near or [key])[0]
+    ent = entry_of(getattr(part, "instrument", "") or "") or {}
+    if key == "C" and (ent.get("key", "C") or "C") == "C":
+        # in C like most instruments of its kind (trombone, tuba…): nothing to say; a trumpet or a
+        # clarinet in C is shown
+        return ""
+    return key
 
 
 def label_names(ins: dict) -> list:
@@ -349,7 +405,7 @@ ALIASES_V12 = {"Contrabassoon": ["Double Bassoon", "Double Bassoons", "Dbsn.", "
                "Violin": ["Vns.", "Vn.", "Vns", "Vlns."],
                "Viola": ["Vas.", "Vlas.", "Vas"],
                "Timpani": ["Timp."]}
-# version 13: classical orchestra (Breitkopf editions): cellos and double basses on one staff
+# version 13: classical orchestra (old engraved editions): cellos and double basses on one staff
 ALIASES_V13 = {"Cello": ["Violoncello e Contrabasso", "Violoncelli e Contrabassi", "Vc. e Cb.", "Vc.e Cb.",
                                "Vc. e Cb", "Vc. u. Cb.", "Vcl. e Cb.", "Violoncello e Contrabbasso", "Vc. e Kb."]}
 # version 15: small wind-band percussion (maracas, claves, shaker…); version 16: 19th-century French full
@@ -360,6 +416,16 @@ ALIASES_V16 = {"Double Bass": ["C. Basses", "C. Basse", "C.-Basses", "C.-Basse",
                           "Cnets", "Cnet."]}
 ALIASES_V15 = {"Percussion": ["Maracas", "Claves", "Shaker", "Guiro", "Güiro", "Cabasa", "Cowbell", "Cloche",
                               "Bongos", "Congas", "Timbales latines"]}
+# version 17: horns of German full scores: valve horns and natural horns, each on its staff
+ALIASES_V17 = {"Horn": ["Ventilhorn", "Ventilhörner", "Vh.", "Waldhörner", "Wh."]}
+# version 18: "Tbr." (Tamburin) of German full scores, "Tr.ni" of Italian ones
+ALIASES_V18 = {"Tambourine": ["Tbr.", "Tamburin"], "Trombone": ["Tr.ni", "Trni"]}
+# version 19: plurals of German full scores (late 19th century)
+ALIASES_V19 = {"Viola": ["Violen", "Bratschen"], "Trumpet": ["Trmp."], "Triangle": ["Triang."]}
+# (19th century engravings)
+ALIASES_V20 = {"Contrabassoon": ["K-Fag.", "K. Fag.", "Kontrafag."], "Double Bass": ["K-B.", "K.B."]}
+# (Italian scores: the bass clarinet)
+ALIASES_V21 = {"Bass Clarinet": ["Clarone", "Claroni", "Claron.", "Clarone basso"]}
 # version 9: abbreviations of symphonic full scores (French, Italian, German, English): "Gde Fl.", "Htb.",
 # "Bons", "C. Bons", "Vons", "Velles", "C.B.", "Vni", "Vle", "Br.", "Kfg.", "Pk."…
 ALIASES_V9 = {
@@ -403,6 +469,11 @@ for _ins in INSTRUMENTS:
     _ins["aliases"] = _ins["aliases"] + [a for a in ALIASES_V13.get(_ins["name"], []) if a not in _ins["aliases"]]
     _ins["aliases"] = _ins["aliases"] + [a for a in ALIASES_V15.get(_ins["name"], []) if a not in _ins["aliases"]]
     _ins["aliases"] = _ins["aliases"] + [a for a in ALIASES_V16.get(_ins["name"], []) if a not in _ins["aliases"]]
+    _ins["aliases"] = _ins["aliases"] + [a for a in ALIASES_V17.get(_ins["name"], []) if a not in _ins["aliases"]]
+    _ins["aliases"] = _ins["aliases"] + [a for a in ALIASES_V18.get(_ins["name"], []) if a not in _ins["aliases"]]
+    _ins["aliases"] = _ins["aliases"] + [a for a in ALIASES_V19.get(_ins["name"], []) if a not in _ins["aliases"]]
+    _ins["aliases"] = _ins["aliases"] + [a for a in ALIASES_V20.get(_ins["name"], []) if a not in _ins["aliases"]]
+    _ins["aliases"] = _ins["aliases"] + [a for a in ALIASES_V21.get(_ins["name"], []) if a not in _ins["aliases"]]
 
 
 DEFAULTS = {
@@ -419,6 +490,20 @@ CATEGORY_LABELS = {
     "dynamics": "Nuances (signes)", "dynamic_words": "Nuances (texte)", "tempos": "Tempos",
     "techniques": "Techniques de jeu", "texts": "Textes libres", "instruments": "Instruments",
 }
+
+
+_PART_TAIL = r"(?: \d+(?:[.,]\d+)*)?(?: (?:portée|div\.) \d+)?"
+
+
+def french_part_name(name: str, instrument: str = "") -> str:
+    """Part name written with the English identifier of its instrument ("Oboe 1 div. 2" → "Hautbois 1 div. 2"): the
+    names of the parts are French, translated on display. instrument: the one of the part ("": the name tells it);
+    any other name is returned unchanged."""
+    ids = [instrument] if instrument else sorted(DISPLAY_NAMES, key=len, reverse=True)
+    for ident in ids:
+        if ident in DISPLAY_NAMES and re.fullmatch(re.escape(ident) + _PART_TAIL, name or ""):
+            return DISPLAY_NAMES[ident] + name[len(ident):]
+    return name
 
 
 # ------------------------------------------------------------ fichier utilisateur
@@ -458,6 +543,11 @@ def load() -> dict:
                         # instruments added to PartiScan after the user saved the list (organ…): added
                         have = {x.get("name") for x in user[k] if isinstance(x, dict)}
                         user[k] = list(user[k]) + [x for x in d[k] if x.get("name") not in have]
+                    elif k == "tempos":
+                        # tempo terms added to PartiScan after the user saved the list ("poco rit."…): added
+                        have = {str(x.get("term", "")).strip().lower() for x in user[k] if isinstance(x, dict)}
+                        user[k] = list(user[k]) + [x for x in d[k]
+                                                   if str(x.get("term", "")).strip().lower() not in have]
                     d[k] = user[k]
         except (OSError, ValueError):
             pass
@@ -502,18 +592,21 @@ def learned() -> dict:
     global _learned
     if _learned is None:
         _learned = {}
-        if not os.environ.get("PS_NOLEARNLABEL"):
-            try:
-                with open(learned_file(), encoding="utf-8") as f:
-                    d = json.load(f)
-                if isinstance(d.get("labels"), dict):
-                    _learned = {str(k): str(v) for k, v in d["labels"].items()}
-            except (OSError, ValueError):
-                pass
+        try:
+            with open(learned_file(), encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d.get("labels"), dict):
+                _learned = {str(k): str(v) for k, v in d["labels"].items()}
+        except (OSError, ValueError):
+            pass
     return _learned
 
 
 _pending: dict = {}   # label known to the dictionary, assigned once to another instrument
+
+
+def _is_voice_name(name: str) -> bool:
+    return any(i.get("name") == name and i.get("family") == "voices" for i in load().get("instruments", []))
 
 
 def learn_label(label: str, instrument: str) -> bool:
@@ -533,20 +626,17 @@ def learn_label(label: str, instrument: str) -> bool:
         known = _match_instrument(label)[0]   # without the cache: learned names removed
     finally:
         d.update(saved)
-    if known is not None and known.get("name") != instrument and not os.environ.get("PS_LEARNFAST"):
+    if known is None and _is_voice_name(instrument) and not os.environ.get("PS_LEARNROLES"):
+        # opera character ("Florestin", "Meu."): proper to this score, followed from page to page by the
+        # labels of its part, not learned for the other scores
+        return False
+    if known is not None and known.get("name") != instrument:
         if _pending.get(key) != instrument:
             _pending[key] = instrument
             return False
     _pending.pop(key, None)
     d[key] = instrument
-    _LEARN_VER[0] += 1
-    try:
-        path = learned_file()
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"version": 1, "labels": d}, f, ensure_ascii=False, indent=1)
-    except OSError:
-        pass
+    _write_learned(d)
     return True
 
 
@@ -564,6 +654,36 @@ def forget_labels() -> None:
 # ---------------------------------------------------------------- comparaison
 # ligatures badly encoded in some PDFs (Dorico's Lato fonts…)
 LIGATURES = {"\x04": "ti", "\x1d": "tt", "\x1c": "ff", "\x1e": "fi", "\x1f": "fl"}
+
+
+def _write_learned(d: dict) -> None:
+    _LEARN_VER[0] += 1
+    try:
+        path = learned_file()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "labels": d}, f, ensure_ascii=False, indent=1)
+    except OSError:
+        pass
+
+
+def keep_label(labels, instrument: str) -> None:
+    """Names that designate the instrument in every score, asked for by the user: learned at once."""
+    d = learned()
+    for lb in labels:
+        key = label_key(lb)
+        if key and len(key) <= 40:
+            d[key] = instrument
+            _pending.pop(key, None)
+    _write_learned(d)
+
+
+def forget_label(labels, instrument: str) -> None:
+    d = learned()
+    for key in {label_key(lb) for lb in labels}:
+        if d.get(key) == instrument:
+            del d[key]
+    _write_learned(d)
 
 
 def fold(text: str) -> str:
@@ -685,14 +805,35 @@ def key_shift(chromatic: int) -> int:
 
 
 DIVISI_RX = re.compile(r"(?<![A-Za-zÀ-ÿ])(?:div(?:isi|isée?s?|\.)?\s*(?:en|à|a|in)\s*\d+|div(?:isi|isée?s?|\.)?|unis|unisson|non\s+div\.?|geteilt|get\.|"
+                       r"(?:\d\s*(?:f\.?|fach|\.\d\.)\s*)?get[hb]\.?|"
                        r"soli|tutti|a\s*2|à\s*2)(?![A-Za-zÀ-ÿ])\.?", re.I)
 
 
 def is_divisi(label: str) -> bool:
     """The label announces a divided section ("Vons Div.", "Velles divisi", "geteilt")."""
     t = repair(label or "")
-    return bool(re.search(r"(?<![A-Za-zÀ-ÿ])(?:div(?:isi|isée?s?|\.)?|geteilt|get\.)(?![A-Za-zÀ-ÿ])", t, re.I)) \
+    return bool(re.search(r"(?<![A-Za-zÀ-ÿ])(?:div(?:isi|isée?s?|\.)?|geteilt|get\.|get[hb]\.?)(?![A-Za-zÀ-ÿ])", t, re.I)) \
         and not re.search(r"non\s+div", t, re.I)
+
+
+def is_playing_text(label: str) -> bool:
+    """Only an indication under the name of a section: "geth.", "4 fach", "3 f.geth.", "unis.", "div."."""
+    t = re.sub(r"\b\d\s*(?:fach|f\.)", " ", repair(label or ""), flags=re.I)
+    return sum(ch.isalpha() for ch in DIVISI_RX.sub(" ", t)) == 0 and sum(ch.isalpha() for ch in label or "") > 2
+
+
+_SHARED_RX = re.compile(r"(?:^|\s)(?:zu\s+(?:zwei|drei|vier|[2-4])|(?:in\s+)?\w{0,2}l?eichen\s+Th?eilen|(?:in|en)\s+\w+\s+parti\w*)"
+                        r"(?:\s|\.|$)", re.I)
+
+
+def shares_name_above(label: str) -> bool:
+    """Text in front of a staff that is not a name but goes on with the one above: "Violoncelle / zu drei / gleichen
+    Theilen" (cellos in three equal parts, one staff each), "geth."."""
+    if not label:
+        return False
+    if _SHARED_RX.search(" ".join(label.split())):
+        return match_instrument(label)[0] is None
+    return is_divisi(label) and sum(ch.isalpha() for ch in _parse_label(label)[0]) < 2
 
 
 def parse_label(label: str):
@@ -700,11 +841,23 @@ def parse_label(label: str):
     return base, ton, list(nums)
 
 
+_ROMAN_KEY_RX = re.compile(r"^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ1]*[A-Za-zÀ-ÿ1](?:\.\s*|\s+))((?:(?:VIII|VII|VI|IV|V|III|II|I)\b[\s.,&]*)+)"
+                           r"(?:(?<=[\s.,])([A-H](?:es|is|s|[♭#b])?)\.?)?$")
+
+
 @lru_cache(maxsize=4096)
 def _parse_label(label: str):
     """Parses a staff label ("Clarinette en Si♭ 1", "Cr. en Fa 1.2", "Sax. a. 1 2"). Returns
     (name without key or numbers, key or '', numbers)."""
-    t = repair(label).replace(" ", " ").strip()
+    t = repair(label.replace("–", "-")).replace(" ", " ").strip()
+    # French ordinals mangled by the OCR: ":3me et 4me Cors" (stray mark in front), "lère Clarinette" (l
+    # for 1), "2m\" Clarinette" (superscript "me" underlined, read as a quote)
+    t = re.sub(r"^[\s:;.,'\"]+(?=\d)", "", t)
+    t = re.sub(r"^l(?=(?:ères?|ers?|res?)\b)", "1", t)
+    t = re.sub(r"(?<=\d)\s*m[\"'”“]+(?=\s|$)", "me", t)
+    # "2.Vio1." (l read as 1) after an ordinal in front: the 1 is the l of the name, not a number
+    if re.match(r"^\d\s*\.", t):
+        t = re.sub(r"(?<=[A-Za-z]{2})1(?=\.|\s|$)", "l", t)
     t = t.split(":")[0]  # "Percussion 2: Snare Drum/…"
     # ordinals read "1º", "3°" (OCR): "1er", "3e"; "1ºret 2º Cors" → "1eret 2e Cors"
     t = re.sub(r"(?<=\d)\s*[º°](?=\s*r?\s*et\b|\s|[A-Za-zÀ-ÿ]|$)", "e", t)
@@ -729,20 +882,24 @@ def _parse_label(label: str):
     if t.count("(") > t.count(")"):
         t = re.sub(r"\([^()]*$", " ", t)
     t = re.sub(r"\s+", " ", t).strip()
+    # Roman numerals stuck to the abbreviation, then the key alone: "Fl.I.II.", "Cor. I. II. E", "Cl.III.IV. A"
+    mk = _ROMAN_KEY_RX.match(t)
+    if mk:
+        t = f"{mk.group(1).strip()} in {mk.group(3)} {mk.group(2)}" if mk.group(3) else f"{mk.group(1).strip()} {mk.group(2)}"
     # playing indications stuck to the name: "Vons Div.", "Velles divisi", "Altos unis"
     t = DIVISI_RX.sub(" ", t).strip()
     # solo section: "Solo Clarinet in B♭", "Cornet solo" (the name stays displayed as is)
-    if not os.environ.get("PS_NOSOLOLABEL"):
-        t2 = re.sub(r"(?i)^(?:solo|soloist|principal)\s+(?=[A-Za-zÀ-ÿ]{2})|\s+(?:solo|soloist)\.?$", "", t).strip()
-        if sum(ch.isalpha() for ch in t2) >= 2:
-            t = t2
+    t2 = re.sub(r"(?i)^(?:solo|soloist|principal)\s+(?=[A-Za-zÀ-ÿ]{2})|\s+(?:solo|soloist)\.?$", "", t).strip()
+    if sum(ch.isalpha() for ch in t2) >= 2:
+        t = t2
     ton = ""
     # English ordinal numbers at the start: "1st & 2nd Flutes", "2nd & 3rd B♭ Clarinets"
     ords = [int(x) for x in re.findall(r"\b(\d)\s*(?:st|nd|rd|th)\b", t, flags=re.I)]
     t = re.sub(r"\b\d\s*(?:st|nd|rd|th)\b", " ", t, flags=re.I).strip()
     t = re.sub(r"^(?:&|and|et|,|\+)\s*", "", t).strip()
     # sections spelled out: "1r et 2e Grandes Flûtes", "1er et 2e Trombones"
-    mp = re.match(r"^([1-4])\s*(?:r|er|re|ère|ers|e)?\s*(?:et|&|,)\s*([1-4])\s*(?:e|d|nd|nde|ème|es|ds)?\.?\s+"
+    mp = re.match(r"^([1-4])\s*(?:r|er|re|ère|ers|e|me|ème)?\s*(?:et|&|,)\s*([1-4])\s*"
+                  r"(?:e|d|nd|nde|ème|èmes|es|ds|me|mes)?\.?\s+"
                   r"(?=[A-Za-zÀ-ÿ])", t, flags=re.I)
     if mp:
         ords = ords or list(range(int(mp.group(1)), int(mp.group(2)) + 1))
@@ -758,7 +915,8 @@ def _parse_label(label: str):
                 first = f"{first} {tail[-1]}"
         t = first
     # French ordinal at the start: "1rs Vons", "2ds Violons", "1ers Violons", "2e Cor"
-    mf = re.match(r"^([1-4])\s*(?:ers?|res?|rs|ds|des?|nds?|es|e|°|º|o)\.?\s+(?=[A-Za-zÀ-ÿ])", t, flags=re.I)
+    mf = re.match(r"^([1-4])\s*(?:ers?|res?|ères?|rs|r|ds|des?|nds?|èmes?|mes?|es|e|°|º|o)\.?\s+(?=[A-Za-zÀ-ÿ])", t,
+                  flags=re.I)
     if mf:
         ords = ords or [int(mf.group(1))]
         t = t[mf.end():].strip()
@@ -766,7 +924,7 @@ def _parse_label(label: str):
     # above 2: divisi, not sections); label made only of numbers ("I.II", "V.VI": name written on the
     # neighbouring staff)
     _ROM = {"I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6, "VII": 7, "VIII": 8}
-    mr = re.search(r"(?:(?<=[A-Za-zÀ-ÿ.♭#])\s+|^)((?:(?:VIII|VII|VI|IV|V|III|II|I)\b\s*[.,&]?\s*)+?)"
+    mr = re.search(r"(?:(?<=[A-Za-zÀ-ÿ.♭#])\s+|^)((?:(?:VIII|VII|VI|IV|V|III|II|I)\b\s*[.,&-]?\s*)+?)"
                    r"(?:\s+1\s+2)?\.?\s*$", t)
     if mr:
         ords = ords or [_ROM[x] for x in re.findall(r"VIII|VII|VI|IV|V|III|II|I", mr.group(1))]
@@ -781,6 +939,11 @@ def _parse_label(label: str):
     if mo:
         ords = ords or [int(mo.group(1))]
         t = t[mo.end():].strip()
+    # sections in front of an abbreviation: "1. Fl.", "1.2.Ob.", "1.2,Clar. in B"
+    ma = re.match(r"^((?:\d\s*[.,]\s*)+)(?=[A-ZÀ-Ý][a-zà-ÿ]\.|[A-ZÀ-Ý][a-zà-ÿ]{2})", t)
+    if ma:
+        ords = ords or [int(x) for x in re.findall(r"\d", ma.group(1))]
+        t = t[ma.end():].strip()
     # number of players at the start: "2 Flöten", "4 Hörner" → sections 1 to n
     count = 0
     mc = re.match(r"^([2-8])\s+(?=[A-Za-zÀ-ÿ]{3,}|[A-Za-zÀ-ÿ]{2}\.)", t)
@@ -792,7 +955,7 @@ def _parse_label(label: str):
     flat = "∫" in t or "♭" in t
     t = t.replace("∫", " ").strip()
     mk = re.match(r"^([A-G])\s*([♭b])?(?=\s+[A-Za-zÀ-ÿ]{3,})", t)
-    if mk is None and not os.environ.get("PS_NOKEYABBR"):
+    if mk is None:
         # key in front of an abbreviation: "B♭ Cl. 1", "Bb Tpt. 2", "E♭ A. Sx."
         mk = re.match(r"^([A-G])\s*([♭b])?(?=\s+(?:[A-Z][a-zà-ÿ]{0,3}\.|[A-Z]\.\s*[A-Z][a-z]{0,3}\.?))", t)
         if mk is None:
@@ -811,12 +974,14 @@ def _parse_label(label: str):
             t = (t[:m.start()] + " " + t[m.end():]).strip()
     if not ton and not m:
         # key in solfège without "en": "Clar. Si♭", "Cors Fa 1.2"
-        ms = re.search(r"\s(si\s*[b♭]|mi\s*[b♭]|sib|mib|fa|ut|ré|sol)\.?(?=[\s\d.,]*$)", t, flags=re.I)
+        ms = re.search(r"\s(si\s*[b♭]|mi\s*[b♭]|sib|mib|si|mi|fa|ut|do|ré|sol|la)\.?(?=[\s\d.,]*(?:(?:et|&)\s*\d\s*)?$)", t, flags=re.I)
         if ms:
             ton = _TRANS_MAP.get(re.sub(r"\s+", "", ms.group(1).lower()), "")
             if ton:
                 t = (t[:ms.start()] + " " + t[ms.end():]).strip()
     nums = []
+    # "Hautbois 1 et 2", "Trompete 2 und 3"
+    t = re.sub(r"(\d)\s*(?:et|and|und|y|e)\s*(\d)\s*$", r"\1.\2", t, flags=re.I)
     mm = re.search(r"((?:\s*\d{1,2}\s*[.,/&+-]?)+)\s*$", t)
     if mm:
         nums = [int(x) for x in re.findall(r"\d{1,2}", mm.group(1))]
@@ -828,6 +993,8 @@ def _parse_label(label: str):
     t = re.sub(r"\s+", " ", t).strip(" .-&")
     if ords and not nums:
         nums = ords
+    if nums == [8, 4]:
+        nums = [3, 4]   # "3.4." misread
     if count and not nums:
         nums = list(range(1, count + 1))
     return t, ton, nums
@@ -836,6 +1003,7 @@ def _parse_label(label: str):
 # usual full-score order: woodwinds, brass, percussion, keyboards, harp, voices, strings
 _FAMILY_ORDER = {"woodwinds": 0, "brass": 1, "percussion": 2, "keyboards": 3, "voices": 5, "strings": 6}
 _STRINGS_LOW = {"Violin", "Viola", "Cello"}
+_CLARINETS = {"Clarinet", "Piccolo Clarinet", "Alto Clarinet", "Bass Clarinet"}
 
 
 def _entries() -> list:
@@ -887,7 +1055,8 @@ def guess_between(prev: str, nxt: str, used=()) -> str:
     used = set(used)
     # same family: an instrument of this family; neighbouring families (last woodwind, first brass): the first
     # usual instrument placed between them
-    cands = [e["name"] for e in _entries() if (e.get("family") in fams) and lo < score_rank(e["name"]) < hi
+    # (a basso continuo is never guessed: it does not exist beside a double bass of its own)
+    cands = [e["name"] for e in _entries() if e["name"] != "Basso Continuo" and (e.get("family") in fams) and lo < score_rank(e["name"]) < hi
              and e["name"] not in used]
     if len(fams) > 1:
         fp, fn = _FAMILY_ORDER.get(family_of(prev), -9), _FAMILY_ORDER.get(family_of(nxt), -9)
@@ -903,10 +1072,10 @@ def guess_between(prev: str, nxt: str, used=()) -> str:
 
 
 _VOICE_TOKENS = [
-    ("Soprano", re.compile(r"^\s*(s|sop|sopr|soprano|soprani|sopran)\s*\.?\s*[I1V]*\.?\s*$", re.I)),
+    ("Soprano", re.compile(r"^\s*(s|sop|sopr|sopranos?|soprani|sopran|soprane)\s*\.?\s*[I1V]*\.?\s*$", re.I)),
     ("Contralto", re.compile(r"^\s*(a|alt|alto|alti|altus|contralto)\s*\.?\s*[I1V]*\.?\s*$", re.I)),
-    ("Ténor", re.compile(r"^\s*(t|ten|tenor|tenore|tenori|ténor)\s*\.?\s*[I1V]*\.?\s*$", re.I)),
-    ("Bass voice", re.compile(r"^\s*(b|bass|basso|bassi|basse)\s*\.?\s*[I1V]*\.?\s*$", re.I)),
+    ("Ténor", re.compile(r"^\s*(t|ten|tenors?|tenore|tenori|ténors?|tenör|tenöre)\s*\.?\s*[I1V]*\.?\s*$", re.I)),
+    ("Bass voice", re.compile(r"^\s*(b|bass|basso|bassi|basses?|bässe)\s*\.?\s*[I1V]*\.?\s*$", re.I)),
 ]
 
 
@@ -914,10 +1083,8 @@ def voice_context(labels: list) -> list:
     """Choir: sequence of staves named Soprano, Alto, Tenore, Basso (or "S.", "A.", "T.", "B."),
     in this order: these are voices. Without this context "Alto" is the viola (strings) and
     "Basso" the basso continuo or the double bass — the lyrics were then not recognised for
-    these voices. PS_NOVOICECTX: disabled."""
+    these voices."""
     out = list(labels)
-    if os.environ.get("PS_NOVOICECTX"):
-        return out
 
     def kind(lb):
         for k, (nm, rx) in enumerate(_VOICE_TOKENS):
@@ -942,6 +1109,88 @@ def voice_context(labels: list) -> list:
     return out
 
 
+def divided_strings(labels: list, groups=None) -> list:
+    """Strings divided over several staves whose name is printed once: at the middle of the group ("", "Celli", "", "",
+    "Bässe", "") or on its first staff, followed by other words ("Violoncelle", "zu drei", "gleichen Theilen"). The
+    staves without a name take the one of their group: that of the inner brace (groups: (first, last, sign)), otherwise
+    the split that leaves each name nearest to the middle of its staves. Nothing changes when two splits are as good."""
+    out = [lb or "" for lb in labels]
+    n = len(out)
+    names = []
+    for lb in out:
+        e = match_instrument(lb)[0] if lb and not shares_name_above(lb) else None
+        names.append(e["name"] if e else "")
+    tied = [bool(lb) and shares_name_above(lb) for lb in out]
+    low = ("Viola", "Cello", "Double Bass")
+    for a, b, *sign in groups or []:
+        if sign[:1] != ["brace"] or not (0 <= a < b < n) or b - a > 5:
+            continue
+        inside = [k for k in range(a, b + 1) if names[k]]
+        if len({names[k] for k in inside}) == 1 and names[inside[0]] in low:
+            for k in range(a, b + 1):
+                out[k], names[k], tied[k] = out[inside[0]], names[inside[0]], False
+    for k in range(1, n):   # "Celli geth." over a staff without a name: its other half
+        if names[k - 1] in low and is_divisi(out[k - 1]) and not out[k]:
+            tied[k] = True
+    for k in range(1, n):   # "zu drei", "geth.": with the staff above
+        if tied[k] and names[k - 1] in low:
+            out[k], names[k] = out[k - 1], names[k - 1]
+    strings = {"Violin", *low}
+    ks = [k for k in range(n) if names[k] in strings]
+    if not ks or any(names[k] and names[k] not in strings for k in range(ks[0], n)):
+        return out
+    top = ks[0]
+    while top > 0 and not names[top - 1] and not out[top - 1]:
+        top -= 1
+    # blocks of consecutive staves of the same name, and the free staves between them
+    blocks = []
+    for k in ks:
+        if blocks and names[blocks[-1][1]] == names[k] and blocks[-1][1] == k - 1:
+            blocks[-1][1] = k
+        elif blocks and names[blocks[-1][1]] == names[k]:
+            return out   # (same name twice with a hole between: already spread over its staves)
+        else:
+            blocks.append([k, k])
+    last_free = names[ks[-1]] != "Double Bass"   # (below the cellos: perhaps unnamed double basses)
+    best, second, pick = None, None, None
+    rank_ = {"Violin": 0, "Viola": 1, "Cello": 2, "Double Bass": 3}
+
+    def run(i, start, cost, sizes, cuts):
+        """start: first staff of block i."""
+        nonlocal best, second, pick
+        a, b = blocks[i]
+        end = n if i == len(blocks) - 1 else blocks[i + 1][0]
+        for e in range(b + 1, end + 1):
+            if i == len(blocks) - 1 and not last_free and e != n:
+                continue
+            c = cost + abs((a - start) - (e - 1 - b))
+            sz, cu = sizes + [e - start], cuts + [(start, e)]
+            if i == len(blocks) - 1:
+                val = (c, sum(x * x for x in sz))
+                if best is None or val < best:
+                    best, second, pick = val, best, cu
+                elif second is None or val < second:
+                    second = val
+            else:
+                run(i + 1, e, c, sz, cu)
+                if rank_[names[blocks[i + 1][0]]] - rank_[names[a]] > 1:
+                    # violins, a staff without a name, cellos: perhaps the violas
+                    for s in range(e + 1, blocks[i + 1][0] + 1):
+                        run(i + 1, s, c, sz, cu)
+    if n - top > 14:
+        return out
+    for s0 in range(top, ks[0] + 1):
+        run(0, s0, 0, [], [])
+    if pick is None or second == best:
+        return out
+    for (a, b), (s, e) in zip(blocks, pick):
+        if names[a] in low:
+            for k in range(s, e):
+                if not names[k]:
+                    out[k] = out[a]
+    return out
+
+
 def neighbour_fix(labels: list, guess: bool = False):
     """Labels of a system corrected by their neighbours. Returns (labels, guessed ranks):
     - contrabassoon / double bass confused ("Cb.", "Kb.", OCR): after a cello, a viola or a
@@ -951,8 +1200,6 @@ def neighbour_fix(labels: list, guess: bool = False):
       family: the most likely instrument of this family between them (guessed ranks)."""
     out = voice_context(list(labels))
     guessed = []
-    if os.environ.get("PS_NONEIGHBOUR"):
-        return out, guessed
     labels = out
     ents = [match_instrument(lb)[0] if lb else None for lb in labels]
     ids = [e["name"] if e else "" for e in ents]   # identifiers
@@ -965,6 +1212,21 @@ def neighbour_fix(labels: list, guess: bool = False):
             j += step
         return ""
     for i, nm in enumerate(ids):
+        if nm in ("Tuba", "Horn"):
+            base = _base_of(labels[i])
+            if nm == "Tuba" and base in ("bass", "basse", "basses") and near(i, -1) in _STRINGS_LOW:
+                # "Bass", "Bässe" just under the cellos: the double basses, not the bass of a wind band
+                out[i], ids[i] = display_name("Double Bass"), "Double Bass"
+            elif nm == "Horn" and base == "horn" and not parse_label(_ocr_fix(labels[i]))[2] and i and i + 1 < len(ids) \
+                    and ids[i - 1] in ("Oboe", "Flute", "Piccolo") and ids[i + 1] in _CLARINETS:
+                # "Engl." above "Horn" not read: between the oboes and the clarinets
+                out[i], ids[i] = display_name("English Horn"), "English Horn"
+            continue
+        if nm == "Basso Continuo" and near(i, -1) == "Cello" and _base_of(labels[i]) in ("basso", "bassi") \
+                and not near(i, 1) and any(family_of(x) in ("woodwinds", "brass") for x in ids[:i]):
+            # "Basso" at the foot of an orchestra whose cellos have their own staff: the double basses
+            out[i], ids[i] = display_name("Double Bass"), "Double Bass"
+            continue
         if nm not in ("Contrabassoon", "Double Bass"):
             continue
         prev, nxt = near(i, -1), near(i, 1)
@@ -1011,13 +1273,85 @@ _COUNT_RX = re.compile(r"^\s*([2-8])\s+(?=[A-Za-zÀ-ÿ])")
 _TAIL_ROMAN_RX = re.compile(r"(?:\s+(?:VIII|VII|VI|IV|V|III|II|I|\d)\b\.?)+\s*$")
 
 
+def _violins_around(labels: list) -> list:
+    """Violins whose names are only partly read, set from their place in the system (labels, "" when unnamed):
+    - "II." just above the violas: the second violins, and the staff above, unnamed or "I.", the first ones; the
+      same for two staves without a name between another instrument and the violas followed by the cellos;
+    - one unnamed staff between another instrument and a single "Viol. II": the first violins;
+    - divided violins: the name printed in the middle of its group of staves ("", I, I, "", "", II, II, "") goes to
+      the whole group; "(get.)" or "div." alone goes with the violins just above."""
+    out = [lb or "" for lb in labels]
+    for k in range(1, len(out)):
+        if out[k] and is_divisi(out[k]) and not parse_label(re.sub(r"\([^)]*\)", " ", out[k]))[0]:
+            ins, _t, num = match_instrument(out[k - 1]) if out[k - 1] else (None, "", [])
+            if ins is not None and ins["name"] == "Violin" and num:
+                out[k] = f"{parse_label(_ocr_fix(out[k - 1]))[0]} {num[0]} (div.)"
+    n = len(out)
+    ents = [match_instrument(lb) if lb else (None, "", []) for lb in out]
+    names = [e[0]["name"] if e[0] else "" for e in ents]
+    for k in range(n - 2):
+        # "2. Viol. geth." over an unnamed staff: its second half
+        if names[k] == "Violin" and is_divisi(out[k]) and ents[k][2] and not out[k + 1] and names[k + 2] \
+                and (k == 0 or names[k - 1] != "Violin" or ents[k - 1][2] != ents[k][2]):
+            out[k + 1], ents[k + 1], names[k + 1] = out[k], ents[k], "Violin"
+    clean = [re.sub(r"\([^)]*\)", " ", _ocr_fix(lb)).strip(" .") if lb else "" for lb in out]
+    one = [c in ("I", "1", "l") for c in clean]
+    two = [c in ("II", "2", "11") for c in clean]
+    for k in range(1, n - 1):
+        # "A." between the violins and the cellos: the violas
+        if clean[k] in ("A", "Alt") and names[k] in ("", "Alto Voice") and names[k + 1] in ("Cello", "Double Bass") \
+                and (names[k - 1] == "Violin" or two[k - 1]):
+            out[k], names[k] = "Viola", "Viola"
+
+    def first(k, base):
+        """Staff k just above the second violins: the first ones if nothing says otherwise."""
+        if k >= 0 and (not out[k] or one[k]) and "Violin" not in names[:k + 1]:
+            out[k] = f"{base} I"
+    for k in range(1, n):
+        if names[k] == "Viola" and two[k - 1]:
+            above = names[k - 2] if k >= 2 else ""
+            if above and above != "Violin" and 1 in ents[k - 2][2]:
+                continue   # "Cor. I" / "II": the second horn, just above the violas
+            out[k - 1] = "Viol. II"
+            first(k - 2, "Viol.")
+        elif names[k] == "Viola" and k >= 2 and k + 1 < n and names[k + 1] in ("Viola", "Cello") and not out[k - 2] \
+                and (k == 2 or out[k - 3]) and (not out[k - 1] or names[k - 1] == "Violin" and not ents[k - 1][2]) \
+                and "Violin" not in names[:k - 1]:
+            # violas and cellos named, two staves just above them without a name (or one "Viol."): the violins
+            out[k - 2], out[k - 1] = "Viol. I", "Viol. II"
+    k = 0
+    while k < n:
+        if names[k] != "Violin":
+            k += 1
+            continue
+        a = b = k
+        while a > 0 and not out[a - 1]:
+            a -= 1
+        while b + 1 < n and (names[b + 1] == "Violin" or not out[b + 1]):
+            b += 1
+        nums = [(ents[j][2] or [0])[0] if names[j] == "Violin" else None for j in range(a, b + 1)]
+        base = parse_label(_ocr_fix(out[k]))[0] or "Violin"
+        if nums == [None, 2]:
+            first(a, base)
+        elif 1 in nums and 2 in nums:
+            # t staves without a name on each side of the n staves named "I", then as many staves for the second violins
+            i0, i1 = nums.index(1), len(nums) - 1 - nums[::-1].index(1)
+            n1, rest = i1 - i0 + 1, len(nums) - 1 - i1
+            t = (rest - n1) // 3
+            if t >= 1 and 3 * t + n1 == rest and i0 >= t and set(nums[i0:i1 + 1]) == {1} \
+                    and set(nums[i1 + 1:i1 + 1 + t]) == {None} and set(nums[i1 + 1 + t:]) <= {None, 2}:
+                for j in range(i0 - t, len(nums)):
+                    if nums[j] is None:
+                        out[a + j] = f"{base} {'I' if j <= i1 + t else 'II'}"
+        k = b + 1
+    return out
+
+
 def violin_pairs(labels: list) -> list:
     """Two violin staves one under the other (only two): the first is violin 1, the second violin 2,
     whatever the numbers read (lost, or the same number read twice by the OCR). Returns the
     corrected labels ("" when unchanged)."""
     out = [""] * len(labels)
-    if os.environ.get("PS_NOVIOLINPAIR"):
-        return out
     def is_vn(lb):
         e = match_instrument(lb)[0] if lb else None
         return e is not None and e.get("name") == "Violin"
@@ -1030,13 +1364,39 @@ def violin_pairs(labels: list) -> list:
         j = k
         while j + 1 < len(labels) and vn[j + 1]:
             j += 1
-        if j == k + 1:
+        if j == k + 1 and not any(is_divisi(labels[i_]) for i_ in (k, j)):   # ("1. Viol. geth.": one section)
             na, nb = match_instrument(labels[k])[2], match_instrument(labels[j])[2]
             if not (na and nb and na[0] == 1 and nb[0] == 2):
                 for i_, roman in ((k, "I"), (j, "II")):
                     base = parse_label(_ocr_fix(labels[i_]))[0] or "Violin"
                     out[i_] = f"{base} {roman}"
         k = j + 1
+    return out
+
+
+def unread_name_runs(labels: list) -> dict:
+    """Staves numbered from 1 ("1.2.", "4.") whose name, printed between them, was not read: {rank of the staff: (first
+    rank of the group, names of the instruments above and below, which are not the one)}. The numbers start again at 1
+    after the staff above, and the staff below does not go on with them."""
+    out = {}
+    nums = []
+    for lb in labels:
+        c = re.sub(r"\([^)]*\)", " ", _ocr_fix(lb) if lb else "").strip()
+        nums.append(_parse_label(c)[2] if re.match(r"^\d[\d .,]*$", c) and len(c) <= 8 else [])
+
+    def named(j):
+        ins, _t, num = match_instrument(labels[j]) if 0 <= j < len(labels) and labels[j] else (None, "", [])
+        return (ins["name"], num) if ins is not None else None
+    k = 0
+    while k < len(labels):
+        e = k
+        while e < len(labels) and nums[e] and (e == k or min(nums[e]) > max(nums[e - 1])):
+            e += 1
+        if e - k >= 2 and min(nums[k]) == 1:
+            up, dn = named(k - 1), named(e)
+            if up and dn and up[0] != dn[0] and (not dn[1] or min(dn[1]) <= max(nums[e - 1])):
+                out.update({j: (k, (up[0], dn[0])) for j in range(k, e)})
+        k = max(e, k + 1)
     return out
 
 
@@ -1049,6 +1409,7 @@ def complete_bare_numbers(labels: list) -> list:
     - otherwise ("I.II" / "Horn in F III.IV" / "V.VI"): the neighbour's name is added
       ("Horn en Fa I.II").
     Returns a new list."""
+    labels = _violins_around(labels)
     out = list(labels)
     # "4 Trumpets in C II" / "4 Trumpets in C III" (centred name, read twice with a piece of the numbers):
     # same name
@@ -1058,9 +1419,18 @@ def complete_bare_numbers(labels: list) -> list:
     # "(two players) II": comment in parentheses ignored
     _cl = [re.sub(r"\([^)]*\)", " ", _ocr_fix(lb) if lb else "").strip() for lb in labels]
     bare = [bool(c) and bool(_BARE_RX.match(c)) and len(c) <= 8 for c in _cl]
+    keyed = [""] * len(labels)
     for i, lb in enumerate(labels):
-        if not bare[i]:
+        if lb and not bare[i]:
+            nm_, key_, own_ = _parse_label(_ocr_fix(lb))
+            if key_ and own_ and not nm_:   # "in F 2.4." under "Horn 1.3."
+                bare[i], keyed[i] = True, key_
+    lost = unread_name_runs(labels)
+    for i, lb in enumerate(labels):
+        if not bare[i] or i in lost:
             continue
+        if keyed[i]:
+            lb = " ".join(f"{x}." for x in _parse_label(_ocr_fix(lb))[2])
         found = None
         for d in (1, -1, 2, -2):
             j = i + d
@@ -1082,9 +1452,10 @@ def complete_bare_numbers(labels: list) -> list:
         name, _, nums = _parse_label(lb)
         if name or not nums or max(nums) > 8:
             continue
-        # first the staff whose numbers continue (III.IV before V.VI), then the closest
+        # first the staff whose numbers continue (III.IV before V.VI), then the closest one with numbers ("Horn 1.3."
+        # over "in F 2.4."), then the closest
         found = None
-        for contiguous in (True, False):
+        for contiguous, numbered in ((True, True), (False, True), (False, False)):
             for d in (1, -1, 2, -2):
                 j = i + d
                 if not (0 <= j < len(labels)) or not labels[j]:
@@ -1092,10 +1463,14 @@ def complete_bare_numbers(labels: list) -> list:
                 n2, ton2, nums2 = _parse_label(labels[j])
                 if not n2 or set(nums2) & set(nums) or match_instrument(labels[j])[0] is None:
                     continue
-                if abs(d) == 2 and not bare[(i + j) // 2] and not os.environ.get("PS_NOBAREORDER"):
+                if abs(d) == 2 and not bare[(i + j) // 2]:
                     continue   # an unnamed staff in between (name missed by the OCR): not this neighbour
                 nums2 = nums2 or _parse_label(_ocr_fix(labels[j]))[2]
-                if nums2 and not os.environ.get("PS_NOBAREORDER") and (
+                if keyed[i] and (ton2 and ton2 != keyed[i] or numbered and not nums2):
+                    continue   # "in B 2." over "Horn in F 3.4.": not a horn
+                if not contiguous and numbered and not (keyed[i] and nums2):
+                    continue
+                if nums2 and (
                         (j > i and max(nums2) < min(nums)) or (j < i and min(nums2) > max(nums))):
                     continue   # "II" over "Vno. I": numbers go down the page, not the same instrument
                 if contiguous and not (nums2 and (max(nums2) + 1 == min(nums) or max(nums) + 1 == min(nums2))):
@@ -1165,6 +1540,36 @@ def match_instrument(label: str, instruments=None):
     return hit
 
 
+def with_first_letter(label: str) -> str:
+    """Name whose first letter is cut by the edge of the scan ("ROMPETTE Sib 2"): the name with its letter, if a
+    single instrument of the dictionary fits; "" otherwise."""
+    m = re.match(r"[^\W\d_]{4,}", label or "")
+    if not m or _match_instrument(label)[0] is not None:
+        return ""
+    cut = m.group(0).lower()
+    letters, shown = set(), set()   # (shown: names of the application, "Clarinette" before "Klarinette")
+    for ins in load().get("instruments", []):
+        display = display_name(ins.get("name", ""))
+        for nm in [*label_names(ins), display]:
+            w = re.match(r"[^\W\d_]+", nm or "")
+            if w and w.group(0)[1:].lower() == cut:
+                (shown if nm == display else letters).add(w.group(0)[0].lower())
+    letters = shown or letters
+    if len(letters) != 1:
+        return ""
+    letter = letters.pop()
+    whole = (letter.upper() if label[0].isupper() else letter) + label
+    return whole if _match_instrument(whole)[0] is not None else ""
+
+
+_PAREN_KEY_RX = re.compile(r"(?<=\w)[\s.]*\(\s*(?:[A-H]|do|ut|ré|re|mi|fa|sol|la|si)\s*[♭#b]?\s*\)[\s(.]*(?=[\d\s.,]*$)", re.I)
+
+
+def without_paren_key(label: str) -> str:
+    """Without the key alone in parentheses after the name, closed or not: "Hr. (C)" is a horn, not the harpsichord."""
+    return _PAREN_KEY_RX.sub("", label) or label
+
+
 def _match_instrument(label: str, instruments=None):
     if label and "(" in label:
         # exact dictionary name ("Basse (voix)": removing the parenthesis gave the tuba)
@@ -1173,12 +1578,16 @@ def _match_instrument(label: str, instruments=None):
                 return ins, None, []
     label = _ocr_fix(label or "")
     base, ton, nums = parse_label(label)
+    if not ton:
+        base = parse_label(without_paren_key(label))[0]
     instruments = instruments if instruments is not None else load().get("instruments", [])
-    if sum(ch.isalpha() for ch in base or "") < 2 and not os.environ.get("PS_SHORTLABEL"):
+    if sum(ch.isalpha() for ch in base or "") < 2:
         # a single letter ("o", "e", "n"): notehead or spot read by the OCR in the margin, not an instrument
         # name ("o" gave the oboe, "n" the castanets)
         return None, ton, nums
     lk = learned().get(label_key(label)) if learned() else None
+    if lk and _is_voice_name(lk) and not os.environ.get("PS_LEARNROLES"):
+        lk = None   # (character name learned by an earlier version: ignored, see learn_label)
     if lk:
         hit = next((ins for ins in instruments if ins["name"] == lk), None)
         if hit is not None:
@@ -1188,11 +1597,11 @@ def _match_instrument(label: str, instruments=None):
         best, best_s = None, 0.0
         for ins in instruments:
             for nm in label_names(ins):
-                nb, nton, _ = parse_label(nm)
+                nb, nton, _ = _parse_label(nm)
                 s = name_score(b, nb)
                 if s and nb.lower() == b.lower():
                     s += 0.01   # same spelling, accents included ("Flauti", not "Flautí")
-                if s and "(" in nm and "(" not in label and not os.environ.get("PS_NOPARENALIAS"):
+                if s and "(" in nm and "(" not in label:
                     s -= 0.7   # "Bass (Stimme)": the "C Bass" of a wind band is the bass, not the voice
                 if s and nton and nton != (ton or ins.get("key", "")):
                     s -= 0.6  # alias of another key ("E♭ clarinet" for a B♭ clarinet)
@@ -1202,17 +1611,22 @@ def _match_instrument(label: str, instruments=None):
                     best, best_s = ins, s
         return best
     best = best_for(base)
+    if best is not None:
+        best = _whole_first_word(base, instruments) or best
     if best is None:
         # two instruments on one staff ("Alto Saxophone / Alto Clarinet") or extra words: the longest start
         # that matches an instrument
         toks = base.split()
         for k in range(len(toks) - 1, 0, -1):
-            best = best_for(" ".join(toks[:k]))
+            part = " ".join(toks[:k])
+            # (a name written in full in front wins over letters found here and there in a longer name)
+            best = best_for(part)
             if best is not None:
+                best = _whole_first_word(part, instruments) or best
                 break
         if best is not None and not nums:
             nums = [int(x) for x in re.findall(r"\b(\d{1,2})\b", repair(label))][:4]
-    if best is None and not os.environ.get("PS_NOOCRLETTER"):
+    if best is None:
         best = _one_letter_off(base, instruments)
     if best is not None and best["name"] == "Tuba" and nums and base.strip(". ").lower() == "tb":
         # "Tb. 1-2", "Tb3": numbered trombones (the tuba is then "Tba")
@@ -1227,6 +1641,73 @@ def _match_instrument(label: str, instruments=None):
     if best is not None and best["name"] == "Timpani" and len(nums) > 1 and nums == list(range(1, len(nums) + 1)):
         nums = []   # "3 Timbales": number of drums, a single timpanist
     return best, ton, nums
+
+
+def _whole_first_word(base: str, instruments):
+    """Instrument whose full name is the first word of the label, when the words after it belong to no name: "Cors Xy"
+    is the horn, although c, o, r, x, y may be found in this order in a longer name. None otherwise."""
+    toks = _tokens(base)
+    if len(toks) < 2 or len(toks[0]) < 3:
+        return None
+    first = None
+    for ins in instruments:
+        for nm in label_names(ins):
+            nb = _parse_label(nm)[0]
+            if name_score(base, nb) >= 1.0 and len(_tokens(nb)) == len(toks):
+                return None   # (a name of as many words fits: "Cor angl.")
+            if first is None and _tokens(nb) == toks[:1]:
+                first = ins
+    return first
+
+
+def _base_of(label: str) -> str:
+    return fold(parse_label(without_paren_key(_ocr_fix(label or "")))[0]).strip(". ")
+
+
+def exact_name(label: str, ins: dict) -> bool:
+    """The label is a written name or a known abbreviation of the instrument, not only close to one."""
+    base = _base_of(label)
+    return bool(base) and any(fold(parse_label(a)[0]).strip(". ") == base for a in label_names(ins))
+
+
+def sure_name(label: str, ins: dict) -> bool:
+    """Name of a scan safe enough to bring in an instrument absent from the full score. A short one ("Gua.", "Ber.")
+    has to be a known abbreviation or its first letters (characters of an opera: Rosalba, Clorinde); a longer one
+    must not be a few letters found here and there in the name ("bes e.", vertical text of the margin, for
+    "Baritone saxophone")."""
+    base = _base_of(label)
+    known = [fold(parse_label(a)[0]).strip(". ") for a in label_names(ins)]
+    if any(k.startswith(base) for k in known):
+        return True
+    if len(base) <= 4:
+        return False
+    toks = base.split()
+    for k in range(len(toks), 0, -1):   # (extra words left out, as match_instrument does)
+        part = " ".join(toks[:k])
+        best = max((name_score(part, a) for a in known), default=0.0)
+        if best:
+            return best >= 1.0
+    return True   # (one letter misread, learned name…)
+
+
+SHORT_NAME = re.compile(r"^[A-Z][a-z1]\.$")
+
+
+def short_name_of(label: str) -> str:
+    """Instrument designated by a two-letter abbreviation known as such ("Fl.", "Pk.", "Cb."), "" otherwise."""
+    lb = (label or "").strip()
+    ins = match_instrument(lb)[0] if SHORT_NAME.match(lb) else None
+    return ins["name"] if ins is not None and exact_name(lb, ins) else ""
+
+
+def recurring_short_names(systems) -> set:
+    """Instruments whose two-letter abbreviation comes back on several systems. systems: labels of each one. Noteheads
+    read as letters in the margin do not give the same known abbreviation again and again."""
+    seen = {}
+    for labels in systems:
+        for nm in {short_name_of(lb) for lb in labels if lb}:
+            seen[nm] = seen.get(nm, 0) + 1
+    return {nm for nm, k in seen.items() if nm and k >= 2}
 
 
 def _one_letter_off(base: str, instruments):
@@ -1279,7 +1760,24 @@ _OCR_SUBS = [(r"\bGd[oa]s\b", "Gdes"), (r"(?i)^[BR][o0][nDdg][sg]\.?$", "Bons"),
              (r"\ben\s+EA\b", "en FA"), (r"\ben\s+E\s*A\b", "en FA"), (r"^\(des\b", "Gdes"), (r"^edl?s\b", "2ds"), (r"^e[l1I]s\b", "2ds"), (r"^[Il](rs|res?|ers?)\b", r"1\1"), (r"^[4AÏ](rs|res?|ers?)(?=\s|$)", r"1\1"), (r"^(\d)(rs|ds|nds|ers|es)(?=[A-Za-zÀ-ÿ])", r"\1\2 "),
              (r"^(?:rs|ers|ds|des|nds)\s+(?=[A-Za-zÀ-ÿ]{3})", ""),
              # keys of French scans: "Mrb", "M1b", "Mlb" (Mi♭), "S1b", "Slb" (Si♭)
-             (r"\bM[rl1I][b6]\b", "Mib"), (r"\bS[l1I][b6]\b", "Sib"), (r"\bR[eé]b\b", "Réb")]
+             # German and Italian scans: "V1ol.", "V₁ol" (Viol.), "ViolL" (Viol.I.), "Kiar." (Klar.), "k1.F1." (kl.Fl.),
+             # "Vicl." (Viol.), "Tri I.II." (Tr.ni I.II.), "Fug." (Fag.), "Vc1. K.B." (Vcl. K.B.), "Vtie" (V-le), "Ai pa" (Arpa)
+             (r"^V[₁1!](?=ol)", "Vi"), (r"^Vi(?:o[i)]|cl)\.?(?=\s|$)", "Viol."), (r"^Viol[LI1](?:\.|(?=\s|$))", "Viol. I"),
+             (r"^((?:\d\s*)?)K[i1I]ar(?=[.\s]|in)", r"\1Klar"), (r"^k[1Ii]\.\s*(?=[A-Z])", "kl. "),
+             (r"^F[ui]g\.?$", "Fag."), (r"^[oO0C][l1]t?ti\b\.?", "Cl.ti"), (r"^Tri\.?\s+(?=I\.\s?II)", "Trni "), (r"^V[ce][1l]\.(?=\s+K)", "Vcl."), (r"^Vt[il][ec]\.?$", "V-le"),
+             (r"^A[i1]\s?pa\b", "Arpa"),
+             # German scans: "1.0bf", "1. 0b." (Ob.), "Ctar." (Clar.), "2.Violl", "1. Viot." (Viol.), "1Viol." (1. Viol.),
+             # "Cell1", "Colli" (Celli), "Ba88" (Bass), "TA 1.2." (Trp. 1.2.), "Tuha", "3.in B" read "Sin B"
+             (r"(?<![A-Za-z])0b[.f]?(?=\s|$)", "Ob."), (r"\bCtar\b", "Clar"), (r"^[LlI1][,.]?\s?[tl1i]{0,2}[ce]lar\b", "1. Clar"),
+             (r"(?<=[\s.\d])[1tfl]n(?=\s[A-H]\b)", "in"), (r"\b[O0]h[o0]e\b", "Oboe"), (r"\bVio(?:ll|t|tl|lt)\b[!,]?", "Viol."),
+             (r"^(\d)(?=V[iI]ol)", r"\1. "), (r"\bC[eo]ll[1il]\b", "Celli"), (r"\bBa88\b", "Bass"), (r"^[\"'“”(]\s?elli\b", "Celli"),
+             (r"^TA\.?(?=\s+(?:in\s?[A-H]\s+)?\d)", "Trp."), (r"\bTuha\b", "Tuba"), (r"\bTriangell\b", "Triangel"), (r"(?:^|(?<=\s))[S5]\s?in(?=\s[A-H]$)", "3. in"),
+             (r"(?<=[a-z]{4})-\s+(?=[a-z]{3})", ""), (r"^[Hhn]ar[lt]e$", "Harfe"),
+             (r"^(\d(?:\s*[.,]\s*\d)*\s*\.?)\s+(in\s+[A-H][.]?)$", r"\2 \1"),
+             (r"\bM[rl1I][b6]\b", "Mib"), (r"\bS[l1I][b6]\b", "Sib"), (r"\bR[eé]b\b", "Réb"),
+             # small drum: "K1.Tr.", "K1Tr", "KI. Tr." (Kl. Tr.), "Klcine", "C.-Ci.", "C.:Cl." (C.-Cl.)
+             (r"^K[1Iil|][.,]?\s*Tr(?=[.,\s]|$)", "Kl. Tr"), (r"^Klcine\b", "Kleine"),
+             (r"(?<=Tr)([.,]?)\s+C[.,]?[-:.\s]*C[il1I]\.", r"\1 C.-Cl."), (r"^C\.-Ci\.", "C.-Cl.")]
 
 
 _ROMAN_CH = {"Ⅰ": "I", "Ⅱ": "II", "Ⅲ": "III", "Ⅳ": "IV", "Ⅴ": "V", "Ⅵ": "VI"}
@@ -1294,6 +1792,35 @@ _STRING_SUBS = [
 ]
 
 
+_WINDS_LOW = {"Bassoon", "Contrabassoon", "Horn", "Trumpet", "Cornet", "Trombone", "Bass Trombone", "Tuba"}
+# instrument: (instruments it may have just above, just below); None: no staff there, or no constraint below
+_SHORT_PLACES = {
+    "Cello": ({"Viola"}, None),
+    "Double Bass": ({"Cello"}, None),
+    "Flute": ({None, "Piccolo", "Flute"}, {"Oboe", "English Horn", "Clarinet"}),
+    "Timpani": (_WINDS_LOW, {"Violin", "Triangle", "Cymbals", "Percussion", "Bass Drum", "Snare Drum", "Harp"}),
+}
+
+
+def short_name_in_place(label: str, above: str | None, below: str | None) -> bool:
+    """Two-letter name of a scan that its place makes certain: "Cb." just under the cellos, "Fl." at the top above the
+    oboes, "Pk." between the brass and the violins. (Any other name this short may be noteheads read as letters in
+    the margin.) above, below: names of the neighbouring staves, "" if not read, None at the edge of the system."""
+    if not SHORT_NAME.match((label or "").strip()):
+        return False
+    ins = match_instrument(label)[0]
+    place = _SHORT_PLACES.get(ins["name"]) if ins is not None else None
+    if place is None:
+        return False
+
+    def is_in(lb, names):
+        if lb is None:
+            return None in names
+        up = match_instrument(lb)[0] if lb else None
+        return up is not None and up["name"] in names
+    return is_in(above, place[0]) and (place[1] is None or is_in(below, place[1]))
+
+
 def _ocr_strings(s: str) -> str:
     """OCR of abbreviated string (and wind) names of old full scores: "V1no.Ⅱ" (Vlno. II), "OTOS V1a."
     (SOLO Vla.), "Cb1." (Cbi.), "∇cl." (Vcl.), "Fag. 11" (Fag. II); "Contrabasso" is the double bass."""
@@ -1303,6 +1830,13 @@ def _ocr_strings(s: str) -> str:
     # side words of a group (solo / orchestra), glued or not, before or after the name
     s = re.sub(r"^" + _SIDE_WORDS + r"\.?\s*(?=[A-Z∇V])", "", s)
     s = re.sub(r"(?<=\.)\s*" + _SIDE_WORDS + r"\.?$", "", s)
+    # numbers stuck to the name: "Fl.I.II.", "CorniI.II."
+    s = re.sub(r"(?<=[a-zà-ÿ1lI]\.)(?=I{1,3}\.\s?I{1,3}\b)|(?<=[a-zà-ÿ]{2})(?=I{1,3}\.\s?I{1,3}\b)", " ", s)
+    # one number only: "Viol.II.", "Wh.I in E."
+    s = re.sub(r"(?<=[a-zà-ÿ]\.)(?=(?:I{2,3}\.?(?:\s|$)|I\.?\s))", " ", s)
+    # Italian "V-le" (viola) read "V-1e", "V-Ic", "V-lu", "V1e": without this it was not known, or taken for a voice,
+    # and the "Vc." below took its place ("V-lc" stays a cello)
+    s = re.sub(r"^V\s?-\s?(?:[1I][ceu]|l[eu])\.?$|^V1e$", "V-le", s)
     m = re.match(r"^([A-Za-z][A-Za-z1]{0,5}\.+)\s*(I{1,3}|IV|U|11|1|Il|lI|ll)?$", s)
     if m:
         head, num = m.group(1), m.group(2) or ""
@@ -1316,13 +1850,14 @@ def _ocr_strings(s: str) -> str:
     return s
 
 
+@lru_cache(maxsize=20000)
 def _ocr_fix(label: str) -> str:
     """Common errors of a text layer produced by OCR ("searchable" scans): key stuck to the name
     ("FHorn", "BTrumpet"), "l" or "I" for "1" at the end of a label ("Tpt.l"), mangled
     abbreviations of "Mallet" ("Milt. Perc")."""
     s = label.strip()
-    if not os.environ.get("PS_NOOCRSTRINGS"):
-        s = _ocr_strings(s)
+    s = _ocr_strings(s)
+    s = re.sub(r"^Eng\S{1,2}\s+(?=Horn\b)", "Engl. ", s)   # ("EngQ Horn")
     s = re.sub(r"^([BEFAD])(?=[A-Z][a-z]{2,})", r"\1 ", s)
     # flat lost by the OCR: "B Clarinet", "E Alto Sax." (no common instrument is in B or E natural)
     s = re.sub(r"^([BE])\s+(?=[A-Za-z])", r"\1♭ ", s)

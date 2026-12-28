@@ -9,10 +9,24 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from ..keymap import ACTIONS, PRESETS, Keymap, normalize
+from .shortcut_dialog import ShortcutEdit
 from .score_view import DEFAULT_STAFF_SPACING, DEFAULT_SYSTEM_SPACING, MUSIC_FONTS
+from .ask import ask
+from ..i18n import tr
 
 DEFAULT_TEXT_FONT = "Academico"
 DEFAULT_MUSIC_FONT = "Bravura"
+
+
+ASK_PAGES_FROM = 10   # a shorter PDF is opened whole, without asking for its pages
+
+
+def ask_pages_from(settings) -> int:
+    """Number of pages from which the pages of a PDF to open are asked for (setting "ask_pages_from")."""
+    try:
+        return max(2, int(settings.value("ask_pages_from", ASK_PAGES_FROM)))
+    except (AttributeError, TypeError, ValueError):
+        return ASK_PAGES_FROM
 
 
 def _seq_text(edit: QKeySequenceEdit) -> str:
@@ -27,10 +41,9 @@ class PreferencesDialog(QDialog):
     def __init__(self, parent, keymap: Keymap, text_font: str, music_font: str, ms_version: str = "4.70",
                  system_spacing: int = DEFAULT_SYSTEM_SPACING, staff_spacing: int = DEFAULT_STAFF_SPACING,
                  app_paths: dict | None = None, auto_recognize: bool = True,
-                 exclude: set | None = None, confirm_objects: bool = True, rules_callback=None,
+                 exclude: set | None = None, rules_callback=None,
                  parallel_pages: int = 0, rules_off: set | None = None, theme: str = "system",
-                 language: str = "auto", accent: str = "", net_file: str = "", lowres_file: str = "",
-                 confirm_score_layout: bool = False):
+                 language: str = "auto", accent: str = "", net_file: str = "", lowres_file: str = ""):
         super().__init__(parent)
         self.setWindowTitle("Préférences")
         self.resize(640, 620)
@@ -59,7 +72,7 @@ class PreferencesDialog(QDialog):
                       "arrière dans la case pour l'effacer. Raccourci d'un bouton ou d'un menu : clic droit "
                       "dessus.")
         note.setWordWrap(True)
-        note.setStyleSheet("color:#555;")
+        note.setStyleSheet("color:palette(placeholder-text);")
         v.addWidget(note)
         self.table = QTableWidget(len(ACTIONS), 2)
         self.table.setHorizontalHeaderLabels(["Action", "Raccourci"])
@@ -72,7 +85,7 @@ class PreferencesDialog(QDialog):
             it = QTableWidgetItem(label)
             it.setFlags(it.flags() & ~Qt.ItemIsEditable)
             self.table.setItem(r, 0, it)
-            ed = QKeySequenceEdit()
+            ed = ShortcutEdit()
             if hasattr(ed, "setMaximumSequenceLength"):
                 ed.setMaximumSequenceLength(2)  # two steps possible (Shift+R then 3)
             if hasattr(ed, "setClearButtonEnabled"):
@@ -99,20 +112,20 @@ class PreferencesDialog(QDialog):
         f.addRow("Police musicale :", self.music_font)
         self.font_note = QLabel()
         self.font_note.setWordWrap(True)
-        self.font_note.setStyleSheet("color:#555;")
+        self.font_note.setStyleSheet("color:palette(placeholder-text);")
         f.addRow(self.font_note)
         self.text_font.currentTextChanged.connect(self._font_note)
         self._font_note()
         self.system_spacing = QSpinBox()
         self.system_spacing.setRange(0, 48)
         self.system_spacing.setValue(int(system_spacing))
-        self.system_spacing.setSuffix(" demi-interlignes")
+        self.system_spacing.setSuffix(" " + tr("demi-interlignes"))
         self.system_spacing.setToolTip("Espace minimal entre deux systèmes de la partition reconnue")
         f.addRow("Espace entre deux systèmes :", self.system_spacing)
         self.staff_spacing = QSpinBox()
         self.staff_spacing.setRange(0, 48)
         self.staff_spacing.setValue(int(staff_spacing))
-        self.staff_spacing.setSuffix(" demi-interlignes")
+        self.staff_spacing.setSuffix(" " + tr("demi-interlignes"))
         self.staff_spacing.setToolTip("Espace minimal entre deux portées d'un même système (conducteur, piano)")
         f.addRow("Espace entre deux portées :", self.staff_spacing)
         self.theme = QComboBox()
@@ -166,7 +179,7 @@ class PreferencesDialog(QDialog):
         from ..i18n import LANGS, system_language
         self.language = QComboBox()
         sys_name = dict(LANGS).get(system_language(), "English")
-        self.language.addItem(f"Selon le système ({sys_name})", "auto")
+        self.language.addItem(f"{tr('Selon le système')} ({sys_name})", "auto")
         for code, name in LANGS:
             self.language.addItem(name, code)
         self.language.setCurrentIndex(max(0, self.language.findData(language or "auto")))
@@ -241,7 +254,10 @@ class PreferencesDialog(QDialog):
             f3.addRow(f"Programme {label} :", row)
             self.app_edits[app] = ed
         self.dorico = self.app_edits["dorico"]
-        self.auto = QCheckBox("Lancer la reconnaissance automatiquement après l'ouverture d'un PDF ou d'une image")
+        self.auto = QCheckBox("Lire automatiquement les pages après l'ouverture d'un PDF ou d'une image")
+        self.auto.setToolTip("Une partie ou une copie d'écran : lue aussitôt, puis mode Corrections.\nUn conducteur : "
+                             "lu seulement si rien n'est à vérifier.\nUn nouveau projet « Une partie » est toujours "
+                             "lu aussitôt, même sans cette option.")
         self.auto.setChecked(bool(auto_recognize))
         tabs.insertTab(0, w3, "Chemins et applis")
         # ---------------------------------------------------------- reconnaissance
@@ -262,6 +278,17 @@ class PreferencesDialog(QDialog):
         except Exception:  # noqa: BLE001
             self.split_pages.setChecked(True)
         f4.addRow(self.split_pages)
+        self.no_music = QCheckBox("Retirer les pages sans musique à l'ouverture")
+        self.no_music.setToolTip("Couverture, préface, table des matières… : seulement les pages nettes où aucune portée "
+                                 "n'est trouvée. Elles restent dans le projet et se rétablissent depuis le volet Partition ; "
+                                 "le fichier d'origine n'est jamais modifié.")
+        st_ = getattr(parent, "settings", None)
+        self.no_music.setChecked(st_ is None or str(st_.value("drop_no_music", "true")).lower() in ("true", "1"))
+        f4.addRow(self.no_music)
+        self.ask_pages = QSpinBox()
+        self.ask_pages.setRange(2, 1000)
+        self.ask_pages.setValue(ask_pages_from(st_))
+        self.ask_pages.setToolTip("Un PDF plus court est ouvert en entier, sans question.")
         from ..parallel_read import default_workers
         self.parallel = QSpinBox()
         self.parallel.setRange(1, 6)
@@ -280,8 +307,13 @@ class PreferencesDialog(QDialog):
         self.gpu.setToolTip("Réseau de symboles, restauration des scans et encodeur de HOMR sur la carte "
                             "graphique (Intel, AMD ou NVIDIA). En cas de refus de la carte, retour "
                             "automatique au processeur.\nActuellement : " + _AC.describe() + ".")
+        self._gpu_saved = self.gpu.isChecked()
         if not _AC.dml_present():
+            # nothing to compute on the graphics card: box greyed and unchecked (the saved choice is kept for
+            # the day DirectML is installed)
             self.gpu.setText(self.gpu.text() + " — DirectML non installé")
+            self.gpu.setChecked(False)
+            self.gpu.setEnabled(False)
         f4.addRow(self.gpu)
         # HOMR (note reading) on the graphics card: experimental, disabled by default
         self.homr_gpu = QCheckBox("Lecture des notes par HOMR sur la carte graphique (expérimental : peut "
@@ -372,20 +404,6 @@ class PreferencesDialog(QDialog):
         lab2.setWordWrap(True)
         lab2.setTextFormat(Qt.RichText)
         f4.addRow(lab2)
-        self.confirm = QCheckBox("Partie séparée : demander l'instrument et les objets à reconnaître au lancement")
-        self.confirm.setChecked(bool(confirm_objects))
-        f4.addRow(self.confirm)
-        self.confirm_score = QCheckBox("Conducteur : toujours montrer la fenêtre des instruments avant la lecture "
-                                       "(sinon seulement en cas de doute)")
-        self.confirm_score.setChecked(bool(confirm_score_layout))
-        f4.addRow(self.confirm_score)
-        self.ask_system = QCheckBox("Mode Reconnaissance : demander avant d'appliquer les modifications d'un système "
-                                    "quand on passe à un autre système (sinon : appliquées sans demander)")
-        try:
-            self.ask_system.setChecked(str(parent.settings.value("system_apply", "") or "") != "always")
-        except Exception:  # noqa: BLE001
-            self.ask_system.setChecked(True)
-        f4.addRow(self.ask_system)
         if rules_callback is not None:
             rb = QPushButton("Objets reconnus par instrument…")
             rb.clicked.connect(rules_callback)
@@ -431,13 +449,16 @@ class PreferencesDialog(QDialog):
         tabs.setCurrentIndex(0)
         self._air()
         self._rules_callback = rules_callback
-        if not __import__("os").environ.get("PS_OLDPREFS"):
-            self._relayout(tabs)
+        self._relayout(tabs)
 
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        for b_ in (bb.button(QDialogButtonBox.Ok), bb.button(QDialogButtonBox.Cancel)):
+            b_.setMinimumWidth(110)
+        bb.setContentsMargins(0, 0, 20, 0)   # not glued to the right edge of the window
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
+        self._no_wheel()
 
     def _font_note(self):
         fam = self.text_font.currentText()
@@ -464,8 +485,8 @@ class PreferencesDialog(QDialog):
         conf = km.conflicts()
         if conf:
             lines = "\n".join(f"« {seq} » : {a} et {b}" for seq, a, b in conf[:6])
-            if QMessageBox.question(self, "Raccourcis", f"Certains raccourcis sont utilisés deux fois :\n{lines}\n\n"
-                                    "Enregistrer quand même ?") != QMessageBox.Yes:
+            if ask(self, "Raccourcis", f"Certains raccourcis sont utilisés deux fois :\n{lines}\n\n"
+                                    "Enregistrer quand même ?", yes="Enregistrer quand même", no="Annuler") != QMessageBox.Yes:
                 return
         self.accept()
 
@@ -512,6 +533,9 @@ class PreferencesDialog(QDialog):
             i = self.lowres_combo.count() - 1
         self.lowres_combo.setCurrentIndex(i)
 
+    def restore_mode(self) -> str:
+        return self.restore_combo.currentData() or "auto"
+
     def lowres_file(self) -> str:
         return self.lowres_combo.currentData() or ""
 
@@ -538,7 +562,8 @@ class PreferencesDialog(QDialog):
         return int(self.parallel.value())
 
     def gpu_on(self) -> bool:
-        return self.gpu.isChecked()
+        # box greyed (DirectML absent): the saved choice stays as it was
+        return self.gpu.isChecked() if self.gpu.isEnabled() else self._gpu_saved
 
     def homr_gpu_on(self) -> bool:
         return self.homr_gpu.isChecked()
@@ -548,6 +573,12 @@ class PreferencesDialog(QDialog):
 
     def auto_recognize(self) -> bool:
         return self.auto.isChecked()
+
+    def no_music_on(self) -> bool:
+        return self.no_music.isChecked()
+
+    def ask_pages_value(self) -> int:
+        return int(self.ask_pages.value())
 
     def split_pages_on(self) -> bool:
         return self.split_pages.isChecked()
@@ -577,15 +608,6 @@ class PreferencesDialog(QDialog):
                 self.export_hide.isChecked())
 
 
-    def confirm_objects(self) -> bool:
-        return self.confirm.isChecked()
-
-    def ask_system_apply(self) -> bool:
-        return self.ask_system.isChecked()
-
-    def confirm_score_layout(self) -> bool:
-        return self.confirm_score.isChecked()
-
     def exclusions(self) -> set:
         return {k for k, cb in self.obj_boxes.items() if not cb.isChecked()}
 
@@ -599,53 +621,108 @@ class PreferencesDialog(QDialog):
 
     # ============================================================ layout by category
     # (like Dorico: categories on the left, one page per category, settings in sections)
-    CATEGORIES = [("general", "Général", "G", "#2d7ff0"), ("keys", "Saisie et raccourcis", "♪", "#7b5bd6"),
-                  ("recog", "Reconnaissance", "R", "#1a7f37"), ("objects", "Objets à reconnaître", "♫", "#c77d1a"),
-                  ("rules", "Règles de reconnaissance des conducteurs", "⇄", "#0f8a8a"), ("issues", "Mesures à vérifier", "!", "#d64545"),
-                  ("display", "Affichage de la partition", "A", "#5b6575"), ("export", "Export", "↗", "#e0453b"),
-                  ("apps", "Applications", "⚙", "#5b6575")]
+    CATEGORIES = [("general", "Général", "G", "#2d7ff0"), ("reading", "Lecture partitions", "♫", "#1a7f37"),
+                  ("keys", "Saisie et raccourcis", "♪", "#7b5bd6"), ("display", "Apparence", "A", "#5b6575"),
+                  ("apps", "Applications", "⚙", "#e0453b")]
+    # pages of the former versions (setting "prefs_page")
+    OLD_PAGES = {"recog": "reading", "objects": "reading", "rules": "reading"}
     OBJECT_SHORT = {"dynamics": "Nuances, soufflets", "texts": "Textes", "heads": "Têtes spéciales",
                     "breaths": "Respirations", "slurs": "Liaisons"}
     OBJECT_ICONS = {"slurs": "slur", "dynamics": "dyn_mf", "texts": "technique", "tempos": "tb_tempo",
                     "trills": "trill", "tremolos": "trem3", "graces": "grace", "lyrics": "lyrics",
                     "heads": "notehead", "gliss": "gliss", "breaths": "breath"}
 
+    FIELD_W = 300   # width of the lists and number fields (they no longer stretch over the whole card)
+    LABEL_W = 230   # label column: the fields of a card are aligned
+
     def _card(self, title: str, rows: list, note: str = "") -> QWidget:
         """Section: title in small grey capitals, then the settings; rows: widgets, layouts or
         (label, widget)."""
-        from PySide6.QtWidgets import QFrame
+        from PySide6.QtWidgets import QAbstractSpinBox, QFrame
         from ..theme import colors
         c = colors()
         box = QFrame()
         box.setObjectName("prefcard")
-        box.setStyleSheet(f"QFrame#prefcard{{border:1px solid {c['border']};border-radius:10px;}}")
+        box.setStyleSheet(f"QFrame#prefcard{{background:{c['base']};border:1px solid {c['border']};"
+                          "border-radius:12px;}")
         f = QFormLayout(box)
-        f.setContentsMargins(16, 12, 16, 14)
+        f.setContentsMargins(20, 14, 20, 16)
         f.setVerticalSpacing(10)
         f.setHorizontalSpacing(16)
+        f.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         t = QLabel(__import__("partiscan.i18n", fromlist=["tr"]).tr(title).upper())
-        t.setStyleSheet(f"color:{c['dim']};font-weight:700;font-size:11px;letter-spacing:1px;border:0;")
+        t.setStyleSheet(f"color:{c['dim']};font-weight:700;font-size:11px;letter-spacing:1px;border:0;"
+                        "background:transparent;")
         f.addRow(t)
         for r in rows:
             if isinstance(r, tuple):
                 lab = r[0] if isinstance(r[0], QWidget) else QLabel(r[0])
-                lab.setStyleSheet("border:0;")
-                f.addRow(lab, r[1])
+                lab.setStyleSheet("border:0;background:transparent;")
+                lab.setWordWrap(True)
+                lab.setFixedWidth(self.LABEL_W)
+                fld = r[1]
+                if isinstance(fld, (QComboBox, QAbstractSpinBox)):
+                    fld.setFixedWidth(self.FIELD_W if isinstance(fld, QComboBox)
+                                      else max(150, fld.sizeHint().width() + 10))
+                    h = QHBoxLayout()
+                    h.setContentsMargins(0, 0, 0, 0)
+                    h.addWidget(fld)
+                    h.addStretch(1)
+                    fld = h
+                f.addRow(lab, fld)
+            elif isinstance(r, QCheckBox):
+                f.addRow(self._wrapped_check(r))
+            elif isinstance(r, QPushButton):
+                r.setMinimumWidth(180)   # a lone button keeps its size, on the left
+                h = QHBoxLayout()
+                h.setContentsMargins(0, 0, 0, 0)
+                h.addWidget(r)
+                h.addStretch(1)
+                f.addRow(h)
             else:
+                if isinstance(r, QLabel):
+                    r.setStyleSheet(r.styleSheet() + "background:transparent;")
                 f.addRow(r)
         if note:
             n = QLabel(note)
             n.setWordWrap(True)
-            n.setStyleSheet(f"color:{c['dim']};font-size:12px;border:0;")
+            n.setStyleSheet(f"color:{c['dim']};font-size:12px;border:0;background:transparent;")
             f.addRow(n)
         return box
+
+    @staticmethod
+    def _wrapped_check(cb: "QCheckBox") -> QWidget:
+        """Check box whose long text wraps on several lines (a QCheckBox never wraps: its text
+        widened the page, cut on the right). A click on the text ticks the box."""
+        w = QWidget()
+        w.setStyleSheet("background:transparent;")
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(8)
+        text = cb.text()
+        cb.setText("")
+        cb.setStyleSheet(cb.styleSheet() + "border:0;")
+        h.addWidget(cb, 0, Qt.AlignTop)
+        lb = QLabel(text)
+        lb.setWordWrap(True)
+        lb.setStyleSheet("border:0;" + ("font-weight:600;" if "font-weight:600" in cb.styleSheet() else ""))
+        lb.setToolTip(cb.toolTip())
+        lb.setEnabled(cb.isEnabled())
+        lb.mousePressEvent = lambda ev: cb.toggle() if cb.isEnabled() else None
+        cb.setText = lb.setText   # texts updated later (DirectML state…) go to the label
+        enable = cb.setEnabled
+        cb.setEnabled = lambda on: (enable(on), lb.setEnabled(on))[0]
+        h.addWidget(lb, 1)
+        return w
 
     def _page(self, title: str, sub: str, cards: list, grid: bool = False) -> QWidget:
         from PySide6.QtWidgets import QFrame, QGridLayout, QScrollArea
         from ..theme import colors
         inner = QWidget()
         v = QVBoxLayout(inner)
-        v.setContentsMargins(24, 18, 24, 18)
+        inner.setObjectName("prefpage")
+        inner.setStyleSheet(f"QWidget#prefpage{{background:{colors()['window']};}}")
+        v.setContentsMargins(28, 22, 28, 22)
         v.setSpacing(14)
         h = QLabel(title)
         h.setStyleSheet("font-size:20px;font-weight:700;")
@@ -670,6 +747,7 @@ class PreferencesDialog(QDialog):
         sa.setFrameShape(QFrame.NoFrame)
         sa.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sa.setWidget(inner)
+        sa.setStyleSheet(f"QScrollArea{{background:{colors()['window']};border:0;}}")
         return sa
 
     def _tile(self, label: str, icon_name: str, checked: bool, full: str = ""):
@@ -730,7 +808,7 @@ class PreferencesDialog(QDialog):
             ncpu = __import__("os").cpu_count() or 0
         except Exception:  # noqa: BLE001
             ncpu = 0
-        cpu_note = QLabel(f"Pages lues en même temps · {ncpu} cœurs sur ce poste, conseillé : {default_workers()}")
+        cpu_note = QLabel(f"{ncpu} cœurs sur ce poste, conseillé : {default_workers()}")
         cpu_note.setStyleSheet(f"color:{c['dim']};font-size:12px;border:0;")
         self.parallel.setToolTip(self.parallel.toolTip())
         rtiles = QWidget()
@@ -752,15 +830,15 @@ class PreferencesDialog(QDialog):
             rl.addWidget(b)
         rl.addStretch(1)
         self.parallel.setMaximumWidth(90)
-        self.parallel_label = QLabel("Nombre de CPU à utiliser en parallèle")
+        self.parallel_label = QLabel("Pages lues en même temps")
         self.parallel_label.setStyleSheet("border:0;")
-        pages["general"] = self._page("Général", "Démarrage, performances, rendu et interface.", [
-            self._card("Ouverture d'un PDF", [self.auto, self.split_pages, self.confirm_score]),
-            self._card("Mode Reconnaissance", [self.ask_system]),
+        self.ask_pages.setMaximumWidth(90)
+        pages["general"] = self._page("Général", "Démarrage, lecture, performances, langue.", [
+            self._card("Ouverture d'un PDF", [
+                self.auto, self.split_pages, self.no_music,
+                ("Demander les pages à ouvrir à partir de (nombre de pages)", self.ask_pages)]),
             self._card("Performances", [(self.parallel_label, self.parallel), cpu_note, self.gpu, self.homr_gpu]),
-            self._card("Rendu de la partition", [rtiles], "Pris en compte au prochain démarrage."),
-            self._card("Interface", [("Thème :", self.theme), ("Couleur principale :", self.accent),
-                                     ("Langue :", self.language), self.native_title]),
+            self._card("Langue", [("Langue de l'interface :", self.language)]),
             self._card("Visites guidées", [self.tour_offer, self.tour_again],
                        "Bulles qui montrent les commandes principales de chaque mode. Aussi dans Aide ▸ Visite "
                        "guidée."),
@@ -790,11 +868,9 @@ class PreferencesDialog(QDialog):
         bnet.clicked.connect(self._browse_net)
         blow = QPushButton("Choisir un fichier…")
         blow.clicked.connect(self._browse_lowres)
-        pages["recog"] = self._page("Reconnaissance", "Réseaux utilisés pour lire les pages.", [
-            self._card("Réseaux", [("Réseau de symboles :", row(self.net_combo, bnet)),
-                                   ("Réseau basse résolution (essai) :", row(self.lowres_combo, blow))],
-                       "Un réseau choisi ici sert aux lectures suivantes : relire les pages pour l'essayer."),
-        ])
+        nets = self._card("Réseaux", [("Réseau de symboles :", row(self.net_combo, bnet)),
+                                      ("Réseau basse résolution (essai) :", row(self.lowres_combo, blow))],
+                          "Un réseau choisi ici sert aux lectures suivantes : relire les pages pour l'essayer.")
         # ---------- Objects to recognise (tiles)
         from ..project import RECOGNITION_OBJECTS
         tiles = QWidget()
@@ -813,18 +889,11 @@ class PreferencesDialog(QDialog):
         all_b.clicked.connect(lambda: [b.setChecked(True) for b in self.obj_boxes.values()])
         none_b = QPushButton("Tout décocher")
         none_b.clicked.connect(lambda: [b.setChecked(False) for b in self.obj_boxes.values()])
-        per_ins = []
+        objects = [row(all_b, none_b, "stretch"), tiles]
         if getattr(self, "_rules_callback", None) is not None:
             pb = QPushButton("Objets reconnus par instrument…")
             pb.clicked.connect(self._rules_callback)
-            per_ins = [row(pb, "stretch")]
-        pages["objects"] = self._page(
-            "Objets à reconnaître", "Cliquez sur un objet pour le garder ou l'ignorer (prochaines lectures). Notes, "
-            "silences, clés, armures et chiffrages sont toujours lus.",
-            [self._card("Objets", [row(all_b, none_b, "stretch"), tiles]),
-             self._card("Selon l'instrument", per_ins + [self.confirm],
-                        "Paroles pour les voix, têtes en croix ou en losange pour les percussions, glissandos pour "
-                        "la harpe…")])
+            objects.append(row(pb, "stretch"))
         # ---------- Full-score rules
         from ..conductor_rules import GENERAL as _GEN, RULE_HELP as _HELP
 
@@ -847,51 +916,64 @@ class PreferencesDialog(QDialog):
             return w_
         cond = [k for k in self.rule_boxes if k not in _GEN]
         gen = [k for k in self.rule_boxes if k in _GEN]
-        r_all = QPushButton("Tout activer")
+        r_all = QPushButton("Tout cocher")
         r_all.clicked.connect(lambda: [b.setChecked(True) for b in self.rule_boxes.values()])
-        pages["rules"] = self._page(
-            "Règles de reconnaissance des conducteurs",
-            "Corrections automatiques appliquées juste après la lecture des pages : elles s'appuient sur la "
-            "musique (instrument, tessiture, autres parties du conducteur) pour rattraper les erreurs de lecture "
-            "les plus fréquentes. Une règle désactivée n'intervient plus aux lectures suivantes ; les pages déjà "
-            "lues ne changent pas.", [
+        self.rules_box = self._fold(
+            "Choisir les règles…", [
                 self._card("Cohérence entre les instruments du conducteur",
                            [row(r_all, "stretch")] + [rule_w(k) for k in cond]),
                 self._card("Toutes les partitions (conducteurs et parties séparées)", [rule_w(k) for k in gen])])
-        # ---------- Measures to check: types reported by default
-        import json as _json
-        try:
-            off = set(_json.loads(str(settings.value("issue_kinds_off", "[]") or "[]")))
-        except Exception:  # noqa: BLE001
-            off = set()
-        self.issue_boxes = {}
-        rows_i = []
-        for key, label in ISSUE_KINDS:
-            cb = QCheckBox(label)
-            cb.setChecked(key not in off)
-            self.issue_boxes[key] = cb
-            rows_i.append(cb)
-        self.error_marks = QCheckBox("Valeur en trop ou manquante (rythme) et notes en cause (altérations) "
-                                     "sur la partition")
-        self.error_marks.setChecked(str(settings.value("error_marks", "true")).lower() in ("true", "1"))
-        pages["issues"] = self._page(
-            "Mesures à vérifier", "Types d'erreurs signalés par défaut (compteur « à vérifier », couleur des "
-            "mesures, F8). Les autres restent visibles en les choisissant dans la liste des mesures à vérifier.",
-            [self._card("Types signalés", rows_i), self._card("Indications sur la partition", [self.error_marks])])
+        self.rules_state = QLabel()
+        for cb in self.rule_boxes.values():
+            cb.toggled.connect(self._say_rules)
+        self._say_rules()
+        # ---------- Restoration of the scans (general setting; page by page: Source mode)
+        from ..omr import restore as _RS
+        self.restore_combo = QComboBox()
+        for key in _RS.MODES:
+            self.restore_combo.addItem(_RS.MODE_LABELS[key], key)
+        self.restore_combo.setCurrentIndex(max(0, self.restore_combo.findData(_RS.mode())))
+        if not _RS.available():
+            self.restore_combo.setEnabled(False)
+            self.restore_combo.setToolTip("Modèle ou ONNX Runtime absent")
+        restore = self._card("Restauration des scans", [("Pages à restaurer :", self.restore_combo)],
+                             "Un réseau recolle les traits pâles ou interrompus avant la lecture. Le choix fait pour une "
+                             "page en mode Source passe avant ce réglage.")
+        dict_b = QPushButton("Dictionnaires de reconnaissance…")
+        dict_b.clicked.connect(lambda: self.parent().edit_dictionaries())
+        words = self._card("Dictionnaires", [row(dict_b, "stretch")],
+                           "Noms d'instruments, tempos, nuances et autres textes que la lecture sait reconnaître.")
+        self.advanced_box = self._fold("Avancé", [nets])
+        pages["reading"] = self._page("Lecture partitions", "Tout ce qui change la prochaine lecture des pages. Les pages déjà "
+                                      "lues ne changent pas.", [
+            self._card("Objets à reconnaître", objects,
+                       "Cliquez sur un objet pour le garder ou l'ignorer. Notes, silences, clés, armures et chiffrages "
+                       "sont toujours lus."),
+            self._card("Corrections automatiques", [self.rules_state],
+                       "Appliquées juste après la lecture : elles s'appuient sur la musique (instrument, tessiture, "
+                       "autres parties du conducteur) pour rattraper les erreurs les plus fréquentes."),
+            self.rules_box, words, restore, self.advanced_box])
         # ---------- Score display
         rb = QPushButton("Valeurs par défaut")
         rb.clicked.connect(lambda: (self.text_font.setCurrentText(DEFAULT_TEXT_FONT),
                                     self.music_font.setCurrentText(DEFAULT_MUSIC_FONT),
                                     self.system_spacing.setValue(DEFAULT_SYSTEM_SPACING),
                                     self.staff_spacing.setValue(DEFAULT_STAFF_SPACING)))
-        pages["display"] = self._page("Affichage de la partition", "Polices et espacements de la partition reconnue.", [
+        pages["display"] = self._page("Apparence", "Thème, couleur, rendu, polices et espacements de la partition "
+                                      "reconnue.", [
+            self._card("Interface", [("Thème :", self.theme), ("Couleur principale :", self.accent),
+                                     self.native_title]),
+            self._card("Rendu de la partition", [rtiles], "PartiScan propose de redémarrer pour l'appliquer."),
             self._card("Polices", [("Police du texte :", self.text_font), ("Police musicale :", self.music_font),
                                    self.font_note]),
             self._card("Espacements", [("Entre deux systèmes :", self.system_spacing),
                                        ("Entre deux portées :", self.staff_spacing), row(rb, "stretch")])])
         # ---------- Export
-        pages["export"] = self._page("Export", "Fichier MusicXML écrit pour Dorico, MuseScore, Sibelius…", [
-            self._card("Fichier MusicXML", [self.export_pad, self.export_trim, self.export_staves, self.export_hide])])
+        # (MusicXML options: in Export mode only, with the other export options; the boxes stay here, hidden,
+        # so that the values are saved unchanged)
+        for cb_ in (self.export_pad, self.export_trim, self.export_staves, self.export_hide):
+            cb_.setParent(self)
+            cb_.hide()
         # ---------- Applications
         app_rows = []
         for app, label in (("dorico", "Dorico"), ("musescore", "MuseScore"), ("sibelius", "Sibelius")):
@@ -899,7 +981,8 @@ class PreferencesDialog(QDialog):
             br = QPushButton("Parcourir…")
             br.clicked.connect(lambda _=False, e=ed, l=label: self._browse_app(e, l))
             app_rows.append((f"{label} :", row(ed, br)))
-        pages["apps"] = self._page("Applications", "Logiciels de gravure vers lesquels la partition est envoyée.", [
+        pages["apps"] = self._page("Applications", "Logiciels de gravure vers lesquels la partition est envoyée. "
+                                   "Les options du fichier MusicXML sont dans le mode 4. Export.", [
             self._card("Programmes", app_rows, "Trouvés automatiquement ; indiquez-les s'ils ne le sont pas."),
             self._card("Copier pour MuseScore", [("Version de MuseScore installée :", self.ms_version)],
                        "MuseScore refuse le collage si la version n'est pas exactement la sienne (MuseScore ▸ Aide ▸ "
@@ -918,9 +1001,12 @@ class PreferencesDialog(QDialog):
         sv.addWidget(self.pref_search)
         self.pref_nav = QListWidget()
         self.pref_nav.setFrameShape(QListWidget.NoFrame)
-        self.pref_nav.setStyleSheet(f"QListWidget{{background:transparent;}}QListWidget::item{{padding:8px 6px;"
-                                    f"border-radius:8px;}}QListWidget::item:selected{{background:{c['base']};"
-                                    f"color:{c['text']};font-weight:600;}}")
+        self.pref_nav.setStyleSheet(f"QListWidget{{background:transparent;outline:0;}}"
+                                    f"QListWidget::item{{padding:8px 6px;margin:1px 0;border-radius:8px;"
+                                    f"border-left:3px solid transparent;}}"
+                                    f"QListWidget::item:hover{{background:{c['base']};}}"
+                                    f"QListWidget::item:selected{{background:{c['base']};color:{c['text']};"
+                                    f"font-weight:600;border-left:3px solid {accent()};}}")
         self.pref_nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.pref_nav.setWordWrap(True)
         self.pref_nav.setTextElideMode(Qt.ElideNone)
@@ -955,12 +1041,70 @@ class PreferencesDialog(QDialog):
         body.addWidget(side)
         body.addWidget(self.pref_stack, 1)
         lay.insertLayout(0, body, 1)
-        lay.setContentsMargins(0, 0, 0, 12)
+        lay.setContentsMargins(0, 0, 0, 14)
+        lay.setSpacing(12)
         last = str(settings.value("prefs_page", "general") or "general")
+        last = self.OLD_PAGES.get(last, last)
         self.pref_nav.setCurrentRow(self._pref_keys.index(last) if last in self._pref_keys else 0)
         self.pref_nav.currentRowChanged.connect(
             lambda r: settings.setValue("prefs_page", self._pref_keys[r]) if 0 <= r < len(self._pref_keys) else None)
         self.resize(1120, 760)
+
+    def _fold(self, title: str, cards: list) -> QWidget:
+        """Cards under a button that opens and closes them (closed at first)."""
+        from PySide6.QtWidgets import QToolButton
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(10)
+        w.button = b = QToolButton()
+        b.setText(title)
+        b.setCheckable(True)
+        b.setAutoRaise(True)
+        b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        b.setArrowType(Qt.RightArrow)
+        b.setStyleSheet("QToolButton{font-weight:600;padding:6px 10px;}")
+        v.addWidget(b, 0, Qt.AlignLeft)
+        w.body = body = QWidget()
+        bv = QVBoxLayout(body)
+        bv.setContentsMargins(0, 0, 0, 0)
+        bv.setSpacing(14)
+        for cd in cards:
+            bv.addWidget(cd)
+        body.hide()
+        v.addWidget(body)
+        b.toggled.connect(lambda on: (b.setArrowType(Qt.DownArrow if on else Qt.RightArrow), body.setVisible(on)))
+        return w
+
+    def _say_rules(self, *_):
+        """Lecture page: number of automatic corrections in use, without opening the list."""
+        from ..i18n import tr
+        off = len(self.rules_off())
+        n = len(self.rule_boxes)
+        self.rules_state.setText(tr("Toutes les règles sont actives (#).").replace("#", str(n)) if not off else
+                                 tr("# règles actives sur @.").replace("#", str(n - off)).replace("@", str(n)))
+
+    def _no_wheel(self):
+        """Lists and number fields: the mouse wheel scrolls the page instead of changing their value,
+        unless the field was clicked first."""
+        from PySide6.QtCore import QEvent, QObject
+        from PySide6.QtWidgets import QAbstractScrollArea, QAbstractSpinBox, QApplication
+
+        class _Filter(QObject):
+            def eventFilter(self, obj, ev):  # noqa: N802
+                if ev.type() == QEvent.Wheel and not obj.hasFocus():
+                    p = obj.parentWidget()
+                    while p is not None and not isinstance(p, QAbstractScrollArea):
+                        p = p.parentWidget()
+                    if p is not None:
+                        QApplication.sendEvent(p.verticalScrollBar(), ev)
+                    return True
+                return False
+        self._wheel_filter = _Filter(self)
+        for w in self.findChildren(QWidget):
+            if isinstance(w, (QComboBox, QAbstractSpinBox)):
+                w.setFocusPolicy(Qt.StrongFocus)
+                w.installEventFilter(self._wheel_filter)
 
     def _pref_filter(self, text: str):
         """Search: only the categories containing the text remain; the first one is shown."""
@@ -978,21 +1122,13 @@ class PreferencesDialog(QDialog):
             self.pref_nav.item(r).setHidden(not ok)
             if ok and first < 0:
                 first = r
+        for box in (self.rules_box, self.advanced_box):   # a setting found under a closed title: opened
+            if q and any(q in (w.text() or "").lower() for k in (QLabel, QAbstractButton)
+                         for w in box.body.findChildren(k)):
+                box.button.setChecked(True)
         if q and first >= 0 and self.pref_nav.item(self.pref_nav.currentRow()) is not None \
                 and self.pref_nav.item(self.pref_nav.currentRow()).isHidden():
             self.pref_nav.setCurrentRow(first)
 
-    def issue_kinds_off(self) -> list:
-        boxes = getattr(self, "issue_boxes", None) or {}
-        return [k for k, cb in boxes.items() if not cb.isChecked()]
 
-
-# types of measures to check (score_checks, timing): default filter (Preferences)
-ISSUE_KINDS = [("rhythm", "Rythme faux (durée de la mesure)"), ("time_signature", "Chiffrage oublié"),
-               ("length", "Longueur des parties différente"), ("range", "Notes hors tessiture"),
-               ("accidentals", "Altérations différentes entre parties"),
-               ("repeated_accidental", "Altération répétée dans la mesure"),
-               ("monophonic", "Accords sur un instrument monodique"), ("key_signature", "Armure de début de ligne")]
-
-
-__all__ = ["PreferencesDialog", "normalize", "ISSUE_KINDS"]
+__all__ = ["PreferencesDialog", "normalize"]

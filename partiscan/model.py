@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import functools
 import threading
 import uuid
 from dataclasses import dataclass, field, asdict
@@ -152,6 +153,7 @@ class Event:
     voice: int = 1
     tuplet: Optional[tuple[int, int]] = None  # (actual, normal), e.g. (3, 2) for a triplet
     tuplet_start: bool = False  # start of a tuplet group (set in the editor)
+    tuplet_base: str = ""  # note value counted by the ratio ("eighth"); empty: that of the 1st note of the group
     beam_group: Optional[str] = None
     stem: Optional[str] = None  # "up" / "down"
     measure_rest: bool = False
@@ -179,6 +181,7 @@ class Event:
     # tremolo between two notes (strokes between the stems): "start" on the 1st note, "stop" on the 2nd; the
     # two notes together are worth the written value (2:1 tuplet)
     tremolo_pair: str = ""
+    hidden: bool = False  # rest not printed (second voice that stops while the other voice goes on)
     bbox: Optional[BBox] = None
     confidence: float = 1.0
     clef: Optional["Clef"] = None   # clef change in the middle of the measure, just before this chord
@@ -303,6 +306,10 @@ class Part:
     #                             (see tones.py); empty: a single key, with a key signature
     no_key: bool = False        # instrument always written without a key signature (natural horns, brass):
     #                             every accidental before the notes, whatever the key of the piece
+    # playback (Instrument window, mixer): only the settings that differ from the defaults, see
+    # playback.SOUND_DEFAULTS: program (-1: from the instrument), volume, pan, mute, solo, pizz_program,
+    # mute_program
+    sound: dict = field(default_factory=dict)
 
     def full_name(self) -> str:
         return f"{self.name} {self.number}".strip() if self.number else self.name
@@ -342,6 +349,8 @@ class PageImage:
     restored: bool = False  # image restored by the network before reading
     crop: list = field(default_factory=list)  # part of the sheet (fractions x0, y0, x1, y1): sheet with several pages
     uncertain_systems: list = field(default_factory=list)  # full score: systems whose staff assignment is uncertain
+    # Recognition overview: cells checked by hand [[system on the page, part full name]]; [-1, "*"]: whole page
+    checked_cells: list = field(default_factory=list)
     manual_staves: list = field(default_factory=list)  # staves added by hand [x0, y0, x1, y1] (not detected)
     removed_staves: list = field(default_factory=list)  # staves detected by mistake, deleted by hand [x0, y0, x1, y1]
     # systems set by hand [[y0, y1], …]: the staves whose middle falls in a band form one system, the staves
@@ -350,6 +359,8 @@ class PageImage:
     # full score, assignment set before reading: [[system, [part of each staff]]] (full part name; "+name":
     # extra staff of this part)
     forced_systems: list = field(default_factory=list)
+    # instruments grouped on one staff, for the next reading (see shared_staves.page_groups)
+    grouped_systems: list = field(default_factory=list)
     adjust: dict = field(default_factory=dict)  # Source mode: image settings {"contrast": 1.0, "brightness": 0}
     orig_file: str = ""   # original image kept when the image is retouched (reversible settings)
     restore_mode: str = ""  # network restoration for this page: "" (general setting), "always", "never"
@@ -369,6 +380,19 @@ class PageImage:
     read_seconds: float = 0.0
     read_phases: dict = field(default_factory=dict)
     read_engine: str = ""
+    # state of the page (page_state)
+    prep_quality: str = ""   # quality of the scan judged by the automatic preparation, before the reading
+    image_ok: bool = False   # poor scan: image accepted by the user
+    confirm: list = field(default_factory=list)  # reasons to confirm the page, other than its uncertain systems
+    read_struct: dict = field(default_factory=dict)  # staves and systems set by hand that the reading used
+    # comparison with the detection made at the last change of the systems: {"kind", "n", "struct"}
+    reread: dict = field(default_factory=dict)
+    regrouped: bool = False  # page read, then given to another part (source_dirty is set too)
+    keep: bool = False       # page without music put back by the user (or screenshot): never removed
+    music: str = ""          # staves looked for by the automatic preparation: "yes", "none" (for sure), "" (unknown)
+    turns: int = 0           # quarter turns given to the image since the import (the text of the PDF no longer fits)
+    side_ok: bool = False    # right way up: judged by the automatic preparation, or turned by hand
+    aside_next: list = field(default_factory=list)   # page set aside: images of the pages that followed it
 
 
 @dataclass
@@ -383,6 +407,21 @@ class StaffGroup:
     name: str = ""
 
 
+@dataclass
+class SharedStaff:
+    """Several instruments written on one staff for a while (see shared_staves): the notes are those of part
+    `host`; `guests` (part identifiers) have no staff there and play the same ones."""
+    host: str
+    guests: list = field(default_factory=list)
+    measures: list = field(default_factory=list)   # identifiers of the measures of the host
+    split: bool = False    # the upper voice for the first instrument, the lower one for the other
+    whole: bool = True     # the group lasts for the whole system; otherwise exactly the measures above
+    # group that begins or ends inside a measure: identifier of its first and last event (kept in the
+    # project, not entered nor used yet)
+    start_event: str = ""
+    end_event: str = ""
+
+
 GROUP_SYMBOLS = ("bracket", "brace", "square", "line", "none")
 
 
@@ -390,21 +429,53 @@ _ATTR_MEMO = threading.local()
 
 
 @contextlib.contextmanager
-def attributes_memo():
+def attributes_memo(onsets: bool = True):
     """During a batch of readings that changes neither clefs, key signatures nor time signatures
     (checks of the error list): Score.attributes_at answers from a table computed once per
     part, instead of re-reading the part from the first measure at each call (quadratic cost:
-    interface freeze on large full scores)."""
+    interface freeze on large full scores). onsets: False when the notes themselves may change meanwhile."""
     outer = getattr(_ATTR_MEMO, "tab", None)
     if outer is None:
         _ATTR_MEMO.tab = {}
-        _ATTR_MEMO.ons = {}   # chord onsets of each measure (score_checks._onsets)
+        _ATTR_MEMO.ons = {} if onsets else None   # chord onsets of each measure (score_checks._onsets)
     try:
         yield
     finally:
         if outer is None:
             _ATTR_MEMO.tab = None
             _ATTR_MEMO.ons = None
+
+
+def attributes_once(fn):
+    """Rule applied to the whole score that asks for the clefs, key signatures or time signatures in force without
+    changing any of them, nor the changes of key of the instruments: they are looked for once per part."""
+    @functools.wraps(fn)
+    def rule(*args, **kw):
+        from .tones import changes_memo
+        with attributes_memo(onsets=False), changes_memo():
+            return fn(*args, **kw)
+    return rule
+
+
+def forget_attributes(part) -> None:
+    """Clef, key signature or time signature of this part changed inside attributes_memo."""
+    memo = getattr(_ATTR_MEMO, "tab", None)
+    if memo is not None:
+        memo.pop(id(part), None)
+
+
+# free time signature "X": the measures have no expected length, up to the next time signature. Kept as a time
+# signature like the others (zero beats), so that it is set, undone, saved and shared by the parts as they are
+FREE_TIME = (0, 4)
+
+
+def is_free(time) -> bool:
+    return bool(time) and time[0] == 0
+
+
+def time_text(time) -> str:
+    """Time signature as displayed: "3/4", "X"."""
+    return "X" if is_free(time) else f"{time[0]}/{time[1]}"
 
 
 def _attributes_table(part) -> list:
@@ -442,6 +513,8 @@ class Score:
     staves_per_system: int = 0  # separate part: staves of the instrument per system (0: detection)
     pickup: Optional[bool] = None  # 1st measure as a pickup: None = according to its duration, True / False = forced
     staff_groups: list[StaffGroup] = field(default_factory=list)  # staff groups (full score)
+    # instruments that share the staff of another one on some systems (see shared_staves)
+    shared_staves: list[SharedStaff] = field(default_factory=list)
     # instruments validated in the full-score window (before reading): reused if the window comes back
     # (re-read from the start…); {"page", "n", "specs": [dict]}
     layout_choices: dict = field(default_factory=dict)
@@ -451,8 +524,9 @@ class Score:
     # note recognition engine chosen for this project (empty: default engine)
     engine: str = ""
     read_log: list = field(default_factory=list)  # readings: [{date, pages, seconds, engine}]
-    # parts in sequence: full score rebuilt from the parts (continuous display)
-    rebuild_conductor: bool = False
+    # parts in sequence: full score rebuilt from the parts (continuous display); always on since
+    # 0.54 (the option was removed from the interface: the type itself means "rebuild")
+    rebuild_conductor: bool = True
     # full score + parts: read separate parts (they correct the full score)
     aux_parts: list = field(default_factory=list)
     parts_checked: list = field(default_factory=list)  # full-score measures already compared with the parts (id)
@@ -461,6 +535,13 @@ class Score:
     sections: list = field(default_factory=list)
     # interface state restored on opening: mode, page, exported parts…
     ui_state: dict = field(default_factory=dict)
+    # measures declared correct by the user: {measure id: [fingerprint, [kinds of errors]]} (page_state)
+    measures_ok: dict = field(default_factory=dict)
+    # different accidentals between parts accepted by the user: AccidentalConflict.key (score_checks)
+    accidentals_ok: list = field(default_factory=list)
+    # pages without music (cover, preface…) removed at the opening of the document: not numbered, not read, kept
+    # in the project to be put back at any time
+    set_aside: list[PageImage] = field(default_factory=list)
 
     # ------------------------------------------------------------------ state
     def attributes_at(self, part: Part, mi: int):
@@ -471,23 +552,69 @@ class Score:
             if ent is None or ent[0] is not part or len(ent[1]) != len(part.measures):
                 ent = memo[id(part)] = (part, _attributes_table(part))   # (the part stays alive: safe id)
             return ent[1][mi]
-        clef, key, time = Clef(), 0, (4, 4)
-        for k, m in enumerate(part.measures[: mi + 1]):
-            if m.clef is not None:
-                clef = m.clef
-            if k < mi:
-                for e in m.events:   # clef change in the middle of a previous measure
-                    if getattr(e, "clef", None) is not None:
-                        clef = e.clef
-            if m.key is not None:
+        # from the measure backwards: the nearest clef, key signature and time signature are in force
+        clef = key = time = None
+        ms = part.measures[: mi + 1]
+        for k in range(len(ms) - 1, -1, -1):
+            m = ms[k]
+            if clef is None:
+                if k < mi:   # clef change in the middle of a previous measure
+                    for e in reversed(m.events):
+                        if getattr(e, "clef", None) is not None:
+                            clef = e.clef
+                            break
+                if clef is None:
+                    clef = m.clef
+            if key is None:
                 key = m.key
-            if m.time is not None:
+            if time is None:
                 time = m.time
-        return clef, key, time
+            if clef is not None and key is not None and time is not None:
+                break
+        return (Clef() if clef is None else clef, 0 if key is None else key, (4, 4) if time is None else time)
 
     def expected_quarters(self, part: Part, mi: int) -> Fraction:
         _, _, (beats, beat_type) = self.attributes_at(part, mi)
+        if not beats:
+            return self.free_length(part, mi)
         return Fraction(beats * 4, beat_type)
+
+    def free_length(self, part: Part, mi: int) -> Fraction:
+        """Free time signature: length of the measure, that of its longest part (a whole-measure rest lasts as
+        long as the others). Only rests: the last time signature before the free one."""
+        kept = self.__dict__.get("_free_q")
+        if kept is not None and mi in kept:
+            return kept[mi]
+        best = Fraction(0)
+        for p in self.parts:
+            if mi < len(p.measures):
+                per: dict = {}
+                for e in p.measures[mi].events:
+                    if not e.measure_rest:
+                        per[e.voice] = per.get(e.voice, Fraction(0)) + e.quarters()
+                best = max([best, *per.values()])
+        if best:
+            return best
+        t = next((m.time for m in reversed(part.measures[:mi + 1]) if m.time and not is_free(m.time)), (4, 4))
+        return Fraction(t[0] * 4, t[1])
+
+    def free_lengths(self) -> dict:
+        """{measure index: length} of the measures with a free time signature."""
+        out: dict = {}
+        for p in self.parts:
+            free = False
+            for mi, m in enumerate(p.measures):
+                free = is_free(m.time) if m.time else free
+                if free and mi not in out:
+                    out[mi] = self.free_length(p, mi)
+        return out
+
+    def freeze_free(self, full=None) -> None:
+        """Copy of the score that loses parts (export, display of some parts): the free measures keep the length
+        they have in the full score."""
+        kept = (full if full is not None else self).free_lengths()
+        if kept:
+            self._free_q = kept
 
     def find(self, element_id: str):
         """Returns (part_index, measure_index, event, note) for an identifier."""
@@ -580,11 +707,16 @@ class Score:
         s.project_type = str(d.get("project_type", "") or "")
         s.engine = str(d.get("engine", "") or "")
         s.read_log = list(d.get("read_log", []) or [])
-        s.rebuild_conductor = bool(d.get("rebuild_conductor", False))
+        s.rebuild_conductor = True   # always rebuilt (option removed; old projects too)
         s.sections = [dict(x) for x in (d.get("sections", []) or []) if isinstance(x, dict)]
         s.ui_state = dict(d.get("ui_state", {}) or {})
+        s.measures_ok = {str(k): [str(v[0]), [str(x) for x in v[1]]]
+                         for k, v in (d.get("measures_ok", {}) or {}).items()}
+        s.accidentals_ok = [str(k) for k in d.get("accidentals_ok", []) or []]
         s.staff_groups = [StaffGroup(**{k: v for k, v in g.items() if k in StaffGroup.__dataclass_fields__})
                           for g in d.get("staff_groups", []) or []]
+        s.shared_staves = [SharedStaff(**{k: v for k, v in g.items() if k in SharedStaff.__dataclass_fields__})
+                           for g in d.get("shared_staves", []) or []]
         for p in d.get("parts", []):
             kw = {k: v for k, v in p.items() if k != "measures" and k in Part.__dataclass_fields__}
             part = Part(**kw)
@@ -597,12 +729,18 @@ class Score:
             s.aux_parts.append(part)
         s.parts_checked = list(d.get("parts_checked", []) or [])
         s.parts_checked_sig = list(d.get("parts_checked_sig", []) or [])
-        for pg in d.get("pages", []):
+        def page_image(pg):
             kw = {k: v for k, v in pg.items() if k != "staves" and k in PageImage.__dataclass_fields__}
             page = PageImage(**kw)
             page.staves = [StaffInfo(**{k: v for k, v in st.items() if k in StaffInfo.__dataclass_fields__})
                            for st in pg.get("staves", [])]
-            s.pages.append(page)
+            if page.read and not page.read_struct:
+                # project saved by a version without page states: its structure is taken as the one read
+                from .page_state import structure
+                page.read_struct = structure(page)
+            return page
+        s.pages = [page_image(pg) for pg in d.get("pages", [])]
+        s.set_aside = [page_image(pg) for pg in d.get("set_aside", []) or []]
         return s
 
 
@@ -651,8 +789,10 @@ def key_alter(fifths: int, step: str) -> int:
 def respell_measure(score: Score, part: Part, mi: int) -> None:
     """Recomputes the actual accidentals of a measure from the key signature and the displayed
     accidentals (scope of an accidental = the measure)."""
-    _, key, _ = score.attributes_at(part, mi)
     m = part.measures[mi]
+    if not any(e.notes for e in m.events):
+        return   # rests only: most of the measures of a full score
+    _, key, _ = score.attributes_at(part, mi)
     onsets = []
     for voice in m.voices():
         t = Fraction(0)
@@ -677,6 +817,14 @@ def respell_measure(score: Score, part: Part, mi: int) -> None:
             if n.tie_start:
                 tied[(n.pitch.step, n.pitch.octave)] = n.pitch.alter
         prev_tied[e.voice] = tied
+
+
+def respell_measures(score: Score, part: Part, measures) -> None:
+    """respell_measure on several measures: their key signatures are looked for once (measure by measure, each one went
+    back to the start of the piece: several seconds on a long full score)."""
+    with attributes_memo():
+        for mi in measures:
+            respell_measure(score, part, mi)
 
 
 def infer_accidentals(score: Score, part: Part, mi: int) -> int:

@@ -11,11 +11,18 @@ import re
 
 import numpy as np
 
+from .. import dictionaries as dic
 from ..model import Lyric
 
 _DASHES = {"-", "–", "—", "‐", "‑"}
 _NOT_LYRIC = re.compile(r"^(\d+[.)]?|[pmfsrzn]{1,5}|cresc\.?|dim\.?|rit\.?|rall\.?|a tempo|tr|solo|tutti|"
                         r"div\.?|unis\.?|pizz\.?|arco|simile|sim\.)$", re.I)
+
+
+def _is_marking(text: str) -> bool:
+    """Written indication, judged on the whole text and not word by word ("a tempo", "poco rit.")."""
+    text = text.strip()
+    return bool(_NOT_LYRIC.match(text)) or " " in text and dic.match_term(text, "tempos", whole=True) is not None
 
 
 def _words(spans):
@@ -72,7 +79,7 @@ def _extender_after(binary, a, nxt_x, d) -> bool:
 def read_lyrics(spans, results, d: float, binary=None):
     """Attaches the syllables to the notes of each staff (ev.lyrics). Returns the set of ids of
     the text segments used, to be excluded from the markings (texts, tempos…)."""
-    words = [w for w in _words(spans) if not _NOT_LYRIC.match(w["text"])]
+    words = [w for w in _words([sp for sp in spans or [] if not _is_marking(sp.text)]) if not _NOT_LYRIC.match(w["text"])]
     used_spans = set()
     if not words or not results:
         return used_spans

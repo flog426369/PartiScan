@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QGraphicsLineItem, QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsSimpleTextItem,
+from PySide6.QtWidgets import (QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsSimpleTextItem,
                                QGraphicsView, QHBoxLayout, QLabel, QToolButton, QVBoxLayout, QWidget)
 
 
@@ -27,7 +27,7 @@ class _View(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
 
     def wheelEvent(self, ev):  # noqa: N802
-        if ev.modifiers() & Qt.ControlModifier:
+        if ev.modifiers() & Qt.ControlModifier or self.owner.wheel_zooms:
             self.owner.zoom(1.15 if ev.angleDelta().y() > 0 else 1 / 1.15)
             ev.accept()
             return
@@ -44,6 +44,8 @@ class PageViewer(QWidget):
         self.loader = loader
         self.count = max(0, int(count))
         self.index = -1
+        self.wait_shown = False   # image of the page loaded only once the viewer is shown again (overview in its place)
+        self._late = False        # image of the page not loaded yet
         self.scale = 1.0
         self.fit = True
         lay = QVBoxLayout(self)
@@ -121,11 +123,19 @@ class PageViewer(QWidget):
         page, marks, _ = getattr(self, "_marks", (-1, [], None))
         if page != self.index:
             return None
+        if text in getattr(self, "hidden_texts", ()):
+            return None   # staff moved to another system (not linked any more)
         for x, y, w, h, t in marks:
             if t == text:
                 return self.view.mapFromScene(QPointF(x + w, y + h / 2))
         return None
 
+    def box_anchor(self, box):
+        """Point (viewport coordinates) of the right edge of a staff (x, y, w, h) of the page."""
+        x, y, w, h = box
+        return self.view.mapFromScene(QPointF(x + w, y + h / 2))
+
+    wheel_zooms = False  # wheel alone: zoom (otherwise Ctrl+wheel)
     mark_labels = True   # numbers drawn on the page (otherwise by the window that shows it)
 
     def set_mark_colors(self, colors: dict):
@@ -168,20 +178,15 @@ class PageViewer(QWidget):
         hl = getattr(self, "_hl", set())
         cols = getattr(self, "_colors", {})
         for x, y, w, h, text in marks:
+            if text in getattr(self, "hidden_texts", ()):
+                continue   # staff moved to another system on the page: no longer linked to this one
             if text in getattr(self, "_removed_texts", set()):
-                # staff deleted by hand: greyed out and struck through
-                grey = QColor(140, 140, 140, 200)
-                pen_ = QPen(grey, 3, Qt.DashLine)
+                # staff deleted by hand: greyed out (the systems of the page put a "Put back" button on it)
                 r = QGraphicsRectItem(QRectF(x, y, w, h))
-                r.setPen(pen_)
-                r.setBrush(QBrush(QColor(255, 255, 255, 150)))
+                r.setPen(QPen(QColor(140, 140, 140, 200), 2, Qt.DashLine))
+                r.setBrush(QBrush(QColor(150, 155, 162, 60)))
                 self.scene.addItem(r)
                 self._mark_items.append(r)
-                for (ax, ay, bx, by) in ((x, y, x + w, y + h), (x, y + h, x + w, y)):
-                    ln = QGraphicsLineItem(ax, ay, bx, by)
-                    ln.setPen(QPen(QColor(229, 72, 77, 200), 3))
-                    self.scene.addItem(ln)
-                    self._mark_items.append(ln)
                 continue
             on = text in hl
             if text in cols:
@@ -219,7 +224,7 @@ class PageViewer(QWidget):
         """Prepares page i in the background (image decoding in a thread: it releases the Python
         lock); show_page(i) will find it ready."""
         pre = self.__dict__.setdefault("_pre", {})
-        if not (0 <= i < self.count) or i == self.index or i in pre:
+        if not (0 <= i < self.count) or i == self.index or i in pre or self.wait_shown and not self.isVisible():
             return
         ex = self.__dict__.get("_pool")
         if ex is None:
@@ -232,17 +237,27 @@ class PageViewer(QWidget):
     def show_page(self, i: int):
         if not (0 <= i < self.count) or i == self.index:
             return
+        self.index = i
+        self._late = self.wait_shown and not self.isVisible()
+        self._page_label()
+        if self._late:
+            self._draw_marks()
+        else:
+            self._load_image()
+
+    def showEvent(self, ev):  # noqa: N802
+        super().showEvent(ev)
+        if self._late:
+            self._late = False
+            self._load_image()
+
+    def _load_image(self):
+        i = self.index
         try:
             fut = self.__dict__.get("_pre", {}).pop(i, None)
             img = fut.result() if fut is not None else self.loader(i)
         except Exception:  # noqa: BLE001
             img = None
-        self.index = i
-        self.label.setText(f"Page {i + 1} / {self.count}")
-        if self.zoom_slider is not None:   # bottom bar: displayed page (text replaced by the caller)
-            self.info.setText(f"Page {i + 1} / {self.count}")
-        self.prev_b.setEnabled(i > 0)
-        self.next_b.setEnabled(i < self.count - 1)
         if img is None or img.isNull():
             self.item.setPixmap(QPixmap())
             return
@@ -253,6 +268,14 @@ class PageViewer(QWidget):
         else:
             self._apply()
         self._draw_marks()
+
+    def _page_label(self):
+        i = self.index
+        self.label.setText(f"Page {i + 1} / {self.count}")
+        if self.zoom_slider is not None:   # bottom bar: displayed page (text replaced by the caller)
+            self.info.setText(f"Page {i + 1} / {self.count}")
+        self.prev_b.setEnabled(i > 0)
+        self.next_b.setEnabled(i < self.count - 1)
 
     def _bottom_bar(self):
         from PySide6.QtWidgets import QSlider

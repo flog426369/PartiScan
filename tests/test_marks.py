@@ -63,3 +63,77 @@ def test_fermata_selected_and_removed():
 def test_fermata_clickable_in_view():
     src = open(os.path.join(os.path.dirname(__file__), "..", "partiscan", "gui", "score_view.py"), encoding="utf-8").read()
     assert "g.caesura, g.fermata');" in src and '"fermata@startid"' in src
+
+
+def test_volta_found_from_any_of_its_measures():
+    # on the following system, a click on the continuation gives a measure inside the volta
+    sc = _score()
+    ms = sc.parts[0].measures
+    ms[1].ending, ms[2].ending_end = "1", "stop"
+    ed = Editor(sc)
+    assert ed.volta_at(0) == "" and ed.volta_at(1) == ed.volta_at(2) == ms[1].id
+    assert ed.select_mark("volta", ed.volta_at(2)) and ed.remove_mark()
+    assert not any(m.ending or m.ending_end for m in ms)
+
+
+def test_volta_bracket_engraved_before_its_first_measure():
+    # the click on a bracket relies on this structure (score_view.voltaMeasure)
+    import re
+
+    import pytest
+    verovio = pytest.importorskip("verovio")
+    from partiscan.musicxml_export import to_musicxml
+    sc = _score()
+    ms = sc.parts[0].measures
+    ms[1].ending, ms[1].ending_end, ms[1].repeat_end = "1", "stop", True
+    tk = verovio.toolkit()
+    assert tk.loadData(to_musicxml(sc))
+    groups = re.findall(r'<g\b[^>]*class="([^"]*)"', tk.renderToSVG(1))
+    k = next(i for i, c in enumerate(groups) if c.startswith("ending"))
+    assert groups[k + 1] == "voltaBracket"
+    assert next(c for c in groups[k + 1:] if "measure" in c.split()) == "measure"
+    assert sum(c == "measure" for c in groups[:k]) == 1
+
+
+class _Staff:
+    x0, x1, line_thickness = 50.0, 950.0, 2.0
+
+    def top(self, x):
+        return 200.0
+
+    def bottom(self, x):
+        return 280.0
+
+
+def _voltas(draw):
+    from types import SimpleNamespace
+
+    import cv2
+    import numpy as np
+
+    from partiscan.omr.voltas import read_voltas
+    img = np.zeros((400, 1000), np.uint8)
+    for k in range(5):
+        cv2.line(img, (50, 200 + 20 * k), (950, 200 + 20 * k), 1, 2)
+    draw(lambda a, b: cv2.line(img, a, b, 1, 2))
+    r = SimpleNamespace(staff=_Staff(), voltas=[])
+    read_voltas(img.astype(bool), [r], 20.0)
+    return r.voltas
+
+
+def test_long_framed_text_is_not_a_volta():
+    def bracket(line):
+        line((400, 120), (730, 120))
+        line((400, 120), (400, 185))
+        line((730, 120), (730, 185))
+
+    def low_bracket(line):   # its hooks stop just above the staff
+        line((400, 140), (730, 140))
+        line((400, 140), (400, 194))
+        line((730, 140), (730, 194))
+
+    def frame(line):
+        bracket(line)
+        line((400, 185), (730, 185))
+    assert len(_voltas(bracket)) == 1 and len(_voltas(low_bracket)) == 1
+    assert _voltas(frame) == []
