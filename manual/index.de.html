@@ -32,8 +32,8 @@ body{ margin:0; font:16px/1.65 "Segoe UI", system-ui, -apple-system, "Helvetica 
 header.top{ position:fixed; top:0; left:0; right:0; height:60px; display:flex; align-items:center; gap:18px;
   padding:0 22px; background:var(--bg); border-bottom:1px solid var(--line); z-index:20; }
 header.top .brand{ display:flex; align-items:center; gap:10px; font-weight:700; font-size:18px; white-space:nowrap; }
-header.top .brand .logo{ width:30px; height:30px; border-radius:8px; background:linear-gradient(135deg,#2563eb,#7c3aed);
-  color:#fff; display:grid; place-items:center; font-size:16px; }
+header.top .brand .logo{ width:30px; height:30px; }
+header.top .brand .logo svg{ display:block; width:100%; height:100%; }
 header.top .brand small{ font-weight:400; color:var(--dim); font-size:14px; }
 .search{ flex:1; max-width:460px; margin-left:auto; position:relative; }
 .langs{ margin-left:auto; display:flex; gap:4px; font-size:13px; }
@@ -129,7 +129,7 @@ mark{ background:#ffe58a; color:inherit; border-radius:3px; }
 <body>
 <header class="top">
   <button id="menu-btn" aria-label="Menu">☰</button>
-  <div class="brand"><div class="logo">♪</div>PartiScan <small>Benutzerhandbuch</small></div>
+  <div class="brand"><div class="logo"><svg xmlns="http://www.w3.org/2000/svg" viewBox="8 8 240 240"><defs><linearGradient id="ps-logo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3f82ff"/><stop offset="1" stop-color="#7440f5"/></linearGradient></defs><rect x="8" y="8" width="240" height="240" rx="58" fill="url(#ps-logo)"/><rect x="36" y="76.5" width="184" height="7" rx="3.5" fill="#fff" fill-opacity="0.6"/><rect x="36" y="100.5" width="184" height="7" rx="3.5" fill="#fff" fill-opacity="0.6"/><rect x="36" y="124.5" width="184" height="7" rx="3.5" fill="#fff" fill-opacity="0.6"/><rect x="36" y="148.5" width="184" height="7" rx="3.5" fill="#fff" fill-opacity="0.6"/><rect x="36" y="172.5" width="184" height="7" rx="3.5" fill="#fff" fill-opacity="0.6"/><ellipse cx="74" cy="170" rx="25" ry="18" transform="rotate(-20 74 170)" fill="#fff"/><ellipse cx="144" cy="156" rx="25" ry="18" transform="rotate(-20 144 156)" fill="#fff"/><rect x="88.0" y="74" width="11" height="92" rx="0" fill="#fff"/><rect x="158.0" y="60" width="11" height="92" rx="0" fill="#fff"/><path d="M88 74 L169 58 V84 L88 100Z" fill="#fff"/><rect x="191.0" y="36" width="14" height="184" rx="7" fill="#3df0ff"/></svg></div>PartiScan <small>Benutzerhandbuch</small></div>
   <nav class="langs"><a href="index.html">FR</a> <a href="index.en.html">EN</a> <a href="index.de.html" class="on">DE</a> <a href="index.es.html">ES</a></nav>
   <div class="search">
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -161,6 +161,7 @@ Stimmigkeit zwischen den Stimmen), um Lesefehler abzufangen. Auch Einzelstimmen 
 <li><b>mehr erkannte musikalische Objekte</b>: Tremoli, Schlagzeugnotation, Vorschläge, Volten, Liedtext…;</li>
 <li><b>eine von musikalischen Regeln geleitete Erkennung</b>: Tonumfänge, Spieltechniken, Wiederholung von Motiven, Vorzeichen…;</li>
 <li><b>ein echter Umgang mit wechselnden Notenzeilen</b> in sinfonischen Partituren (ausgeblendete Zeilen, zusammengefasste Stimmen);</li>
+<li><b>eine Hilfe beim Erkennen der Instrumente</b>: In sinfonischen Partituren und Opernpartituren ist es schwierig zu wissen, wem jede Notenzeile gehört (Instrumente, die nur auf manchen Seiten vorkommen, Divisi, von mehreren Instrumenten geteilte Notenzeilen, Opernfiguren…). PartiScan schlägt für jede Notenzeile ein Instrument vor, meldet Zweifelsfälle und macht deren Korrektur einfach;</li>
 <li><b>ein moderner Noteneditor</b>, angelehnt an heutige Notationsprogramme, mit <b>anpassbaren Tastenkürzeln</b>, um die des eigenen Programms wiederzufinden;</li>
 <li><b>die automatische Verbesserung schlechter Scans</b>, mit Restaurierung durch ein neuronales Netz;</li>
 <li><b>ein saubererer MusicXML-Export</b>, der besser in Dorico (bei diesem Format oft eigenwillig), MuseScore oder Sibelius ankommt;</li>
@@ -199,7 +200,14 @@ Tour durch seine Befehle an. Um sie erneut zu sehen: <span class="menu">Hilfe �
 <!-- ===================================================================== -->
 <section class="chap" id="installation" data-group="Erste Schritte" data-title="Installation">
 <h1>Installation</h1>
-<h2>Windows</h2>
+<h2>Gebrauchsfertige Versionen</h2>
+<p>Sonst ist nichts zu installieren: Alles ist enthalten.</p>
+<ul>
+<li><b>Windows</b>: aus dem <a href="https://apps.microsoft.com/detail/9nnv2np7919t">Microsoft Store</a>, mit automatischen Updates. Oder das <code>.zip</code>-Archiv der <a href="https://github.com/flog426369/partiscan/releases">Download-Seite</a>: entpacken, dann <code>PartiScan.exe</code> starten.</li>
+<li><b>macOS</b>: die <code>.dmg</code>-Datei der <a href="https://github.com/flog426369/partiscan/releases">Download-Seite</a>.</li>
+<li><b>Linux</b>: das <code>.tar.gz</code>-Archiv der <a href="https://github.com/flog426369/partiscan/releases">Download-Seite</a>.</li>
+</ul>
+<h2>Aus dem Quellcode</h2>
 <ol class="steps">
 <li>Installieren Sie <b>Python 3.10 oder neuer</b> von python.org und aktivieren Sie dabei „Add Python to PATH“.</li>
 <li>Doppelklicken Sie auf <code>lancer_partiscan.bat</code>. Beim ersten Start legt das Skript im Ordner eine
@@ -229,10 +237,11 @@ meldet PartiScan das beim Lesen: Starten Sie das Skript einfach erneut.</div>
 <tr><th>Eine mit Stimmen verbesserte Partitur (beta)</th><td>Die Partitur, dann ihre Einzelstimmen (selbes Dokument oder eigene Dateien): Die Stimmen dienen zur Korrektur der gelesenen Partitur, die allein exportiert wird.</td></tr>
 </table>
 <p>Dort öffnen Sie PDFs oder Bilder oder <b>fügen ein Bildschirmfoto ein</b>: Drücken Sie <kbd>Win</kbd>+<kbd>Umschalt</kbd>+<kbd>S</kbd>,
-markieren Sie die Noten und wählen Sie <span class="menu">Datei ▸ Bildschirmausschnitt einfügen</span> (oder <kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>V</kbd>, um es den Seiten des Projekts hinzuzufügen).
+markieren Sie die Noten und wählen Sie <span class="menu">Quelle ▸ Bildschirmausschnitt einfügen</span> (oder <kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>V</kbd>, um es den Seiten des Projekts hinzuzufügen).
 Das Bild wird vor dem Lesen automatisch vergrößert. Dateien lassen sich auch per Drag &amp; Drop ins Fenster ziehen.</p>
 <p>Die Noten liest <b>HOMR</b>; PartiScan liefert die Struktur und alles Übrige (siehe <a href="#moteurs">Die Erkennungsmodule</a>).
 <b>Zuletzt verwendete Projekte</b> öffnen sich mit einem Klick dort, wo Sie aufgehört haben.</p>
+<p>Wie es weitergeht, hängt vom Typ ab. <b>Eine Einzelstimme</b> oder <b>ein Bildschirmfoto</b> wird sofort gelesen und öffnet sich im Modus Korrekturen; findet PartiScan auf der Seite einer Einzelstimme mehrere Instrumente, fragt es zuerst, ob es eine Partitur ist. <b>Eine Partitur</b> hält im Modus Erkennung auf der ersten zu prüfenden Seite an; gibt es keinen Zweifel, wird sie von selbst gelesen. Projekte <b>mit Einzelstimmen</b> öffnen sich mit der Liste der Stimmen. Siehe <a href="#r-parties">Partitur und Einzelstimmen</a>.</p>
 
 <h2>Projektart ändern</h2>
 <p>Die auf dem Startbildschirm gewählte Art wird direkt angewendet, ohne Bestätigungsfenster; Titel und Komponist werden auf der ersten Seite gelesen. Passt die Erkennung nicht zur gewählten Art, weist eine Meldung darauf hin. Art und Informationen lassen sich unter <span class="menu">Datei ▸ Partiturinformationen…</span> (<kbd>Strg</kbd>+<kbd>I</kbd>) korrigieren, solange die Partitur nicht gelesen ist.</p>
@@ -240,6 +249,7 @@ Das Bild wird vor dem Lesen automatisch vergrößert. Dateien lassen sich auch p
 <h2>Speichern</h2>
 <p><span class="menu">Datei ▸ Projekt speichern</span> (<kbd>Strg</kbd>+<kbd>S</kbd>) schreibt die <code>.psproj</code>-Datei,
 die die Seitenbilder und die korrigierte Partitur enthält. Sie können PartiScan schließen und später weitermachen.</p>
+<p>Das Menü <b>Datei</b> öffnet auch eine vorhandene MusicXML-Datei (<span class="menu">Datei ▸ MusicXML-Datei öffnen…</span>), um sie ohne Originalseite zu prüfen und zu korrigieren, und zeigt die <span class="menu">Datei ▸ Statistik…</span> des Lesens.</p>
 </section>
 
 <!-- ===================================================================== -->
@@ -248,12 +258,36 @@ die die Seitenbilder und die korrigierte Partitur enthält. Sie können PartiSca
 <h2>Gemeinsame Elemente</h2>
 <ul>
 <li><b>Die Registerkarten der Modi</b> oben: Start, 1. Quelle, 2. Erkennung, 3. Korrekturen, 4. Export.</li>
-<li><b>Der Bereich Seiten</b> links: die Seiten als Miniaturen. Die Auswahl (<kbd>Strg</kbd>+Klick, <kbd>Umschalt</kbd>+Klick)
-bestimmt die Seiten, auf die die Werkzeuge wirken. Ziehen Sie eine Miniatur, um die Seiten umzuordnen. Während des Lesens
-wird der Fortschritt auf jeder Miniatur angezeigt; ein Abzeichen nennt die Zahl der zu prüfenden Takte.</li>
-<li><b>Die Modusleiste</b>: Rückgängig / Wiederherstellen, Aktionen des Modus, Zähler der zu prüfenden Stellen und eine Schaltfläche zum nächsten Schritt.</li>
+<li><b>Der Bereich Partitur</b> links: der Fortschritt und alle Seiten. Die Auswahl (<kbd>Strg</kbd>+Klick, <kbd>Umschalt</kbd>+Klick)
+bestimmt die Seiten, auf die die Werkzeuge wirken. Ziehen Sie eine Seite, um sie zu verschieben. Siehe <a href="#volet">Der Bereich Partitur</a>
+und <a href="#etats">Der Zustand der Seiten</a>.</li>
+<li><b>Die Modusleiste</b>: die Befehle des Modus und, immer an derselben Stelle, die <b>blaue Schaltfläche</b>: der nächste Schritt.</li>
 <li><b>Die Suche</b> (oben rechts): Geben Sie eine Taktnummer, eine Seite, eine Stimme oder einen Befehlsnamen ein, um direkt dorthin zu gelangen.</li>
 <li><b>Die Benachrichtigungen</b>: Blasen unten links im Fenster; die Schaltfläche <b>Details</b> öffnet den vollständigen Bericht (Hinweise der Erkennung, Vergleich mit den Einzelstimmen, Konformität der exportierten Datei).</li>
+</ul>
+<h2 id="etats">Der Zustand der Seiten</h2>
+<p>Jede Seite hat einen Hauptzustand, in allen Modi denselben. Bleibt mehreres zu tun, hat die Seite mehrere Abzeichen: Das erste steht rechts. Zeigen Sie auf das Bild der Seite, um die Gründe zu sehen; <b>klicken Sie auf ein Abzeichen</b>, um die Seite im zuständigen Modus zu öffnen.</p>
+<table>
+<tr><th>Neu zu lesen</th><td>Bild, Notenzeilen oder Systeme wurden seit dem Lesen geändert.</td></tr>
+<tr><th>Bild zu prüfen</th><td>Schwacher Scan, noch nicht gelesen: das Bild retuschieren oder annehmen.</td></tr>
+<tr><th>Notenzeilen prüfen</th><td>Zweifelhafte Notenzeilen oder Instrumente, im Modus Erkennung zu prüfen.</td></tr>
+<tr><th>Zu lesen</th><td>Vor dem Lesen ist nichts zu tun.</td></tr>
+<tr><th>Zu korrigieren</th><td>Seite gelesen, mit der Zahl der zu korrigierenden Takte.</td></tr>
+<tr><th>Nichts zu melden</th><td>Seite gelesen, die Kontrollen von PartiScan haben keinen Fehler gefunden. Anhören bleibt sinnvoll.</td></tr>
+</table>
+<p>Die <b>blaue Schaltfläche</b> folgt dem Zustand der Seite: <b>Bild in Ordnung ✓</b>, <b>Bestätigen und weiter</b>, <b>5 Seiten lesen</b>, <b>Seite neu lesen</b>, <b>Nächster Fehler</b> oder <b>Nächste Seite</b>. Ein Text mit ▸ am Ende wechselt nur den Modus. Ein Seitenwechsel bestätigt nie etwas.</p>
+
+<h2 id="volet">Der Bereich Partitur</h2>
+<p>Oben stehen die Zahl der <b>fertigen Seiten</b> und ein Balken in den Farben der Zustände. Zeigen Sie auf den Balken, um die Zahl der Seiten in jedem Zustand zu sehen.</p>
+<ul>
+<li><b>Unten</b> steht das Wichtigste des angezeigten Modus: zu prüfende Bilder (Quelle), Seiten mit zu prüfenden Notenzeilen (Erkennung), zu korrigierende Takte (Korrekturen), offene Seiten (Export). Die Schaltflächen <b>Vorige</b> und <b>Nächste</b> führen wie <kbd>F8</kbd> und <kbd>Umschalt</kbd>+<kbd>F8</kbd> zum nächsten oder vorherigen Element.</li>
+<li><b>Im Modus Korrekturen</b> hat der Bereich oben zwei Register: <b>Partitur</b> (die Seiten) und <b>Fehler</b> (die zu korrigierenden Takte, Seite für Seite, mit einem Filter nach Art). Das zuletzt gewählte Register wird gemerkt. Rechtsklick auf die Titelleiste des Bereichs: die Fehlerliste in einem Fenster öffnen.</li>
+<li><b>Während des Lesens</b> stehen unten im Bereich der Fortschritt und <b>Anhalten</b>.</li>
+<li><b>Miniaturen oder kompakte Liste</b>: Die Schaltfläche der Titelleiste wechselt die Ansicht, die für jeden Modus gemerkt wird. In der Liste öffnet sich eine Vorschau beim Zeigen auf das Bild der Seite.</li>
+<li><b>ⓘ</b> öffnet die Partiturinformationen (Titel, Komponist, Projekttyp; auch <kbd>Strg</kbd>+<kbd>I</kbd>) und <b>?</b> die Legende der im angezeigten Modus vorhandenen Abzeichen.</li>
+<li><b>Einzelstimmen</b>: Eine Zeile mit dem Namen jeder Stimme fasst ihre Seiten zusammen; ein Klick klappt sie zu. Die Partitur steht immer zuerst.</li>
+<li><b>Ignorierte Seiten</b> (ohne Musik): am Ende der Liste, im Modus Quelle, mit <b>Zurückholen</b>.</li>
+<li><b>Platz des Bereichs</b>: Ziehen Sie seine Titelleiste an den linken oder rechten Rand des Fensters, oder <span class="menu">Ansicht ▸ Bereich Partitur ▸ Bereich Partitur rechts</span>. Sein Rand bestimmt die Breite. Er lässt sich ausblenden; <span class="menu">Ansicht ▸ Bereich Partitur ▸ Bereich Partitur anzeigen</span> blendet ihn wieder ein. Ist er ausgeblendet, steht der Zustand der Seite neben der blauen Schaltfläche; <kbd>F8</kbd> und <kbd>Umschalt</kbd>+<kbd>F8</kbd> funktionieren weiterhin.</li>
 </ul>
 <h2>Design und Sprache</h2>
 <p><span class="menu">Einstellungen ▸ Darstellung ▸ Oberfläche</span>: helles oder dunkles Design, Akzentfarbe, Windows-Titelleiste oder in die Titelleiste integrierte Menüs. Die Sprache (Französisch, Englisch, Deutsch, Spanisch) wird unter <span class="menu">Einstellungen ▸ Allgemein ▸ Sprache</span> gewählt. Dieses Handbuch
@@ -276,11 +310,13 @@ wird der Fortschritt auf jeder Miniatur angezeigt; ein Abzeichen nennt die Zahl 
 <li><b>Drehen</b>, <b>löschen</b>, <b>umordnen</b> (Miniaturen ziehen).</li>
 <li>Ein Blatt mit zwei oder vier nebeneinanderliegenden Seiten <b>teilen</b>. Das Teilen kann beim Import automatisch erfolgen
 (<span class="menu">Einstellungen ▸ Allgemein ▸ Öffnen eines PDFs</span>).</li>
+<li><b>Auf dem Kopf stehende Seiten</b>: Sie werden beim Öffnen richtig gedreht. Eine Meldung nennt ihre Nummern, mit <b>Rückgängig</b>. Im Zweifel (zum Beispiel eine einzige Notenzeile auf der Seite) bleibt die Seite unverändert: Drehen Sie sie mit <b>Drehen</b>.</li>
+<li><b>Seiten ohne Musik</b> (Titelblatt, Vorwort, Inhalt): Sie werden beim Öffnen entfernt, wenn das Bild scharf ist und keine Notenzeile enthält. Im Modus Quelle zeigt der Bereich Partitur „3 ignorierte Seiten“: Sie stehen am Ende der Liste, wo Sie sie jederzeit zurückholen können. Einstellung: <span class="menu">Einstellungen ▸ Allgemein</span>.</li>
 </ul>
 
 <h2>Automatische Optimierung</h2>
 <p>Beim Öffnen wird jede gescannte Seite <b>automatisch optimiert</b>: Auflösung, Begradigung, Zuschnitt, Kontrast,
-Fleckenentfernung, bei Bedarf Restaurierung. Ein Zeichen ✦ auf der Miniatur kennzeichnet eine optimierte Seite; die Einzelheiten stehen in den Benachrichtigungen.</p>
+Fleckenentfernung, bei Bedarf Restaurierung. Ein Zeichen ✦ auf der Miniatur kennzeichnet eine optimierte Seite; die Einzelheiten stehen in den Benachrichtigungen. Während dieser Vorbereitung füllt sich jede Seite im Partiturbereich von links nach rechts, die noch wartenden Seiten sind ausgegraut.</p>
 <p>Der <b>Bereich der Bildeinstellungen</b> führt jede Bearbeitung auf, automatisch oder von Hand, für die Seite,
 die Auswahl oder alle Seiten:</p>
 <table>
@@ -292,6 +328,11 @@ die Auswahl oder alle Seiten:</p>
 <tr><td>Bereinigung</td><td>Entfernt Flecken und Rauschen.</td></tr>
 <tr><td>Restaurierung</td><td>Ein neuronales Netz fügt blasse oder unterbrochene Striche zusammen (siehe <a href="#restauration">Scan-Restaurierung</a>).</td></tr>
 </table>
+<p>Jede Änderung ist zunächst eine <b>Vorschau</b> auf der angezeigten Seite, ob diese schon gelesen ist oder nicht. Unten im Bereich
+stehen die zu bestätigenden Einstellungen; wählen Sie dann <b>Diese Seite</b>, <b>Auswahl</b> oder <b>Alle</b> und dann <b>Anwenden</b>.
+Nur die geänderten Einstellungen werden übernommen, die automatischen werden für jede Seite neu berechnet. Eine bereits gelesene Seite muss neu gelesen werden.
+Wenn Sie weitergehen, ohne sie anzuwenden (andere Seite, anderer Modus, Lesen, Speichern), fragt PartiScan, was mit diesen Einstellungen geschehen soll.
+Die auf der Seite gezeichneten Werkzeuge (Radierer, Linie, Rahmen) wirken sofort, mit Strg+Z zum Rückgängigmachen.</p>
 
 <h2>Retuschierwerkzeuge</h2>
 <p>Links neben der Seite: <b>Hand</b> (Ansicht verschieben), <b>Zuschneiden</b>, <b>Begradigen</b> entlang einer Linie, <b>Radiergummi</b>
@@ -301,12 +342,12 @@ die Auswahl oder alle Seiten:</p>
 immer erhalten bleibt. Rechtsklick auf eine Miniatur ▸ <b>Originalbild wiederherstellen</b> macht alle Retuschen rückgängig.</div>
 
 <h2>Stimmen hintereinander</h2>
-<p>Bei einem PDF mit mehreren Einzelstimmen hat jede Stimme im Bereich Seiten ihre eigene Farbe und auf ihrer ersten Seite ein Band
-„Stimme 2 · Flöte“. Rechtsklick ▸ <b>Stimmen hintereinander</b>: neue Stimme ab dieser Seite,
+<p>Bei einem PDF mit mehreren Einzelstimmen fasst der Bereich Partitur die Seiten jeder Stimme unter einer Zeile
+mit ihrem Namen zusammen. Rechtsklick auf eine Seite ▸ <b>Stimmen hintereinander</b>: neue Stimme ab dieser Seite,
 an die vorige Stimme anhängen, umbenennen, erneut erkennen.</p>
 
 <h2>Gelesene, dann retuschierte Seite</h2>
-<p>Eine erkannte und danach in diesem Modus geänderte Seite trägt eine orange Markierung: PartiScan bietet an, sie neu zu lesen, wenn Sie den Modus verlassen.</p>
+<p>Eine gelesene und danach in diesem Modus geänderte Seite erhält den Zustand <b>Neu zu lesen</b>. Lesen Sie sie neu, wann Sie möchten, mit der blauen Schaltfläche; enthält sie korrigierte Takte, sagt PartiScan, wie viele ersetzt werden. Sind Bild und Notenzeilen wieder wie vorher, entfällt die Aufforderung.</p>
 <div class="pager"></div>
 </section>
 
@@ -319,14 +360,12 @@ Bei einer Partitur ist dies die häufigste Fehlerquelle.</p>
 <figure><img src="images/reconnaissance.jpg" alt="Modus Erkennung"><figcaption>Jede erkannte Notenzeile wird anhand des auf der Seite geschriebenen Namens ihrem Instrument zugeordnet.</figcaption></figure>
 
 <h2>Einzelstimme</h2>
-<p>Sie bestätigen das <b>Instrument</b> (auf der Seite gelesen) und die <b>Zahl der Notenzeilen pro System</b>: 1 für eine Flöte,
-2 für ein Klavier oder eine Harfe. Die Notenzeilen jeder Seite werden nach dieser Zahl gruppiert, auch wenn ein Zeichen zwei davon verbindet.
-Beim Start schlägt PartiScan außerdem die <b>zu erkennenden Objekte</b> für dieses Instrument vor (Liedtext, Tremoli, Kreuznotenköpfe…).</p>
+<p>Nichts zu bestätigen: PartiScan nimmt das auf der Seite gelesene Instrument und liest sofort. Kehren Sie in diesen Modus zurück, um das <b>Instrument</b>, die <b>Zahl der Notenzeilen pro System</b> (1 für eine Flöte, 2 für ein Klavier oder eine Harfe) oder die <b>zu erkennenden Objekte</b> zu ändern. Die Notenzeilen jeder Seite werden nach dieser Zahl gruppiert, auch wenn ein Zeichen zwei davon verbindet.</p>
+<p>Zeigt die Seite mehrere Instrumente, bietet eine Meldung an, sie als Partitur zu behandeln.</p>
 
 <h2>Partitur: die Instrumente</h2>
-<p>Beim ersten Mal schlägt ein Fenster die links von den Notenzeilen des ersten Systems gelesenen Instrumente vor, mit Name,
-Stimmennummer und Stimmung (B, F, Es…). Korrigieren Sie sie bei Bedarf: Diese Liste wird zur Stimmenliste
-der Partitur. Sie bleibt im Modus Erkennung änderbar (Kopfzeile „Partitur“ im Instrumentenbereich).</p>
+<p>Der Bereich rechts schlägt die links von den Notenzeilen des ersten Systems gelesenen Instrumente vor, mit Name, Stimmennummer und Stimmung (B, F, Es…). Korrigieren Sie sie bei Bedarf, von jeder Seite aus: Diese Liste ist die Stimmenliste der ganzen Partitur.</p>
+<p><b>Später hinzukommende Instrumente</b>: Vor dem ersten Lesen werden die Namen aller Seiten analysiert. Fehlen welche in der Liste („Harfe, ab Seite 7“), bietet eine einzige Meldung an, sie hinzuzufügen. Wird das Lesen ohne Antwort oder vor dem Ende der Analyse gestartet, werden sie zur Liste hinzugefügt; mit <b>Nein</b> lehnen Sie sie ab. Taucht beim Lesen ein neuer Name auf, erhält die Seite den Zustand <b>Notenzeilen prüfen</b>.</p>
 <p>Danach werden die Notenzeilen jedes Systems den Stimmen <b>anhand ihrer abgekürzten Namen</b> zugeordnet
 („Fl.“, „Kl. 1.2“, „Vl. II“…), die mit dem Instrumentenwörterbuch verglichen werden. So kann PartiScan einem Notenstecher folgen, der
 leere Notenzeilen ausblendet oder Stimmen teilt und wieder zusammenfasst.</p>
@@ -339,15 +378,49 @@ Die erste Gruppe erhält den Namen „solo“.</li>
 <figure><img src="images/vue_ensemble.jpg" alt="Übersicht der Partitur"><figcaption>Die Übersicht: die Notenzeilen jedes Instruments, System für System, und die zu prüfenden Auffälligkeiten.</figcaption></figure>
 <p>In der Übersicht markiert vor dem Lesen ein <b>oranger Rahmen</b> eine unsichere Zuordnung: der vor der Notenzeile gelesene Name bezeichnet dieses Instrument (Zeile) in diesem System (Spalte) nicht eindeutig. Prüfen, dann Rechtsklick ▸ <b>Als geprüft markieren</b>: die Zuordnung des Systems wird so behalten und vom Lesen übernommen. Die Legende unten fasst die Markierungen zusammen; ihr Tooltip gibt die Einzelheiten.</p>
 
+<h3>Die Namen der Instrumente prüfen</h3>
+<p>Der Reiter <b>Nicht erkannte Instrumente</b>, zwischen <b>Seite</b> und <b>Übersicht</b>, sammelt die vor den Notenzeilen gedruckten Namen, bei denen PartiScan nicht sicher ist: unbekannte Abkürzung, falsch gelesener Name, „Bass“, das mehrere Instrumente bezeichnen kann, Opernrolle… Sein Titel nennt die Zahl der zu prüfenden Namen.</p>
+<ul>
+<li>Jeder Name wird nur <b>einmal</b> gefragt, mit dem Bild des Randes, den betroffenen Seiten und dem Vorschlag in Blau. Klicken Sie auf den Vorschlag, auf einen anderen oder auf <b>Andere…</b>: zuerst stehen dort die Instrumente, die <b>bereits in der Partitur</b> sind („Horn 1“, „Violine 2“…), dann ein <b>neues Instrument</b>; <b>Kein Name</b> verwirft eine irrtümlich gelesene Angabe. <b>Alle Vorschläge annehmen</b> beantwortet den Rest.</li>
+<li>Auf jedem Bild ist <b>die zu erkennende Notenzeile orange umrahmt</b>. Klicken Sie auf das Bild, um es zu vergrößern: Die Seite öffnet sich an dieser Notenzeile, das Mausrad zoomt, und <b>Nächste Notenzeile</b> geht zu den anderen Notenzeilen mit demselben Namen.</li>
+<li>Die Tabelle füllt sich, während die Seiten analysiert werden. <b>Sie können das Lesen starten, ohne zu warten</b>: Während des Lesens gegebene Antworten werden am Ende übernommen.</li>
+<li>Ohne Antwort wird der Vorschlag verwendet, und die Seite erhält den Zustand <b>Notenzeilen prüfen</b>.</li>
+<li>Eine Antwort gilt für <b>diese Partitur</b>. Kreuzen Sie <b>Für meine anderen Partituren merken</b> an, um sie ins Wörterbuch aufzunehmen. <b>Ändern</b> ändert sie jederzeit, auch nach dem Lesen: Die schon gelesenen Notenzeilen folgen, und <kbd>Strg</kbd>+<kbd>Z</kbd> macht es rückgängig.</li>
+<li><b>Oper</b>: Die Namen der Figuren werden über die ganze Partitur zusammengeführt („Per.“, „G.-B.“): Jede Figur behält von Seite zu Seite dieselbe Stimme. Ein Chor („S.“, „T.“, „B.“) geht an seine Soprane, Tenöre und Bässe.</li>
+</ul>
+
 <h3>Eine Zuordnung korrigieren</h3>
 <ul>
-<li>Rechtsklick auf den Namen einer Notenzeile ▸ <b>Neu zuordnen</b>: Wählen Sie das richtige Instrument. PartiScan merkt sich den vor
-dieser Notenzeile gelesenen Namen für die folgenden Seiten (zum Beispiel „Vons“ → Violine).</li>
-<li>Eine übersehene Notenzeile lässt sich hinzufügen (<span class="menu">Erkennung ▸ Nicht erkannte Notenzeile hinzufügen</span>; das Werkzeug bleibt aktiv, um mehrere zu zeichnen, Esc zum Beenden); eine fälschlich erkannte entfernen Sie per Rechtsklick.</li>
-<li>Der Bereich <b>Zu prüfen</b> listet die zu bestätigenden Punkte auf (unsicheres Instrument, zweifelhafte Notenzeile);
+<li><b>Falsches Instrument</b>: Haken Sie im rechten Bereich die im System vorhandenen Instrumente an, die fehlenden ab, und stellen Sie die Zahl der Notenzeilen ein; ziehen Sie ein Instrument, um es zu verschieben. Rechtsklick auf ein Instrument ▸ <b>Durch ein fehlendes Instrument ersetzen</b> setzt ein anderes Instrument der Partitur an seine Stelle; <b>Instrument bearbeiten…</b> ändert Namen oder Stimmung. PartiScan merkt sich den vor der Notenzeile gelesenen Namen für die folgenden Seiten (zum Beispiel „Vons“ → Violine).</li>
+<li>Im Modus <b>Korrekturen</b>, Rechtsklick auf den Namen einer Notenzeile: Das Menü bietet die Instrumente an, die in diesem System fehlen und in der Partitur direkt vor oder nach dem eigenen stehen (das aktuelle Instrument ist angehakt). Ein Klick ordnet die Notenzeile neu zu. Die folgenden Systeme mit gleich vielen Notenzeilen und demselben Instrument an derselben Stelle ziehen mit; <kbd>Strg</kbd>+<kbd>Z</kbd> macht alles rückgängig. Sind mehrere Notenzeilen verschoben, beginnen Sie mit der neben dem fehlenden Instrument.</li>
+<li>Eine übersehene Notenzeile lässt sich hinzufügen (<span class="menu">Erkennung ▸ Notenzeile hinzufügen</span>; das Werkzeug bleibt aktiv, um mehrere zu zeichnen, Esc zum Beenden); eine fälschlich erkannte legen Sie per Rechtsklick ▸ <b>Notenzeile ignorieren</b> beiseite.</li>
+<li>Oben im rechten Bereich nennt <b>Notenzeilen prüfen</b> die zweifelhaften Punkte des Systems (überzählige Notenzeile, kein lesbarer Name, unsicheres Instrument…);
 <kbd>F8</kbd> und <kbd>Umschalt</kbd>+<kbd>F8</kbd> springen von einem zum nächsten.</li>
-<li>Wenn eine Seite stimmt, markieren Sie sie als <b>geprüft</b>: Das violette Auge verschwindet.</li>
+<li>Eine Änderung wird sofort übernommen, sobald jede Notenzeile des Systems ein Instrument hat. Unter der Liste kopiert <b>Auch auf:</b> sie mit einem Klick auf die ähnlichen Systeme der Seite, auf die folgenden oder auf die ganze Partitur. Hat ein System nicht gleich viele Notenzeilen, erhalten nur die mit demselben Namen, ausgeschrieben oder abgekürzt, das Instrument.</li>
+<li>Wenn ein zu prüfendes System stimmt, klicken Sie auf <b>Bestätigen und weiter</b> (blaue Schaltfläche): das nächste zu prüfende System wird angezeigt, auf der Seite, dann auf den folgenden.</li>
 </ul>
+
+<h3>Die Instrumente der Partitur verwalten</h3>
+<p>Die Registerkarte <b>Übersicht</b> zeigt alle Instrumente der Partitur, eines pro Zeile, und wird direkt im Raster bearbeitet:</p>
+<ul>
+<li><b>Bearbeiten</b>: Stift oder Doppelklick auf den Namen (Name, Stimmung, Bezeichnung). <b>Instrument hinzufügen</b>: Schaltfläche unter der Liste; danach die Systeme ankreuzen, in denen es spielt.</li>
+<li><b>Reihenfolge</b>: Namen ziehen. Sie folgt der der Seiten: Ein Instrument kann nicht an einem anderen vorbei, das mit ihm gedruckt ist.</li>
+<li><b>Zusammenführen</b> eines doppelt angelegten Instruments: Schaltfläche … oder Rechtsklick auf den Namen ▸ <b>Mit dem vorigen</b> oder <b>nächsten Instrument zusammenführen</b>. Die Option erscheint bei gleichem Instrument und ist ausgegraut, wenn beide auf einer Seite zusammen spielen. Stehen sie in der Liste weit auseinander, ziehen Sie sie zuerst zusammen. Wählen Sie dann, welches bleibt.</li>
+<li><b>Rolle</b>: Hat das Instrument eine Rollenbezeichnung (Figur, Solist), steht sie vorn, gefolgt vom Instrument: „Der Herzog (Tenor)“. Sie wird mit dem Stift eingestellt.</li>
+<li><b>Stimmungen</b>: Wechselt ein Horn oder eine Trompete die Stimmung, zeigt das Feld die Anfangsstimmung und dann jede neue (weißer Strich links).</li>
+<li>Ein irrtümlich angelegtes Instrument <b>löschen</b>: Schaltfläche ✕ neben seinem Namen, im rechten Bereich. Seine Takte werden wahlweise mit einem anderen Instrument zusammengeführt oder gelöscht.</li>
+</ul>
+
+<h3>Zwei Instrumente auf einer Notenzeile</h3>
+<p>Violoncello und Kontrabass zum Beispiel teilen sich manchmal eine Notenzeile („Vcl. K.B.“), über eine oder mehrere Systeme. PartiScan erkennt das nicht von selbst: <b>Gruppieren</b> Sie die beiden Instrumente in diesen Systemen.</p>
+<ul>
+<li><b>Seite</b>: Ziehen Sie rechts im Bedienfeld ein Instrument auf die Mitte eines anderen. Ein Rahmen fasst beide auf derselben Notenzeile zusammen. Zum Aufheben ziehen Sie das Instrument aus dem Rahmen oder klicken Sie auf <b>Gruppierung aufheben</b>. Zwischen zwei Instrumenten abgelegt, wird es nur verschoben.</li>
+<li><b>Übersicht</b>: <kbd>Strg</kbd>+Klick auf zwei Felder untereinander, dann Rechtsklick ▸ <b>Auf einem Notensystem gruppieren</b>. Der Block reicht dann über beide Zeilen. <b>Überall gruppieren, wo das Notensystem … heißt</b> macht dasselbe in allen Systemen, in denen derselbe Name gedruckt ist.</li>
+<li><b>Noten</b>: Standardmäßig spielt jedes Instrument alle Noten. <b>Oben / unten</b> gibt dem ersten die obere und dem letzten die untere Stimme; eine einzelne Note spielen beide.</li>
+<li><b>Korrekturen</b>: Die Notenzeile trägt beide Namen und wird nur einmal korrigiert.</li>
+<li><b>Export und Wiedergabe</b>: Die gruppierten Takte werden in der Stimme jedes Instruments geschrieben und gespielt.</li>
+</ul>
+<p>Die Gruppierung gilt für das ganze System und bleibt erhalten, wenn die Seite neu gelesen wird. <kbd>Strg</kbd>+<kbd>Z</kbd> macht sie rückgängig.</p>
 
 <h3>Systeme korrigieren</h3>
 <p>Wenn ein System ausgelassen, fälschlich erkannt oder unvollständig ist, korrigieren Sie es direkt auf der Seite, im
@@ -359,11 +432,10 @@ Leiste bleiben grau, solange sie nicht nutzbar sind (keine Notenzeile oder kein 
 <li><b>Notenzeilen wählen</b>: auf eine Notenzeile klicken, <kbd>Strg</kbd>+Klick, um weitere hinzuzufügen, oder ein Rechteck im linken Rand ziehen.</li>
 <li><b>System anlegen</b> (<kbd>D</kbd>): seine Höhe auf der Seite von oben nach unten ziehen (für ein ausgelassenes System oder um ein System zu teilen). Ohne erkannte Notenzeile darin sucht PartiScan sie, sonst fragt es, wie viele anzulegen sind.</li>
 <li><b>Dem System zuordnen</b> (<kbd>A</kbd>): Die gewählten Notenzeilen kommen zum aktiven System (so werden auch zwei Systeme zusammengeführt). Die Notenzeilen dazwischen kommen mit.</li>
-<li><b>Diese Notenzeile im System ignorieren</b> (<kbd>I</kbd>): für eine fälschlich erkannte Notenzeile. Sie wird auch aus der Instrumentenleiste entfernt: Ihr Instrument verliert sie, und kein Instrument kann ihr zugeordnet werden. Auf einer ignorierten Notenzeile: wieder erkennen. <b>System löschen</b> (<kbd>Entf</kbd>) ignoriert seine Notenzeilen.</li>
+<li><b>Notenzeile ignorieren</b> (<kbd>I</kbd>): für eine fälschlich erkannte Notenzeile. Sie wird auch aus der Instrumentenleiste entfernt: Ihr Instrument verliert sie, und kein Instrument kann ihr zugeordnet werden. Auf einer ignorierten Notenzeile: wieder erkennen. <b>System löschen</b> (<kbd>Entf</kbd>) ignoriert seine Notenzeilen.</li>
 </ul>
-<p>Diese Aktionen stehen in der Leiste links der Seite, im Kontextmenü und im Menü <span class="menu">Erkennung ▸ Systeme der Seite</span>. Jede wird mit <kbd>Strg</kbd>+<kbd>Z</kbd>
-rückgängig gemacht. Auf einer bereits erkannten Seite erscheint ein geändertes System orange: <b>Geänderte Systeme neu
-erkennen</b> (letzte Schaltfläche der Leiste) erkennt die Seite neu; nur die geänderten Systeme werden ersetzt, die
+<p>Diese Aktionen stehen in der Leiste links der Seite, im Kontextmenü und im Menü <span class="menu">Erkennung</span>. Jede wird mit <kbd>Strg</kbd>+<kbd>Z</kbd>
+rückgängig gemacht. Auf einer bereits erkannten Seite erscheint ein geändertes System orange: <b>Geänderte Systeme neu lesen</b> (letzte Schaltfläche der Leiste) erkennt die Seite neu; nur die geänderten Systeme werden ersetzt, die
 anderen behalten ihre Korrekturen.</p>
 <p>Ein geändertes System trägt außerdem die Schaltfläche <b>↻</b> auf seinem Reiter. Vor dem Lesen analysiert sie die
 Notenzeilen und Instrumentennamen der Seite neu (ohne die Noten zu lesen): Die rechte Leiste zeigt dann dieses System mit
@@ -371,17 +443,29 @@ den für seine Notenzeilen vorgeschlagenen Instrumenten. Auf einer bereits erkan
 Systeme neu, wie die Schaltfläche der Leiste.</p>
 
 <h2>Das Lesen starten</h2>
-<p>Die Schaltfläche <b>Lesen</b> in der Modusleiste liest die ausgewählten Seiten; ihr Pfeil bietet weitere Möglichkeiten (ab der ausgewählten Seite lesen,
-alle Seiten neu lesen, alles von vorn neu lesen, einschließlich Systeme und Instrumente).
-<span class="menu">Erkennung ▸ Ungelesene Seiten lesen</span> (<kbd>Strg</kbd>+<kbd>R</kbd>) liest alles, was noch nicht gelesen wurde. Bei einem Dokument mit
-mehreren Seiten fragt PartiScan zuerst, welche verarbeitet werden sollen. Das Lesen läuft <b>im Hintergrund</b>: Der Fortschritt erscheint
-auf den Miniaturen, und Sie können die gelesenen Seiten schon korrigieren. <b>Anhalten</b> unterbricht es.</p>
+<p>Die blaue Schaltfläche <b>5 Seiten lesen</b> liest die ungelesenen Seiten (auch <kbd>Strg</kbd>+<kbd>R</kbd>) oder die im Bereich Partitur ausgewählten. Sind einige noch nicht bereit, nennt eine Meldung sie: alle lesen oder nur die bereiten Seiten. Neben der Seitenzahl liest <b>Seite 3 neu lesen ▾</b> die angezeigte Seite oder die ausgewählten Seiten neu; der Pfeil öffnet die übrigen Befehle zum Lesen und Prüfen, dieselben wie im Menü <span class="menu">Erkennung</span> und beim Rechtsklick auf eine Miniatur. <b>Ganze Partitur neu lesen…</b> fragt, ob Notenzeilen und Instrumente behalten werden oder alles von vorn beginnt. Das Lesen läuft <b>im Hintergrund</b>: Fortschritt und <b>Anhalten</b> stehen im Bereich Partitur, und die gelesenen Seiten können Sie schon korrigieren.</p>
+<p><b>Während des Lesens</b> sind nur die Seiten gesperrt, die gerade gelesen oder geprüft werden. Im Modus Erkennung können Sie die Notenzeilen der bereits geprüften Seiten neu zuordnen und die Notenzeilen und Systeme der wartenden Seiten korrigieren: Ihr Lesen berücksichtigt dies. Das Umbenennen, Zusammenführen, Verschieben oder Löschen eines Instruments wird vorgemerkt und nach dem Lesen ausgeführt. Im Modus Korrekturen steht der Rechtsklick auf den Namen eines Instruments nach dem Lesen wieder zur Verfügung.</p>
 <p>Am Ende fasst eine Benachrichtigung das Lesen zusammen: von HOMR neu gelesene Takte, automatisch korrigierte Takte, zu prüfende Systeme.</p>
 <div class="callout note"><b class="t">Taktart und Auftakt</b>Wurde die Taktart des ersten Takts nicht gelesen, fragt PartiScan
 danach; ist der erste Takt unvollständig, fragt es, ob es sich um einen Auftakt handelt (mit 0 nummeriert).
-<span class="menu">Notation ▸ Anfangstaktart und Auftakt…</span> kommt jederzeit darauf zurück.</div>
-<div class="callout warn"><b class="t">Eine Seite neu lesen</b>Rechtsklick auf eine Miniatur ▸ <b>Neu lesen</b> ersetzt das Leseergebnis der Seite,
-Korrekturen eingeschlossen. Verwenden Sie es, nachdem Sie das Bild retuschiert oder die Zuordnung der Notenzeilen geändert haben.</div>
+<span class="menu">Notation ▸ Schlüssel, Tonart, Taktart ▸ Anfangstaktart und Auftakt…</span> kommt jederzeit darauf zurück.</div>
+<div class="callout warn"><b class="t">Eine Seite neu lesen</b>Rechtsklick auf eine Miniatur ▸ <b>Neu lesen</b> (im Modus Erkennung oder Korrekturen, für
+eine oder mehrere ausgewählte Seiten) ersetzt das Leseergebnis, Korrekturen eingeschlossen. Im Modus Korrekturen bleiben Sie dabei in diesem Modus. Verwenden Sie es, nachdem Sie das Bild retuschiert oder die Zuordnung der Notenzeilen geändert haben.</div>
+<h3>Die weiteren Lesebefehle</h3>
+<ul>
+<li><b>Ab Seite 5 lesen</b>: diese Seite und alle folgenden; was davor steht, bleibt unverändert.</li>
+<li><b>Seite geprüft</b> und <b>Alle Seiten geprüft</b>: Notenzeilen und Instrumente stimmen, ohne jedes System einzeln durchzugehen.</li>
+<li><b>Notenzeilen erkennen (ohne Noten zu lesen)</b>: sucht die Notenzeilen der ausgewählten Seiten erneut, zum Beispiel nach einer Bildbearbeitung.</li>
+<li><b>Konsistenzregeln anwenden</b>: wendet die <a href="#regles">musikalischen Regeln</a> auf eine bereits gelesene Partitur an, zum Beispiel aus einer früheren Version.</li>
+</ul>
+<p>Beim Anhalten geht nichts verloren: Eine bereits gelesene Seite behält ihre Lesung und ihre Korrekturen.</p>
+
+<h2 id="r-parties">Partitur und Einzelstimmen</h2>
+<p>Zwei Projektarten nutzen die Einzelstimmen (beta):</p>
+<ul>
+<li><b>Aus Stimmen rekonstruierte Partitur</b>: PartiScan findet die Seite, auf der jede Stimme beginnt, liest ihren Namen und fügt die Stimmen Takt für Takt zu einer Partitur zusammen. Prüfen Sie zuerst die Liste der Stimmen. Ein falscher Stimmenanfang wird per Rechtsklick auf die Seite ▸ <span class="menu">Stimmen hintereinander</span> korrigiert. Im Modus Korrekturen zeigt ein Klick auf einen Takt die Seite der betreffenden Stimme.</li>
+<li><b>Mit Stimmen verbesserte Partitur</b>: Die Stimmen werden ebenfalls gelesen und dann mit der Partitur verglichen. Sie korrigieren Takte, Vorzeichen und Noten; die Schaltfläche <b>Details</b> der Benachrichtigung zeigt die Liste. Stimmen später hinzufügen: Modus Quelle ▸ <b>Hinzufügen</b>, dann <b>Als Einzelstimmen hinzufügen</b>. <span class="menu">Erkennung ▸ Partitur mit den Einzelstimmen korrigieren</span> wiederholt den Vergleich; er kann von Hand korrigierte Takte ändern, <kbd>Strg</kbd>+<kbd>Z</kbd> macht ihn rückgängig.</li>
+</ul>
 <div class="pager"></div>
 </section>
 
@@ -391,26 +475,31 @@ Korrekturen eingeschlossen. Verwenden Sie es, nachdem Sie das Bild retuschiert o
 <h1>3. Korrekturen: Korrekturlesen und Korrigieren</h1>
 <p class="lead">Das Original und die gelesene Partitur, nebeneinander oder übereinander. Ein Klick auf eine Note wählt sie
 in beiden Ansichten aus.</p>
-<figure><img src="images/corrections.jpg" alt="Modus Korrekturen"><figcaption>Links das Original, rechts die gelesene Partitur. Zweifelhafte Takte sind rot, mit dem überzähligen oder fehlenden Wert.</figcaption></figure>
+<figure><img src="images/corrections.jpg" alt="Modus Korrekturen"><figcaption>Oben das Original, unten die gelesene Partitur. Zweifelhafte Takte sind rot, mit dem überzähligen oder fehlenden Wert.</figcaption></figure>
 <div class="toc-local"><b>In diesem Kapitel</b>
-<a href="#c-erreurs">Zu prüfende Takte</a><a href="#c-selection">Auswählen</a><a href="#c-saisie">Einfügemodus</a>
+<a href="#c-erreurs">Zu korrigierende Takte</a><a href="#c-selection">Auswählen</a><a href="#c-saisie">Einfügemodus</a>
 <a href="#c-notes">Noten bearbeiten</a><a href="#c-objets">Weitere Objekte</a><a href="#c-paroles">Liedtext</a>
-<a href="#c-mesures">Takte und Taktstriche</a><a href="#c-ecoute">Wiedergabe</a></div>
+<a href="#c-mesures">Takte und Taktstriche</a><a href="#c-portees">Verschobene Notenzeilen</a><a href="#c-ecoute">Wiedergabe</a></div>
 
-<h2 id="c-erreurs">Zu prüfende Takte</h2>
+<h2 id="c-erreurs">Zu korrigierende Takte</h2>
 <p>PartiScan prüft jeden Takt und meldet die problematischen: falscher Rhythmus, fehlende Taktart, Noten außerhalb des
-Tonumfangs, unterschiedliche Vorzeichen zwischen Stimmen, Akkorde auf einem einstimmigen Instrument, Tonartvorzeichnung am Zeilenanfang…
-Der Zähler in der Leiste zeigt die Zahl der zu prüfenden Takte und den Anteil richtiger Takte.</p>
+Tonumfangs, unterschiedliche Vorzeichen zwischen Stimmen, wiederholte Vorzeichen im selben Takt, gleichzeitige Noten auf einstimmigem Instrument, Problem mit der Taktausrichtung, Tonartvorzeichnung am Zeilenanfang…
+Der Bereich Partitur zeigt die Zahl der zu korrigierenden Takte und den Anteil der Takte ohne Befund. Pausentakte werden dabei nicht mitgezählt.</p>
 <ul>
-<li><kbd>F8</kbd> / <kbd>Umschalt</kbd>+<kbd>F8</kbd>: nächster / vorheriger Takt. Ein Klick auf den Zähler öffnet die Liste mit einem Filter nach Art.</li>
+<li><kbd>F8</kbd> / <kbd>Umschalt</kbd>+<kbd>F8</kbd>: nächster / vorheriger Fehler, Seite für Seite, wie die Schaltflächen des Bereichs. Das Register <b>Fehler</b> des Bereichs (<kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>E</kbd>) nennt sie alle, mit einem Filter nach Art.</li>
+<li>Liste der Stimmen (in der Leiste): Wählen Sie eine Stimme, oder <kbd>W</kbd> auf einer Note, für ihre <b>Übersicht</b>: alle ihre Takte, von Anfang bis Ende, mit Zeilenumbrüchen nach der Breite des Bildschirms. Ein Klick auf ein Element zeigt die Originalseite, auf der es steht; die Wahl einer Seite führt zu ihrem ersten Takt. Diese Ansicht hat ihren eigenen Zoom. <b>Partitur</b> (oder <kbd>W</kbd>) kehrt zur ganzen Partitur zurück.</li>
+<li>Schaltfläche <b>Ansicht</b> (ein Auge, in der Leiste): Wählen Sie die angezeigten Fehlerarten. Eine abgewählte Art verschwindet aus der Partitur, der Liste, <kbd>F8</kbd> und den Zählern; die Schaltfläche nennt die Zahl der ausgeblendeten Arten. Dort lassen sich auch die Markierungen, die Erkennung auf dem Original und das restaurierte Bild ein- und ausblenden.</li>
 <li>In der Partitur hat ein falscher Takt einen roten Hintergrund; der <b>überzählige oder fehlende Wert</b> steht darüber
 (zum Beispiel „−♩“: Es fehlt eine Viertelnote).</li>
-<li>Ein korrigierter Takt bleibt abgehakt in der Liste.</li>
-<li>Die gemeldeten Fehlerarten wählen Sie in <span class="menu">Einstellungen ▸ Zu prüfende Takte</span>.</li>
+<li>Ein korrigierter oder als korrekt erklärter Takt verlässt die Fehlerliste.</li>
+<li>Ein zu Unrecht gemeldeter Takt (gewollter tiefer Ton, richtiges Vorzeichen…): Schaltfläche <b>✓</b>, die unter dem Takt erscheint, wenn die Maus darüber steht (oder wenn er gewählt ist), oder Rechtsklick ▸ <b>Takt korrekt ✓</b>. Er wird nicht mehr gemeldet, bis er geändert oder neu gelesen wird; Rechtsklick auf den Takt ▸ <b>Diesen Takt erneut prüfen</b> macht das rückgängig. Eine falsche Zahl von Schlägen lässt sich so nicht annehmen: siehe Taktart „X“.</li>
+<li><b>Problem mit der Taktausrichtung</b>: Eine Stimme hat mehr oder weniger Takte als die anderen (Taktstrich oder mehrtaktige Pause falsch gelesen). Alles Folgende ist verschoben: siehe <a href="#c-portees">Verschobene Notenzeilen</a>.</li>
+<li><b>Unterschiedliche Vorzeichen zwischen Stimmen</b>: Eine blaue Linie verbindet die betroffenen Noten von einer Notenzeile zur anderen. Um sie alle zu behalten, mit der Maus auf einen der Takte zeigen und auf das <b>✓</b> unter der Note klicken: Linie und Fehler verschwinden in allen diesen Stimmen, bis eine dieser Noten geändert wird.</li>
+<li><b>Anordnung der beiden Ansichten</b>: Unten im Fenster stellen zwei Schaltflächen das Original über oder links neben die gelesene Partitur. <kbd>Strg</kbd>+<kbd>F11</kbd> zeigt nur die Partitur und die Paletten.</li>
 </ul>
-<div class="callout tip"><b class="t">Wo anfangen?</b>Die zu prüfenden Takte enthalten den Großteil der Lesefehler.
+<div class="callout tip"><b class="t">Wo anfangen?</b>Die zu korrigierenden Takte enthalten den Großteil der Lesefehler.
 Bearbeiten Sie sie zuerst mit <kbd>F8</kbd> und gehen Sie dann die Partitur nach Gehör durch (<kbd>Leertaste</kbd>).</div>
-<p><b>Zurücksetzen</b> verwirft die Korrekturen der ausgewählten Seiten und kehrt zum ursprünglichen Leseergebnis zurück (rückgängig machen mit <kbd>Strg</kbd>+<kbd>Z</kbd>).</p>
+<p><b>Zum ursprünglichen Leseergebnis zurück</b>: Rechtsklick auf eine Miniatur ▸ <b>Seite 3 zurücksetzen…</b> verwirft die Korrekturen der Seite oder der ausgewählten Seiten (rückgängig machen mit <kbd>Strg</kbd>+<kbd>Z</kbd>).</p>
 
 <h2 id="c-selection">Auswählen</h2>
 <table>
@@ -418,17 +507,19 @@ Bearbeiten Sie sie zuerst mit <kbd>F8</kbd> und gehen Sie dann die Partitur nach
 <tr><td>Klick</td><td>Eine Note oder Pause (ein Klick direkt neben einen Notenkopf wählt ihn ebenfalls aus).</td></tr>
 <tr><td><kbd>Strg</kbd>+Klick</td><td>Ein Element zur Auswahl hinzufügen oder daraus entfernen.</td></tr>
 <tr><td><kbd>Umschalt</kbd>+Klick, <kbd>Umschalt</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>Auswahl in derselben Stimme erweitern. In einer anderen Notenzeile: der Taktbereich zwischen beiden.</td></tr>
-<tr><td>Doppelklick</td><td>Der Takt. <kbd>Umschalt</kbd>+<kbd>←</kbd> <kbd>→</kbd> fügt die benachbarten Takte hinzu.</td></tr>
+<tr><td>Doppelklick neben die Noten</td><td>Der Takt. <kbd>Umschalt</kbd>+<kbd>←</kbd> <kbd>→</kbd> fügt die benachbarten Takte hinzu.</td></tr>
+<tr><td>Doppelklick oder <kbd>Eingabe</kbd> auf einer Note oder Pause</td><td>Der Einfügemodus, ab dieser Note.</td></tr>
 <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Vorheriges / nächstes Element.</td></tr>
 <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>Nächste / vorherige Note im Akkord.</td></tr>
 <tr><td><kbd>Umschalt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Notenzeile darüber / darunter.</td></tr>
 <tr><td>Rechtsklick</td><td>Alle Befehle für das Element.</td></tr>
 </table>
 <p>Schlüssel, Tonartvorzeichnungen, Taktarten, Texte, Dynamik, Bögen, N-tolen (Ziffer oder Klammer), Taktstriche, Fermaten,
-Triller, Atemzeichen und Instrumentennamen lassen sich ebenfalls per Klick auswählen. Doppelklick oder <kbd>Eingabe</kbd> zum Bearbeiten,
+Triller, Atemzeichen, Voltenklammern und Instrumentennamen lassen sich ebenfalls per Klick auswählen. Doppelklick oder <kbd>Eingabe</kbd> zum Bearbeiten,
 <kbd>Entf</kbd> zum Löschen.</p>
 <p><b>Filter</b> (<span class="menu">Bearbeiten ▸ Auswahlfilter…</span> oder Rechtsklick auf eine Auswahl): nur Noten oder nur
 Pausen behalten, Dynamik, Texte, Bögen, N-tolen oder Artikulationen aus der Auswahl entfernen, alle Dynamikzeichen ersetzen.</p>
+<p><b>In ein anderes Instrument kopieren</b>: <span class="menu">Noten ▸ Zu einem anderen Instrument</span> dupliziert die Auswahl auf das nächste (<kbd>Strg</kbd>+<kbd>D</kbd>) oder das vorige Instrument (<kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>D</kbd>) oder verschiebt sie dorthin. <span class="menu">Bearbeiten ▸ Transponieren…</span> transponiert die Auswahl.</p>
 
 <h2 id="c-saisie">Einfügemodus</h2>
 <p>Taste <kbd>N</kbd> (je nach Tastenkürzel-Vorlage) oder die Stift-Schaltfläche.</p>
@@ -438,6 +529,8 @@ Pausen behalten, Dynamik, Texte, Bögen, N-tolen oder Artikulationen aus der Aus
 <li><kbd>A</kbd> bis <kbd>G</kbd> fügt die Note nach dem Cursor ein; <kbd>Umschalt</kbd>+Buchstabe fügt sie dem Akkord hinzu; <kbd>Rücktaste</kbd> löscht.</li>
 <li><kbd>0</kbd>: Eingabe von Pausen.</li>
 <li><kbd>:</kbd>: durchgestrichene Vorschläge (die Schaltfläche daneben: Appoggiaturen). Sie zählen nicht zur Taktlänge.</li>
+<li>Stimme 2: <kbd>Alt</kbd>+<kbd>Umschalt</kbd>+<kbd>V</kbd> (MuseScore) oder <kbd>Umschalt</kbd>+<kbd>V</kbd> (Dorico, Sibelius) gibt unter der ausgewählten Note ein; dieselbe Taste kehrt zu Stimme 1 zurück.</li>
+<li><kbd>→</kbd> bewegt den Cursor um den Wert des <b>Rhythmusrasters</b>, das unten im Fenster gewählt wird.</li>
 <li><kbd>Esc</kbd>: Einfügemodus verlassen.</li>
 </ul>
 <div class="callout note"><b class="t">Nichts ausgewählt?</b>Ein Klick auf eine Dauer schaltet direkt in den Einfügemodus. Für ein
@@ -447,13 +540,14 @@ anderes Objekt (Schlüssel, Dynamik, Text…) wählen Sie es und klicken dann au
 <table>
 <tr><th>Aktion</th><th>Tastatur</th></tr>
 <tr><td>Eine Stufe höher / tiefer</td><td><kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
-<tr><td>Eine Oktave höher / tiefer</td><td><kbd>Strg</kbd>+<kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
+<tr><td>Eine Oktave höher / tiefer</td><td><kbd>Strg</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
 <tr><td>Einen Halbton höher / tiefer</td><td><kbd>Alt</kbd>+<kbd>Umschalt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td></tr>
+<tr><td>Vor / zurück (Wert des rhythmischen Rasters)</td><td><kbd>Alt</kbd>+<kbd>←</kbd> <kbd>→</kbd></td></tr>
 <tr><td>Dauer</td><td>Ziffernblock: <kbd>7</kbd> Ganze … <kbd>2</kbd> Zweiunddreißigstel</td></tr>
 <tr><td>Punkt</td><td><kbd>.</kbd></td></tr>
 <tr><td>Note ↔ Pause</td><td><kbd>0</kbd></td></tr>
 <tr><td>Intervall darüber / darunter hinzufügen</td><td><kbd>2</kbd> … <kbd>8</kbd> / <kbd>Umschalt</kbd>+<kbd>2</kbd> … <kbd>8</kbd> (obere Reihe)</td></tr>
-<tr><td>N-tole</td><td><kbd>Strg</kbd>+<kbd>3</kbd> (Triole), <kbd>Strg</kbd>+<kbd>2</kbd>, <kbd>Strg</kbd>+<kbd>5</kbd>…</td></tr>
+<tr><td>N-tole</td><td><kbd>Strg</kbd>+<kbd>3</kbd> (Triole), <kbd>Strg</kbd>+<kbd>2</kbd>, <kbd>Strg</kbd>+<kbd>5</kbd>…<br>Die N-tole zählt den Wert der gewählten Note: bei einer Achtelnote drei Achtelnoten in der Zeit von zwei. Mit <b>Benutzerdefinierte N-tole…</b> (Schaltfläche N-tole) wählen Sie Grundnote und Verhältnis.</td></tr>
 <tr><td>Haltebogen / Bindebogen</td><td><kbd>+</kbd> / <kbd>S</kbd></td></tr>
 <tr><td>Note oder Akkord wiederholen</td><td><kbd>R</kbd></td></tr>
 <tr><td>Stimme wechseln</td><td><kbd>Strg</kbd>+<kbd>Alt</kbd>+<kbd>1</kbd> … <kbd>4</kbd></td></tr>
@@ -461,6 +555,7 @@ anderes Objekt (Schlüssel, Dynamik, Text…) wählen Sie es und klicken dann au
 <tr><td>Kopieren / einfügen</td><td><kbd>Strg</kbd>+<kbd>C</kbd> / <kbd>Strg</kbd>+<kbd>V</kbd></td></tr>
 <tr><td>An die angeklickte Stelle kopieren</td><td><kbd>Alt</kbd>+Klick (die Tonhöhe folgt dem Klick)</td></tr>
 </table>
+<p>Diese Befehle für Tonhöhe und Position wirken auf die ganze Auswahl: Noten, Akkorde, eine Passage auf mehreren Notenzeilen oder ganze Takte.</p>
 <p>Die linke Leiste enthält diese Befehle: Dauern, Punkt, Pause, Vorzeichen, N-tolen, Bögen, Vorschläge,
 Notenkopfform, Glissando, Liedtext, Artikulationen, Intervalle, Stimmen. Jede Schaltfläche zeigt ihr Tastenkürzel;
 Rechtsklick auf eine Schaltfläche, um es zu ändern.</p>
@@ -473,10 +568,13 @@ Fermate, Taktstriche und Wiederholungen, Volten, Texte, Takte. Eine Palette läs
 <li>Ein ausgewählter Bogen oder eine Gabel zeigt zwei <b>Griffe</b> zum Ziehen;
 <kbd>Alt</kbd>+<kbd>Umschalt</kbd>+<kbd>←</kbd> <kbd>→</kbd> verlängert oder verkürzt um eine Note.</li>
 <li>Schlüssel, Tonartvorzeichnung, Taktart: Doppelklick zum Bearbeiten; <kbd>Entf</kbd> entfernt einen Wechsel mitten im Stück.</li>
-<li><b>Stimmungswechsel des Instruments</b> (Naturhörner und -trompeten: „in E“, dann „in F“): Vorzeichnungs-Palette ▸ <b>Stimmungswechsel des Instruments…</b> auf dem Takt, an dem er stattfindet. Die Stimmungen werden im Fenster <b>Instrument</b> gewählt (Rechtsklick auf seinen Namen): alle Stimmungen des Instruments erscheinen als Schaltflächen (Horn in B hoch, A, As, G, F, E… bis B tief; Trompete in F… in G; Klarinette in B, A, C…); ein Klick fügt eine Stimmung hinzu oder entfernt sie, und die <b>Anfangsstimmung</b> wird in der Liste der behaltenen Stimmungen gewählt, die auch angibt, wie jede klingt. „Andere Stimmung…“ fügt eine seltene Stimmung hinzu. Die notierte Vorzeichnung folgt der Stimmung (gleiche klingende Tonart), die Angabe steht über dem Notensystem und der MusicXML-Export schreibt die neue Transposition. Für ein ohne Vorzeichnung notiertes Instrument (Blechbläser) wählen Sie <b>Immer ohne Vorzeichnung</b>: die Einstellung gilt für das ganze Instrument, in jeder Stimmung; die Tonart wird weiter berücksichtigt und alle Vorzeichen stehen vor den Noten.</li>
+<li><b>Freie Taktart „X“</b> (Kadenz, Rezitativ): Palette der Taktarten ▸ <b>X</b>. Bis zur nächsten Taktart haben die Takte keine erwartete Länge mehr; nur noch Stimmen verschiedener Länge werden gemeldet. In der exportierten Datei erhält jeder Takt eine verborgene Taktart mit seiner wirklichen Länge.</li>
+<li><b>Stimmungswechsel des Instruments</b> (Naturhörner und -trompeten: „in E“, dann „in F“): Vorzeichnungs-Palette ▸ <b>Stimmungswechsel des Instruments…</b> auf dem Takt, an dem er stattfindet. Die Stimmungen werden im Fenster <b>Instrument</b> gewählt (Rechtsklick auf seinen Namen): alle Stimmungen des Instruments erscheinen als Schaltflächen (Horn in B hoch, A, As, G, F, E… bis B tief; Trompete in F… in G; Klarinette in B, A, C…); ein Klick fügt eine Stimmung hinzu oder entfernt sie, und die <b>Anfangsstimmung</b> wird in der Liste der behaltenen Stimmungen gewählt, die auch angibt, wie jede klingt. „Andere Stimmung…“ fügt eine seltene Stimmung hinzu. Die notierte Vorzeichnung folgt der Stimmung (gleiche klingende Tonart), die Angabe steht über dem Notensystem und der MusicXML-Export schreibt die neue Transposition. Ein Klick auf diese Angabe („in F“) wählt sie aus: <kbd>Entf</kbd> löscht den Wechsel, ein Doppelklick oder <kbd>Eingabe</kbd> bearbeitet ihn. Für ein ohne Vorzeichnung notiertes Instrument (Blechbläser) wählen Sie <b>Immer ohne Vorzeichnung</b>: die Einstellung gilt für das ganze Instrument, in jeder Stimmung; die Tonart wird weiter berücksichtigt und alle Vorzeichen stehen vor den Noten.</li>
 <li><b>Instrument nicht im Verzeichnis</b>: im Fenster Instrument <b>Anderes Instrument (benutzerdefiniert)</b> wählen, dann Familie, Stimmung und Oktave (ein Satz sagt, wie die Notation klingt). In Ihren Instrumenten behalten, wird es in den nächsten Projekten erkannt.</li>
 <li>Studierzeichen (umrahmter Buchstabe oder Zahl): In einer Partitur steht es nur über der obersten Notenzeile.</li>
 <li>Notenkopfform (Kreuz, Raute…) und Glissando: Rechtsklick auf die Note.</li>
+<li><b>Rollenbezeichnung</b> (Fenster Instrument): der Name eines Solisten oder einer Figur, vor der Notenzeile angezeigt und anstelle des Instrumentennamens exportiert. Dasselbe Fenster stellt den <b>Klang</b> des Instruments (Klangfarbe, Pizzicato, Dämpfer) für Wiedergabe und MIDI ein.</li>
+<li><b>Balken</b>: Zwei Schaltflächen der linken Leiste verbinden oder trennen die ausgewählten Noten. <kbd>V</kbd> tauscht die Stimmen 1 und 2.</li>
 </ul>
 
 <h2 id="c-paroles">Liedtext</h2>
@@ -491,13 +589,27 @@ der ausgewählten Note einen Taktstrich ein, <kbd>Strg</kbd>+<kbd>Umschalt</kbd>
 Hinzufügen und Entfernen für alle Notenzeilen, damit die Takte ausgerichtet bleiben.</li>
 <li>Ausgewählte Takte (Doppelklick): <kbd>Entf</kbd> entfernt sie aus allen Notenzeilen; Rechtsklick: kopieren, einfügen,
 transponieren, Taktart, leeren, Taktwiederholung.</li>
-<li><kbd>Strg</kbd>+<kbd>M</kbd>: mehrtaktige Pause.</li>
-<li>Das Menü <b>Notation</b> fasst Schlüssel, Tonartvorzeichnung, Taktart, Studierzeichen, Wiederholungen und Volten zusammen; der Rechtsklick auf einen Takt bietet das Einfügen und Löschen von Takten.</li>
+<li><kbd>Strg</kbd>+<kbd>M</kbd>: mehrtaktige Pause. Sie wird immer als breiter Balken mit der Taktzahl darüber gezeichnet.</li>
+<li>Klammer der 1. oder 2. Endung: Ein Klick wählt sie aus, <kbd>Entf</kbd> entfernt sie, ein Rechtsklick ändert ihre Nummer.</li>
+<li>Das Menü <b>Notation</b> fasst Schlüssel, Tonartvorzeichnung, Taktart, Takte, Studierzeichen, Wiederholungen und Volten zusammen. <span class="menu">Notation ▸ Text…</span> (oder die Schaltfläche T) öffnet eine Suche: den Anfang eines Tempos, einer Spieltechnik oder eines Textes eingeben, dann Eingabetaste; ein Text, der nicht in der Liste steht, wird unverändert geschrieben. Der Rechtsklick auf einen Takt bietet das Einfügen und Löschen von Takten.</li>
 </ul>
 
+<h2 id="c-portees">Verschobene oder zu trennende Notenzeilen</h2>
+<p>In einer Partitur kann eine Stimme einen Takt zu viel oder zu wenig haben und nicht mehr unter den anderen stehen. Das Menü <span class="menu">Bearbeiten ▸ Notenzeilen</span> rückt die Stimmen zurecht:</p>
+<ul>
+<li><b>Stimmen an den Systemen ausrichten</b>: Die Takte desselben Systems stehen wieder untereinander, in allen Stimmen, auch die beiden Notenzeilen eines Klaviers oder einer Harfe. Versuchen Sie dies zuerst.</li>
+<li><b>Stimmen an den ausgewählten Noten neu ausrichten…</b>: Wählen Sie in jeder Stimme eine Note (<kbd>Strg</kbd>+Klick) zum selben Zeitpunkt der Musik; sie kommen wieder in denselben Takt.</li>
+<li><b>Stimmen an den Studierzeichen ausrichten…</b>: Jeder Buchstabe oder jede Zahl fällt überall in denselben Takt.</li>
+<li><b>Takte verschieben…</b>: verschiebt nur den Inhalt der ausgewählten Stimmen vor oder zurück.</li>
+<li><b>2 Instrumente trennen…</b>: Die ausgewählte Notenzeile enthält zwei Instrumente; darunter kommt eine Notenzeile für das zweite hinzu.</li>
+</ul>
+<p><span class="menu">Notation ▸ Systemgruppen (Partitur)</span> setzt oder entfernt Klammern und Akkoladen. <span class="menu">Ansicht ▸ Layout</span> behält das ursprüngliche Layout bei, richtet die Takte am Original aus oder zeigt die Partitur in einer einzigen Zeile.</p>
+
 <h2 id="c-ecoute">Wiedergabe</h2>
-<p><kbd>Leertaste</kbd> startet oder stoppt die Wiedergabe ab der Auswahl (MIDI-Synthesizer von Windows). Beim Hören fallen
+<p><kbd>Leertaste</kbd> startet oder stoppt die Wiedergabe ab der Auswahl; <kbd>Umschalt</kbd>+<kbd>Leertaste</kbd> startet vom Anfang. Die Klänge kommen vom Synthesizer von PartiScan oder ersatzweise von dem des Systems. Beim Hören fallen
 ein vergessenes Vorzeichen oder eine falsche Oktave schnell auf.</p>
+<p>In der Leiste startet die runde Schaltfläche die Wiedergabe, die quadratische stoppt sie; daneben der Start vom Anfang, das Tempo und der Mixer. Die Tempo-Schaltfläche stellt die <b>Geschwindigkeit</b> ein (25 bis 200 %) oder ein <b>festes Tempo</b>, das die Angaben der Partitur ignoriert.</p>
+<p><b>Mixer</b>: ein Mischpult mit einem Kanalzug je Instrument, nach Familien gruppiert, oben links mit denselben Schaltflächen für Wiedergabe und Stopp. Der Schieberegler stellt die Lautstärke in Dezibel ein (0 dB ist die normale Einstellung), der Drehknopf platziert das Instrument links oder rechts, <b>M</b> schaltet es stumm und <b>S</b> isoliert es; M und S im Titel einer Familie gelten für alle ihre Instrumente. Ein Doppelklick stellt den normalen Wert wieder her, <kbd>Umschalt</kbd> beim Ziehen stellt fein ein, ein Klick auf den Namen spielt den Klang. Die Gesamtlautstärke bleibt rechts sichtbar.</p>
 <div class="pager"></div>
 </section>
 
@@ -509,22 +621,24 @@ ein vergessenes Vorzeichen oder eine falsche Oktave schnell auf.</p>
 <h2>Ziele</h2>
 <table>
 <tr><th>Ziel</th><th>Was geschieht</th></tr>
-<tr><td>MusicXML</td><td>Eine <code>.musicxml</code>-Datei, die Notensatzprogramme lesen können (MuseScore, Sibelius…) (<kbd>Strg</kbd>+<kbd>E</kbd>).</td></tr>
+<tr><td>MusicXML</td><td>Eine <code>.musicxml</code>-Datei oder eine komprimierte <code>.mxl</code>-Datei, die Notensatzprogramme lesen können (Dorico, MuseScore, Sibelius…) (<kbd>Strg</kbd>+<kbd>E</kbd>).</td></tr>
 <tr><td>MIDI</td><td>Eine <code>.mid</code>-Datei zum Anhören oder für einen Sequenzer.</td></tr>
-<tr><td>MuseScore, Sibelius…</td><td>Die Partitur wird in <code>Dokumente\PartiScan\&lt;Programm&gt;</code> gespeichert und direkt im gewählten Programm geöffnet.</td></tr>
+<tr><td>Dorico, MuseScore, Sibelius</td><td>Die Partitur wird in <code>Dokumente\PartiScan\&lt;Programm&gt;</code> gespeichert und direkt im gewählten Programm geöffnet.</td></tr>
 <tr><td>Für MuseScore kopieren</td><td>Die Partitur kommt im MuseScore-Format in die Zwischenablage: Wählen Sie in einer MuseScore-Partitur mit denselben Instrumenten den ersten Takt und drücken Sie <kbd>Strg</kbd>+<kbd>V</kbd>.</td></tr>
 </table>
-<p>Oben zeigt eine Karte den Titel, die Zahl der richtigen Takte und die noch zu prüfenden (ein Klick bringt Sie zu den Korrekturen zurück).</p>
+<p>Oben zeigt eine Karte den Titel, den Anteil der Takte ohne Befund und was noch offen ist, mit derselben Zählung wie der Bereich Partitur („6 Seiten zu korrigieren“); <b>Ansehen</b> führt zur ersten. Der Export bleibt immer möglich: <b>Trotzdem exportieren</b>.</p>
 <h2>Exportierte Stimmen</h2>
 <p>Bei einer Partitur: die ganze Partitur, eine Auswahl von Stimmen oder eine Datei pro Stimme.</p>
 <h2>Sätze</h2>
-<p>Ein Werk mit mehreren Sätzen kann als eine Datei pro Satz oder als eine einzige Datei mit dem Titel jedes Satzes exportiert werden. Am einfachsten legt man sie in der Partitur fest: den Taktstrich vor dem Satz auswählen, dann <span class="menu">Notation ▸ Taktstrich ▸ Satzwechsel hier…</span> (oder Rechtsklick auf den Taktstrich, oder Schaltfläche Taktstriche der rechten Werkzeugleiste) und den Titel angeben. Ein Doppelstrich wird gesetzt und der Titel über der Partitur angezeigt; anklicken und <kbd>Entf</kbd> drücken, um ihn zu entfernen (der Takt wird wieder normal). Sobald ein Satzwechsel gesetzt ist, folgt die Liste der Sätze im Exportmodus der Partitur: die Takte werden nur noch dort geändert, die Titel lassen sich weiterhin per Doppelklick ändern.</p>
+<p>Ein Werk mit mehreren Sätzen kann als eine Datei pro Satz oder als eine einzige Datei mit dem Titel jedes Satzes exportiert werden. Am einfachsten legt man sie in der Partitur fest: den Taktstrich vor dem Satz auswählen, dann <span class="menu">Notation ▸ Taktstriche und Wiederholungen ▸ Satzwechsel hier…</span> (oder Rechtsklick auf den Taktstrich, oder Schaltfläche Taktstriche der rechten Werkzeugleiste) und den Titel angeben. Ein Doppelstrich wird gesetzt und der Titel über der Partitur angezeigt; anklicken und <kbd>Entf</kbd> drücken, um ihn zu entfernen (der Takt wird wieder normal). Sobald ein Satzwechsel gesetzt ist, folgt die Liste der Sätze im Exportmodus der Partitur: die Takte werden nur noch dort geändert, die Titel lassen sich weiterhin per Doppelklick ändern.</p>
 <h2>Dateioptionen</h2>
 <ul>
 <li><b>Unvollständige Takte</b> mit Pausen auffüllen.</li>
 <li><b>Abschneiden, was</b> über das Taktende hinausgeht.</li>
 <li><b>Klavier, Harfe, Orgel…</b>: ein einziges Instrument mit mehreren Notenzeilen.</li>
 <li><b>Partitur: in einem System des Originals fehlende Notenzeilen ausblenden</b>, wie im Originalstich.</li>
+<li><b>Notenzeilen mit mehreren Instrumenten trennen</b>: Aus „Hr 1.2“ werden Horn 1 und Horn 2, jedes auf seiner Notenzeile.</li>
+<li><b>Namen der Instrumente</b>: die Sprache der Namen in der Datei.</li>
 </ul>
 <p>Diese Optionen bleiben für die nächsten Exporte erhalten.</p>
 <div class="pager"></div>
@@ -543,7 +657,7 @@ Gabeln, Artikulationen, Bögen, Tremoli, Schlagzeug, Texte, Liedtext.</td></tr>
 Es schreibt die Folge der Noten, Dauern und Vorzeichen und berücksichtigt dabei, was es schon gelesen hat. Hervorragend bei alten
 oder beschädigten Stichen; HOMR ist jedoch nicht für das Lesen von Orchesterpartituren optimiert.</td></tr>
 </table>
-<p>PartiScan behält daher immer die Struktur der Partitur und kann HOMR das Lesen der Noten übertragen, Notenzeile für Notenzeile.</p>
+<p>PartiScan behält daher immer die Struktur der Partitur und kann HOMR das Lesen der Noten übertragen, Notenzeile für Notenzeile. Die beiden Notenzeilen von Klavier, Celesta, Harfe oder Orgel werden außerdem zusammen gelesen: Wenn sich die Hände unter einem gemeinsamen Balken abwechseln, ergibt erst das den richtigen Rhythmus.</p>
 
 <h2>Das Lesen Schritt für Schritt</h2>
 <figure><img src="images/engines_homr_ps.png" alt="Schema des Modus HOMR/PS"><figcaption>Das Lesen: PartiScan links, HOMR rechts (Schema auf Englisch).</figcaption></figure>
@@ -581,13 +695,14 @@ Stimmen. Taktstriche gelten für das ganze System: Ein auf einer Notenzeile übe
 <li><b>Lesen der Noten durch HOMR</b>.</li>
 <li><b>Prüfung.</b> Der Rhythmus jedes Takts wird geprüft. Ein falscher Takt wird korrigiert, wenn eine einzige einfache Erklärung
 ihn richtig macht; in einer Partitur stützt sich ein <b>Rhythmuslöser</b> auf die ausgerichteten Einsätze der anderen Notenzeilen.
+Ohne Ziffer gedruckte Triolen werden auf dieselbe Weise gefunden, eine Pause allein in ihrem Takt wird zur Ganztaktpause, und alle Notenzeilen eines Systems erhalten dieselben Takte.
 Andernfalls wird der Takt gemeldet.</li>
-<li><b>Musikalische Regeln</b> (siehe unten), dann die Liste der zu prüfenden Takte.</li>
+<li><b>Musikalische Regeln</b> (siehe unten), dann die Liste der zu korrigierenden Takte.</li>
 </ol>
 
 <h2 id="regles">Die musikalischen Regeln</h2>
 <p>Direkt nach dem Lesen stützen sich automatische Korrekturen auf die Musik selbst, um die häufigsten Fehler
-abzufangen. Jede lässt sich in <span class="menu">Einstellungen ▸ Erkennungsregeln für Partituren</span> abschalten (eine abgeschaltete Regel wirkt bei
+abzufangen. Jede lässt sich in <span class="menu">Einstellungen ▸ Partituren lesen ▸ Regeln wählen…</span> abschalten (eine abgeschaltete Regel wirkt bei
 späteren Lesevorgängen nicht mehr; bereits gelesene Seiten ändern sich nicht).</p>
 <h3>Alle Partituren</h3>
 <table>
@@ -616,7 +731,7 @@ späteren Lesevorgängen nicht mehr; bereits gelesene Seiten ändern sich nicht)
 <p>Ein kleines neuronales Netz repariert vor dem Lesen das Bild schlechter Scans. In der Regel füllt es nur die Lücken
 zwischen zwei Tintenstücken (blasser Hals, unterbrochener Taktstrich oder Notenlinie) und entfernt Flecken: In leeren Bereichen fügt es nichts hinzu.
 Wird keine Notenzeile gefunden (zu blasse Linien), dient das restaurierte Bild als Grundlage.</p>
-<p><span class="menu">Erkennung ▸ Scan-Restaurierung per Netz</span> (allgemeine Einstellung): nur Scans geringer Qualität (Standard),
+<p><span class="menu">Einstellungen ▸ Partituren lesen ▸ Restaurierung der Scans</span> (allgemeine Einstellung): nur Scans geringer Qualität (Standard),
 alle Scans oder nie. Seite für Seite: Modus Quelle, Einstellung <b>Restaurierung</b>.</p>
 <div class="pager"></div>
 </section>
@@ -626,12 +741,11 @@ alle Scans oder nie. Seite für Seite: Modus Quelle, Einstellung <b>Restaurierun
 <div class="crumb">Einstellungen</div>
 <h1>Einstellungen</h1>
 <p class="lead"><span class="menu">Datei ▸ Einstellungen…</span> (<kbd>Strg</kbd>+<kbd>,</kbd>).
-Die Seiten sind links im Fenster aufgeführt.</p>
+Die Seiten sind links im Fenster aufgeführt. <b>Einstellung suchen</b>, darüber, findet eine Einstellung nach ihrem Namen.</p>
 
 <h2>Allgemein</h2>
 <table>
-<tr><th>Öffnen eines PDF</th><td>Erkennung automatisch starten; Blätter mit mehreren Seiten teilen; Einzelstimme: nach Instrument und zu erkennenden Objekten fragen; Partitur: das Instrumentenfenster vor dem Lesen immer zeigen.</td></tr>
-<tr><th>Modus Erkennung</th><td>Vor dem Übernehmen der Änderungen einer Akkolade fragen, wenn man zu einer anderen Akkolade wechselt.</td></tr>
+<tr><th>Öffnen eines PDF</th><td>Die Seiten automatisch lesen; Blätter mit mehreren Seiten teilen; Seiten ohne Musik entfernen; Seitenzahl, ab der PartiScan bei einem neuen Projekt nach den zu öffnenden Seiten fragt (anfangs 10: ein kürzeres PDF wird vollständig geöffnet).</td></tr>
 <tr><th>Leistung</th><td>Gleichzeitig gelesene Seiten (je nach Prozessorkernen); Berechnung der Netze auf der Grafikkarte; HOMR-Lesen auf der Grafikkarte (experimentell).</td></tr>
 <tr><th>Sprache</th><td>Sprache der Oberfläche: die des Systems, Französisch, Englisch, Deutsch oder Spanisch.</td></tr>
 <tr><th>Geführte Touren</th><td>Touren anbieten; erneut ansehen.</td></tr>
@@ -641,35 +755,32 @@ Die Seiten sind links im Fenster aufgeführt.</p>
 <h2>Darstellung</h2>
 <table>
 <tr><th>Oberfläche</th><td>Helles oder dunkles Design, Akzentfarbe, Windows-Titelleiste.</td></tr>
-<tr><th>Partiturdarstellung</th><td>Grafikkarte (schnell), Gemischt (empfohlen) oder Software (am sichersten). Wirksam beim nächsten Start.</td></tr>
+<tr><th>Partiturdarstellung</th><td>Grafikkarte (schnell), Gemischt (empfohlen) oder Software (am sichersten). PartiScan bietet einen Neustart an, um sie anzuwenden.</td></tr>
 <tr><th>Schriften</th><td>Textschrift (standardmäßig Academico) und Notenschrift (Bravura, Leland, Leipzig, Petaluma, Gootville).</td></tr>
-<tr><th>Abstände</th><td>Abstand zwischen zwei Akkoladen und zwischen zwei Notensystemen einer Akkolade.</td></tr>
+<tr><th>Abstände</th><td>Abstand zwischen zwei Systemen und zwischen zwei Notenzeilen eines Systems.</td></tr>
 </table>
 
 <h2>Eingabe und Tastenkürzel</h2>
 <p>Wählen Sie eine <b>Vorlage</b> (MuseScore, Dorico oder Sibelius) und dann „Kürzel der Vorlage wiederherstellen“ (dieselbe Schaltfläche stellt die ursprünglichen Kürzel wieder her); jedes Tastenkürzel bleibt in der
 Liste änderbar. Die Buchstaben A bis G, die Pfeiltasten und Esc sind fest. Ein Tastenkürzel lässt sich auch per Rechtsklick auf einen
-Menübefehl oder eine Paletten-Schaltfläche ändern. Siehe <a href="#raccourcis">Tastenkürzel</a>.</p>
+Menübefehl oder eine Paletten-Schaltfläche ändern. PartiScan meldet, wenn die Taste schon belegt ist; auch die Tasten der Ziffernreihe einer AZERTY-Tastatur funktionieren. Siehe <a href="#raccourcis">Tastenkürzel</a>.</p>
 
-<h2>Erkennung</h2>
-<p>Zum Lesen der Seiten verwendete Netze (integriertes Symbolnetz oder eine Datei Ihrer Wahl). Ein hier gewähltes Netz gilt für
-spätere Lesevorgänge: Lesen Sie die Seiten neu, um es auszuprobieren.</p>
-
-<h2>Zu erkennende Objekte</h2>
+<h2>Partituren lesen</h2>
+<p>Alles, was das nächste Lesen der Seiten ändert. Bereits gelesene Seiten ändern sich nicht.</p>
+<h3>Zu erkennende Objekte</h3>
 <p>Klicken Sie auf ein Objekt, um es bei den nächsten Lesevorgängen zu erkennen oder zu übergehen: Bindebögen, Dynamik und Gabeln, Texte,
 Tempi, Triller, Tremoli, Vorschläge, Liedtext, Kreuz- und Rautennotenköpfe, Glissandi, Atemzeichen und Zäsuren.
 Noten, Pausen, Schlüssel, Tonartvorzeichnungen und Taktarten werden immer gelesen.</p>
 <p><b>Erkannte Objekte je Instrument…</b>: Manche Objekte ergeben nur für bestimmte Instrumente Sinn. Standardmäßig wird Liedtext
 nur bei Gesangsstimmen gesucht, Tremoli bei Streichern und Schlagzeug, Kreuznotenköpfe beim Schlagzeug,
 Glissandi bei Harfe und Schlagzeug.</p>
-
-<h2>Erkennungsregeln für Partituren</h2>
-<p>Die in <a href="#regles">Wie eine Seite gelesen wird</a> beschriebenen musikalischen Regeln, ein Kontrollkästchen pro Regel, mit Erläuterung.</p>
-
-<h2>Zu prüfende Takte</h2>
-<p>Standardmäßig gemeldete Fehlerarten: falscher Rhythmus, fehlende Taktart, unterschiedliche Stimmenlänge, Noten außerhalb des Tonumfangs,
-unterschiedliche Vorzeichen zwischen Stimmen, im Takt wiederholtes Vorzeichen, Akkorde auf einem einstimmigen Instrument, Tonartvorzeichnung
-am Zeilenanfang. Option: den überzähligen oder fehlenden Wert und die betroffenen Noten in der Partitur anzeigen.</p>
+<h3>Automatische Korrekturen</h3>
+<p><b>Regeln wählen…</b> öffnet die Liste der in <a href="#regles">Wie eine Seite gelesen wird</a> beschriebenen musikalischen Regeln, ein Kontrollkästchen pro Regel, mit Erläuterung.</p>
+<h3>Wörterbücher und Restaurierung der Scans</h3>
+<p><b>Erkennungswörterbücher…</b> öffnet die Listen der bekannten Wörter (siehe <a href="#dictionnaires">Wörterbücher</a>). <b>Zu restaurierende Seiten</b> stellt die <a href="#restauration">Restaurierung der Scans</a> für alle Seiten ein; die Wahl für eine einzelne Seite im Modus Quelle hat Vorrang.</p>
+<h3>Erweitert</h3>
+<p>Zum Lesen der Seiten verwendete Netze (integriertes Symbolnetz oder eine Datei Ihrer Wahl). Ein hier gewähltes Netz gilt für
+spätere Lesevorgänge: Lesen Sie die Seiten neu, um es auszuprobieren.</p>
 
 <h2>Anwendungen</h2>
 <p>Installierte Notensatzprogramme (automatisch gefunden; sonst geben Sie sie an) und installierte MuseScore-Version
@@ -681,7 +792,7 @@ für das Kopieren in die Zwischenablage. Die Optionen der MusicXML-Datei werden 
 <section class="chap" id="dictionnaires" data-group="Einstellungen" data-title="Wörterbücher">
 <div class="crumb">Einstellungen</div>
 <h1>Wörterbücher</h1>
-<p><span class="menu">Erkennung ▸ Erkennungswörterbücher…</span> öffnet die Listen, mit denen Texte erkannt werden,
+<p><span class="menu">Einstellungen ▸ Partituren lesen ▸ Erkennungswörterbücher…</span> öffnet die Listen, mit denen Texte erkannt werden,
 alle bearbeitbar:</p>
 <ul>
 <li><b>Dynamik</b> (Zeichen und Wörter);</li>
@@ -693,7 +804,7 @@ alle bearbeitbar:</p>
 <p>Einen Instrumentennamen, den PartiScan in Ihren Partituren nicht erkennt, fügen Sie als <b>Abkürzung</b> des Instruments hinzu
 (zum Beispiel „Vlni.“ für Violine). Angaben werden nur erkannt, wenn sie in diesen Listen stehen: So wird
 verhindert, dass ein Fleck zu einem Dynamikzeichen wird.</p>
-<p>Ihre Änderungen werden in <code>%APPDATA%\PartiScan\dictionnaires.json</code> gespeichert.</p>
+<p>Ihre Änderungen werden in <code>%APPDATA%\PartiScan\dictionaries.json</code> gespeichert.</p>
 <div class="pager"></div>
 </section>
 
@@ -723,29 +834,31 @@ das Gelernte zwischen Computern teilen (<code>.pslearn</code>-Datei), ein Profil
 <section class="chap" id="raccourcis" data-group="Referenz" data-title="Tastenkürzel">
 <div class="crumb">Referenz</div>
 <h1>Tastenkürzel</h1>
-<p>Die Tastenkürzel-Vorlage wählen Sie in <span class="menu">Einstellungen ▸ Eingabe und Tastenkürzel</span>; hier <b>MuseScore</b> (Standard) und <b>Sibelius</b>. <kbd>Strg</kbd>+<kbd>F1</kbd> zeigt jederzeit die Liste Ihrer Tastenkürzel.</p>
+<p>Die Tastenkürzel-Vorlage wählen Sie in <span class="menu">Einstellungen ▸ Eingabe und Tastenkürzel</span>; hier <b>MuseScore</b> (Standard), <b>Dorico</b> und <b>Sibelius</b>. <kbd>Strg</kbd>+<kbd>F1</kbd> zeigt jederzeit die Liste Ihrer Tastenkürzel.</p>
 <h2>Je nach Vorlage</h2>
 <table>
-<tr><th>Aktion</th><th>MuseScore</th><th>Sibelius</th></tr>
-<tr><td>Einfügemodus</td><td><kbd>N</kbd></td><td><kbd>N</kbd></td></tr>
-<tr><td>Ganze … Zweiunddreißigstel (Ziffernblock)</td><td>7 … 2</td><td>6 … 1</td></tr>
-<tr><td>Punkt</td><td>.</td><td>.</td></tr>
-<tr><td>Pause</td><td>0</td><td>0</td></tr>
-<tr><td>Kreuz / B / Auflösungszeichen</td><td>(Werkzeugleiste)</td><td>8 / 9 / 7</td></tr>
-<tr><td>Haltebogen</td><td>+</td><td>Eingabe (Ziffernblock)</td></tr>
-<tr><td>Bindebogen</td><td>S</td><td>S</td></tr>
-<tr><td>N-tolen</td><td>Strg+2, Strg+3…</td><td>Strg+2, Strg+3…</td></tr>
-<tr><td>Akzent / Staccato</td><td>Umschalt+V / Umschalt+S</td><td>/ / *</td></tr>
-<tr><td>Stimmen 1 bis 4</td><td>Strg+Alt+1…4</td><td>Alt+1…4</td></tr>
-<tr><td>Einfügemodus: in Stimme 2 eingeben, unter der ausgewählten Note (gleiche Taste: zurück zu Stimme 1; Umschalt+V mit dem Modell Dorico)</td><td>Alt+Umschalt+V</td><td>Umschalt+V</td></tr>
-<tr><td>Liedtext</td><td>Strg+L</td><td>Strg+L</td></tr>
+<tr><th>Aktion</th><th>MuseScore</th><th>Dorico</th><th>Sibelius</th></tr>
+<tr><td>Einfügemodus</td><td>N</td><td>Umschalt+N</td><td>N</td></tr>
+<tr><td>Ganze … Zweiunddreißigstel</td><td>Ziffernblock 7 … 2</td><td>8 … 3</td><td>Ziffernblock 6 … 1</td></tr>
+<tr><td>Punkt</td><td>.</td><td>.</td><td>.</td></tr>
+<tr><td>Pause</td><td>0</td><td>, (Komma)</td><td>0</td></tr>
+<tr><td>Kreuz / Be / Auflösungszeichen</td><td>= / - / Strg+Alt+N</td><td>= / - / 0</td><td>Ziffernblock 8 / 9 / 7</td></tr>
+<tr><td>Haltebogen</td><td>+</td><td>T</td><td>Eingabe (Ziffernblock)</td></tr>
+<tr><td>Bindebogen</td><td>S</td><td>S</td><td>S</td></tr>
+<tr><td>N-tolen</td><td>Strg+2, Strg+3…</td><td>Strg+2, Strg+3…</td><td>Strg+2, Strg+3…</td></tr>
+<tr><td>Akzent / Staccato</td><td>Umschalt+V / Umschalt+S</td><td>[ / ]</td><td>Ziffernblock / und *</td></tr>
+<tr><td>Oktave höher / tiefer</td><td>Strg+↑ ↓</td><td>Strg+Alt+↑ ↓</td><td>Strg+↑ ↓</td></tr>
+<tr><td>Stimmen 1 bis 4</td><td>Strg+Alt+1…4</td><td>Strg+Alt+1…4</td><td>Alt+1…4</td></tr>
+<tr><td>Einfügemodus: in Stimme 2 eingeben, unter der ausgewählten Note (gleiche Taste: zurück zu Stimme 1)</td><td>Alt+Umschalt+V</td><td>Umschalt+V</td><td>Umschalt+V</td></tr>
+<tr><td>Liedtext</td><td>Strg+L</td><td>Umschalt+L</td><td>Strg+L</td></tr>
 </table>
 <h2>In allen Vorlagen</h2>
 <table>
 <tr><th>Taste</th><th>Aktion</th></tr>
 <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Vorheriges / nächstes Element</td></tr>
-<tr><td><kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Tonhöhe ± 1 Stufe (<kbd>Strg</kbd>+<kbd>Alt</kbd>: ± 1 Oktave)</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Tonhöhe ± 1 Stufe</td></tr>
 <tr><td><kbd>Alt</kbd>+<kbd>Umschalt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd></td><td>Tonhöhe ± 1 Halbton</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>←</kbd> <kbd>→</kbd></td><td>Auswahl vor / zurück verschieben</td></tr>
 <tr><td><kbd>A</kbd> … <kbd>G</kbd> / <kbd>Umschalt</kbd>+<kbd>A</kbd> … <kbd>G</kbd></td><td>Note einfügen / dem Akkord hinzufügen</td></tr>
 <tr><td><kbd>2</kbd> … <kbd>8</kbd> (obere Reihe)</td><td>Intervall darüber hinzufügen (<kbd>Umschalt</kbd>: darunter)</td></tr>
 <tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd></td><td>Crescendo- / Diminuendo-Gabel</td></tr>
@@ -753,8 +866,15 @@ das Gelernte zwischen Computern teilen (<code>.pslearn</code>-Datei), ein Profil
 <tr><td><kbd>Entf</kbd></td><td>Löschen</td></tr>
 <tr><td><kbd>Strg</kbd>+<kbd>B</kbd> / <kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>B</kbd></td><td>Taktstrich hinzufügen / löschen</td></tr>
 <tr><td><kbd>Strg</kbd>+<kbd>M</kbd></td><td>Mehrtaktige Pause</td></tr>
-<tr><td><kbd>F8</kbd> / <kbd>Umschalt</kbd>+<kbd>F8</kbd></td><td>Nächster / vorheriger zu prüfender Takt</td></tr>
+<tr><td><kbd>F8</kbd> / <kbd>Umschalt</kbd>+<kbd>F8</kbd></td><td>Nächster / vorheriger zu korrigierender Takt</td></tr>
+<tr><td><kbd>Strg</kbd>+<kbd>Umschalt</kbd>+<kbd>E</kbd></td><td>Liste der Fehler</td></tr>
+<tr><td><kbd>W</kbd></td><td>Partitur / Stimme der ausgewählten Note</td></tr>
+<tr><td><kbd>J</kbd></td><td>Suche: Takt, Seite, Stimme oder Befehl</td></tr>
+<tr><td><kbd>Strg</kbd>+<kbd>Bild auf</kbd> / <kbd>Strg</kbd>+<kbd>Bild ab</kbd></td><td>Vorherige / nächste Seite</td></tr>
+<tr><td><kbd>Strg</kbd>+<kbd>F11</kbd></td><td>Nur Partitur und Paletten</td></tr>
+<tr><td><kbd>F11</kbd></td><td>Vollbild</td></tr>
 <tr><td><kbd>Leertaste</kbd></td><td>Abspielen / anhalten</td></tr>
+<tr><td><kbd>Umschalt</kbd>+<kbd>Leertaste</kbd></td><td>Vom Anfang wiedergeben</td></tr>
 <tr><td><kbd>Strg</kbd>+<kbd>Z</kbd> / <kbd>Strg</kbd>+<kbd>Y</kbd></td><td>Rückgängig / wiederherstellen</td></tr>
 <tr><td><kbd>Strg</kbd>+<kbd>R</kbd></td><td>Ungelesene Seiten lesen</td></tr>
 <tr><td><kbd>Strg</kbd>+<kbd>E</kbd></td><td>Als MusicXML exportieren</td></tr>
@@ -774,7 +894,7 @@ das Gelernte zwischen Computern teilen (<code>.pslearn</code>-Datei), ein Profil
 <ul>
 <li>Ziehen Sie das Original-PDF einem Scan vor, und einen Scan mit 300–400 dpi in Graustufen.</li>
 <li>Partitur: Prüfen Sie die Zuordnung der Notenzeilen im Modus Erkennung, <b>bevor</b> Sie alle Seiten lesen.</li>
-<li>Beginnen Sie die Korrekturen mit den zu prüfenden Takten (<kbd>F8</kbd>) und hören Sie dann.</li>
+<li>Beginnen Sie die Korrekturen mit den zu korrigierenden Takten (<kbd>F8</kbd>) und hören Sie dann.</li>
 <li>Eine Seite schlechter Qualität gewinnt oft, wenn sie im Modus Quelle retuschiert (Kontrast, Restaurierung) und dann neu gelesen wird.</li>
 </ul>
 <h2>Aktuelle Grenzen</h2>
@@ -797,20 +917,22 @@ das Gelernte zwischen Computern teilen (<code>.pslearn</code>-Datei), ein Profil
 <p>Bei einem Fehler schreibt PartiScan einen Bericht in den Ordner <code>logs</code>: den Aufrufstapel, die Softwareversionen und die
 letzten Aktionen (Klicks, Tasten, Befehle; kein Partiturinhalt). Ein abrupter Abbruch wird beim nächsten Start erkannt.
 <span class="menu">Hilfe ▸ Protokolle und Absturzberichte…</span> öffnet den Ordner.</p>
+<h2>Ein Problem melden, eine Idee vorschlagen</h2>
+<p><span class="menu">Hilfe ▸ Projektseite auf GitHub</span> öffnet die Seite von PartiScan in Ihrem Browser: neueste Versionen, Quellcode, Diskussionen und Problemmeldungen. Fügen Sie möglichst den Absturzbericht und die Versionsnummer bei (<span class="menu">Hilfe ▸ Über PartiScan</span>).</p>
 <h2>Häufige Fragen</h2>
 <h3>Die Instrumente einer Partitur sind vertauscht</h3>
-<p>Prüfen Sie im Modus Erkennung die Instrumentenliste der Partitur und dann die
-Zuordnungen jedes Systems (Rechtsklick ▸ Neu zuordnen). Lesen Sie danach die betroffenen Seiten neu.</p>
+<p>Prüfen Sie im Modus Erkennung die Instrumentenliste der Partitur und dann,
+System für System den rechten Bereich: Haken Sie die vorhandenen Instrumente an, oder Rechtsklick ▸ <b>Durch ein fehlendes Instrument ersetzen</b>. Lesen Sie danach die betroffenen Seiten neu.</p>
 <h3>Ein Taktstrich fehlt</h3>
 <p>Wählen Sie die Note davor und drücken Sie <kbd>Strg</kbd>+<kbd>B</kbd>: In einer Partitur wird der Taktstrich auf allen Notenzeilen eingefügt.</p>
 <h3>Die Noten einer ganzen Notenzeile liegen eine Terz daneben</h3>
 <p>Der Schlüssel wurde falsch gelesen. Wählen Sie den Schlüssel und ändern Sie ihn: Die Noten behalten ihren Platz auf der Notenzeile, ihre Tonhöhe wird neu berechnet.</p>
 <h3>Text (Namen, Tempi) wird bei einem Scan nicht gelesen</h3>
-<p>Das Zeichenerkennungsmodul fehlt: Starten Sie <code>lancer_partiscan.bat</code> erneut.</p>
+<p>Das Zeichenerkennungsmodul fehlt bei einer Installation aus dem Quellcode: Starten Sie <code>lancer_partiscan.bat</code> erneut.</p>
 <h2>Umwandlung ohne Oberfläche</h2>
 <pre>python -m partiscan partitur.pdf -o partitur.musicxml</pre>
 <div class="pager"></div>
-<p class="foot">PartiScan — freie Software. HOMR ist ein freies Projekt von Christian Liebhardt (AGPL-3.0).<br>Dorico ist eine eingetragene Marke der Steinberg Media Technologies GmbH, Sibelius eine eingetragene Marke von Avid Technology, Inc., MuseScore eine eingetragene Marke von MuseScore BVBA (Muse Group). Andere genannte Produktnamen gehören ihren jeweiligen Inhabern. PartiScan ist mit diesen Unternehmen weder verbunden noch von ihnen genehmigt oder unterstützt.</p>
+<p class="foot">PartiScan — freie Software. HOMR ist ein freies Projekt von Christian Liebhardt (AGPL-3.0; Modelle unter CC BY-SA 4.0).<br>Dorico ist eine eingetragene Marke der Steinberg Media Technologies GmbH, Sibelius eine eingetragene Marke von Avid Technology, Inc., MuseScore eine eingetragene Marke von MuseScore BVBA (Muse Group). Andere genannte Produktnamen gehören ihren jeweiligen Inhabern. PartiScan ist mit diesen Unternehmen weder verbunden noch von ihnen genehmigt oder unterstützt.</p>
 </section>
 
 </article></main>
