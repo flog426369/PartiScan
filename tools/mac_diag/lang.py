@@ -16,3 +16,5 @@ print("preferred", show(fn("CFLocaleCopyPreferredLanguages", P)()))
 print("current", show(fn("CFLocaleGetIdentifier", P, P)(fn("CFLocaleCopyCurrent", P)())))
 from PySide6.QtCore import QLocale, qVersion
 l = QLocale.system(); print("Qt", qVersion(), l.name(), l.uiLanguages())
+import sys; sys.path.insert(0, os.getcwd())
+from partiscan import i18n, mac_language, cpu; print("Qt fixed:", mac_language.preferred_languages(), i18n.system_language(), "threads", cpu.threads())

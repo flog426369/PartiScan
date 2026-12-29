@@ -168,13 +168,13 @@ def _note_startup(lang_setting: str, errors: list) -> None:
         import datetime
         import platform
         from PySide6.QtCore import QLocale
-        from . import crashlog, i18n
+        from . import crashlog, i18n, mac_language
         d = crashlog.log_dir()
         os.makedirs(d, exist_ok=True)
         loc = QLocale.system()
         lines = [f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} — {platform.platform()} — Python {platform.python_version()}",
                  f"langue : réglage={lang_setting!r} PS_LANG={os.environ.get('PS_LANG', '')!r} "
-                 f"système={loc.name()} {list(loc.uiLanguages())} → {i18n.LANG[0]}{' (GB)' if i18n.GB[0] else ''}"]
+                 f"système={loc.name()} {list(loc.uiLanguages())} macOS={mac_language.preferred_languages()} → {i18n.LANG[0]}{' (GB)' if i18n.GB[0] else ''}"]
         for what, tb in errors:
             lines.append(f"ERREUR ({what}) :\n{tb}")
         with open(os.path.join(d, "demarrage.txt"), "w", encoding="utf-8") as f:

@@ -27,14 +27,17 @@ _cache: dict = {}
 def system_language() -> str:
     """Language of the system interface. On macOS (and Windows), the first of the user's preferred
     languages (uiLanguages) is the interface language; QLocale.system().name() follows the region
-    setting, which may differ (English interface, region France). Unknown or unsupported: English."""
+    setting, which may differ (English interface, region France). On macOS the user's own list comes first
+    (mac_language). Unknown or unsupported: English."""
     from PySide6.QtCore import QLocale
+    from .mac_language import preferred_languages
     loc = QLocale.system()
     names = []
     try:
         names = [str(n).replace("-", "_") for n in loc.uiLanguages()]
     except Exception:  # noqa: BLE001
         names = []
+    names = [n.replace("-", "_") for n in preferred_languages()] + names
     names.append(loc.name())   # "fr_FR", "en_GB"…
     for name in names:
         code = name[:2].lower()

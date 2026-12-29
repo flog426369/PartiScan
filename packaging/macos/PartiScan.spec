@@ -196,6 +196,8 @@ if sys.platform == "darwin":
             "CFBundleDisplayName": "PartiScan",
             "CFBundleShortVersionString": partiscan.__version__,
             "CFBundleVersion": partiscan.__version__,
+            "CFBundleDevelopmentRegion": "en",
+            "CFBundleLocalizations": ["fr", "en", "de", "es"],   # languages of the interface, for macOS
             "NSHighResolutionCapable": True,
             "NSHumanReadableCopyright": "PartiScan, AGPL-3.0-or-later",
             "LSApplicationCategoryType": "public.app-category.music",
