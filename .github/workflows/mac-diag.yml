@@ -1,0 +1,45 @@
+name: mac diag (temporary)
+on:
+  push:
+    branches: ["claude/project-thread-9d4kdq"]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: |
+          python -m pip install -q --only-binary=:all: -r requirements.txt
+          brew install -q cliclick
+          mkdir diag
+          sysctl -n machdep.cpu.brand_string hw.physicalcpu hw.logicalcpu; sysctl machdep.cpu.leaf7_features || true; sw_vers
+          defaults write -g AppleLanguages -array fr-FR en-US; defaults write -g AppleLocale fr_FR
+      - name: language, released app
+        continue-on-error: true
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          python -c "from PySide6.QtCore import QLocale as L; l=L.system(); print('plain python', l.name(), l.uiLanguages())"
+          gh release download v1.0.0 -p '*intel.dmg'
+          hdiutil attach -quiet -nobrowse -mountpoint /tmp/ps *intel.dmg
+          ditto /tmp/ps/PartiScan.app /tmp/A.app; ditto /tmp/ps/PartiScan.app /tmp/B.app
+          plutil -insert CFBundleLocalizations -json '["fr","en","de","es"]' /tmp/B.app/Contents/Info.plist
+          codesign --force --deep --sign - /tmp/B.app
+          for x in A B; do
+            rm -f ~/Library/Logs/PartiScan/demarrage.txt
+            open /tmp/$x.app; sleep 60; screencapture -x diag/app-$x.png
+            echo "== $x"; cat ~/Library/Logs/PartiScan/demarrage.txt; pkill -f "$x.app/Contents/MacOS" || true; sleep 3
+          done
+      - name: menu
+        continue-on-error: true
+        run: for t in custom native; do python tools/mac_diag/probe.py $t 2>&1 | tail -60; done
+      - name: bench
+        continue-on-error: true
+        run: python tools/mac_diag/bench.py 2>&1 | grep -v Context
+      - name: pictures
+        if: always()
+        run: |
+          for f in diag/*.png; do sips -s format jpeg -s formatOptions 55 -Z 1100 $f --out /tmp/s.jpg >/dev/null; echo "IMG $f"; base64 -i /tmp/s.jpg | fold -w 3000 | sed 's/^/B64 /'; done
