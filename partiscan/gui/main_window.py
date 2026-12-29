@@ -2708,13 +2708,13 @@ class MainWindow(QMainWindow):
         try:
             import multiprocessing as mp
             from concurrent.futures import ProcessPoolExecutor
-            from .. import parallel_read as PR
+            from .. import cpu, parallel_read as PR
             from ..learning import active_profile
             n = PR.n_workers(n_pages)
             if n < 2:
                 return None
             cfg = PR.settings_snapshot(active_profile(), getattr(self.project, "single_line", False))
-            cfg["threads"] = max(1, round(max(1, (os.cpu_count() or 2) // 2) / n))
+            cfg["threads"] = max(1, round(max(1, cpu.threads() // 2) / n))
             ex = ProcessPoolExecutor(max_workers=n, mp_context=mp.get_context("spawn"),
                                      initializer=PR._init, initargs=(cfg, None))
         except Exception:  # noqa: BLE001
@@ -2731,11 +2731,11 @@ class MainWindow(QMainWindow):
         try:
             import multiprocessing as mp
             from concurrent.futures import ProcessPoolExecutor
-            from .. import parallel_read as PR
+            from .. import cpu, parallel_read as PR
             from ..learning import active_profile
-            n = max(2, min(6, (os.cpu_count() or 2) // 2))
+            n = max(2, min(6, cpu.threads() // 2))
             cfg = PR.settings_snapshot(active_profile(), getattr(self.project, "single_line", False))
-            cfg["threads"] = max(1, round(max(1, (os.cpu_count() or 2) // 2) / n))
+            cfg["threads"] = max(1, round(max(1, cpu.threads() // 2) / n))
             ex = ProcessPoolExecutor(max_workers=n, mp_context=mp.get_context("spawn"),
                                      initializer=PR._init, initargs=(cfg, None))
             ex._ps_n = n

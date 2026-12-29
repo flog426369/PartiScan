@@ -94,6 +94,9 @@ class TitleBar(QWidget):
         self.menubar = menubar
         menubar.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Preferred)
         lay.addWidget(menubar)
+        # macOS: Qt hides every new menu bar (its entries normally go to the top of the screen) and leaves this
+        # one hidden, since it had no parent yet when setNativeMenuBar(False) was called
+        menubar.setVisible(True)
         lay.addStretch(1)
         self.title = QLabel("")
         self.title.setObjectName("wintitle")

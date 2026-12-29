@@ -6,7 +6,8 @@ permissions:
   contents: read
 jobs:
   diag:
-    runs-on: macos-15
+    runs-on: ${{ matrix.os }}
+    strategy: { fail-fast: false, matrix: { os: [macos-15, macos-15-intel] } }
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -17,28 +18,22 @@ jobs:
           brew install -q cliclick
           mkdir diag
           sysctl -n machdep.cpu.brand_string hw.physicalcpu hw.logicalcpu; sysctl machdep.cpu.leaf7_features || true; sw_vers
-          defaults write -g AppleLanguages -array fr-FR en-US; defaults write -g AppleLocale fr_FR
-      - name: language, released app
+      - name: language
         continue-on-error: true
-        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          python -c "from PySide6.QtCore import QLocale as L; l=L.system(); print('plain python', l.name(), l.uiLanguages())"
-          gh release download v1.0.0 -p '*arm64.dmg'
-          hdiutil attach -quiet -nobrowse -mountpoint /tmp/ps *arm64.dmg
-          ditto /tmp/ps/PartiScan.app /tmp/A.app; ditto /tmp/ps/PartiScan.app /tmp/B.app
-          plutil -insert CFBundleLocalizations -json '["fr","en","de","es"]' /tmp/B.app/Contents/Info.plist
-          codesign --force --deep --sign - /tmp/B.app
-          for x in A B; do
-            rm -f ~/Library/Logs/PartiScan/demarrage.txt
-            open /tmp/$x.app; sleep 25; screencapture -x diag/app-$x.png
-            echo "== $x"; cat ~/Library/Logs/PartiScan/demarrage.txt; pkill -f "$x.app/Contents/MacOS" || true; sleep 3
+          for a in x fr; do
+            if [ $a = fr ]; then defaults write -g AppleLanguages -array fr-FR en-US; defaults write -g AppleLocale fr_FR; killall cfprefsd || true; sleep 2; fi
+            echo "=== $a"; python tools/mac_diag/lang.py
           done
       - name: menu
         continue-on-error: true
         run: for t in custom native; do python tools/mac_diag/probe.py $t 2>&1 | tail -60; done
-      - name: bench
+      - name: reading
         continue-on-error: true
-        run: python tools/mac_diag/bench.py 2>&1 | grep -v Context
+        run: |
+          sysctl hw.physicalcpu hw.logicalcpu hw.perflevel0.physicalcpu || true
+          for n in 2 4 8 4 8; do python tools/mac_diag/read.py $n 2>&1 | grep -E "READ|Error|error" ; done
+          rm -f diag/*.pg.png
       - name: pictures
         if: always()
         run: |

@@ -25,6 +25,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from .. import cpu
 from . import silent_tuplets, two_voices
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -120,7 +121,7 @@ def homr_workers(n_lines: int = 10 ** 6) -> int:
             return max(1, min(n_lines, int(v)))
         except ValueError:
             pass
-    cores = os.cpu_count() or 2
+    cores = cpu.threads()
     if BOOST[0]:
         # no more pages to read at the same time (last batch): the reading cores serve the HOMR readers
         return max(1, min(n_lines, 8, cores // 2 if cores >= 8 else 1))
@@ -142,7 +143,7 @@ def _threads_per_model():
     k = homr_workers()
     if k <= 1:
         return None   # single reader: ONNX Runtime setting, as before
-    cores = os.cpu_count() or 2
+    cores = cpu.threads()
     return max(1, (cores // 2) // k)   # physical cores shared between the readers
 
 

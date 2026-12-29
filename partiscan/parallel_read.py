@@ -10,12 +10,14 @@ from __future__ import annotations
 import os
 import time
 
+from . import cpu
+
 MIN_PAGES = 2
 USER_MAX = [None]  # "pages read in parallel" preference (1 to 6), None: automatic
 
 
 def default_workers() -> int:
-    cores = os.cpu_count() or 2
+    cores = cpu.threads()
     return max(1, min(6, cores // 2 - 1 if cores >= 6 else 1))
 
 
@@ -28,7 +30,7 @@ def n_workers(n_pages: int) -> int:
             return max(1, min(n_pages, int(v)))
         except ValueError:
             pass
-    cores = os.cpu_count() or 2
+    cores = cpu.threads()
     # physical cores, keeping some margin for the interface; memory: 100 to 300 MB per page
     return max(1, min(n_pages, 6, cores // 2 - 1 if cores >= 6 else 1))
 
@@ -234,7 +236,7 @@ def read_parallel(tasks, cfg, workers, progress=None, cancelled=None, page_progr
     from concurrent.futures import FIRST_COMPLETED, wait
     out = {}
     cfg = dict(cfg)
-    cfg.setdefault("threads", max(1, round(max(1, (os.cpu_count() or 2) // 2) / max(1, workers))))
+    cfg.setdefault("threads", max(1, round(max(1, cpu.threads() // 2) / max(1, workers))))
     ex, qu = _pool(cfg, workers, bool(page_progress))
     while qu is not None:   # messages left over from a previous batch
         try:

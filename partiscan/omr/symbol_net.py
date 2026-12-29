@@ -42,9 +42,9 @@ def available() -> bool:
         try:
             if not os.path.exists(MODEL_PATH):
                 raise FileNotFoundError(MODEL_PATH)
-            from .. import accel
+            from .. import accel, cpu
             nt = os.environ.get("PS_ORT_THREADS")
-            nt = max(1, int(nt)) if nt else max(1, min(8, (os.cpu_count() or 2) // 2))
+            nt = max(1, int(nt)) if nt else max(1, min(8, cpu.threads() // 2))
             # graphics card if possible (accel.py), otherwise CPU
             _session[0] = accel.session(MODEL_PATH, nt)
         except Exception as ex:  # noqa: BLE001

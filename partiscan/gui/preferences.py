@@ -2,6 +2,8 @@
 (fonts, spacing) and MuseScore version."""
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontDatabase, QKeySequence
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFontComboBox, QFormLayout, QHBoxLayout,
@@ -810,6 +812,8 @@ class PreferencesDialog(QDialog):
             ncpu = 0
         cpu_note = QLabel(f"{ncpu} cœurs sur ce poste, conseillé : {default_workers()}")
         cpu_note.setStyleSheet(f"color:{c['dim']};font-size:12px;border:0;")
+        # DirectML only exists on Windows: elsewhere, no greyed boxes that could never be ticked
+        gpu_boxes = [self.gpu, self.homr_gpu] if sys.platform == "win32" else []
         self.parallel.setToolTip(self.parallel.toolTip())
         rtiles = QWidget()
         rl = QHBoxLayout(rtiles)
@@ -837,7 +841,7 @@ class PreferencesDialog(QDialog):
             self._card("Ouverture d'un PDF", [
                 self.auto, self.split_pages, self.no_music,
                 ("Demander les pages à ouvrir à partir de (nombre de pages)", self.ask_pages)]),
-            self._card("Performances", [(self.parallel_label, self.parallel), cpu_note, self.gpu, self.homr_gpu]),
+            self._card("Performances", [(self.parallel_label, self.parallel), cpu_note, *gpu_boxes]),
             self._card("Langue", [("Langue de l'interface :", self.language)]),
             self._card("Visites guidées", [self.tour_offer, self.tour_again],
                        "Bulles qui montrent les commandes principales de chaque mode. Aussi dans Aide ▸ Visite "

@@ -56,7 +56,7 @@ def describe() -> str:
     """Hardware actually used (log, "About" window)."""
     if gpu_wanted():
         return "carte graphique (DirectML)"
-    if GPU_ON[0] and not dml_present():
+    if GPU_ON[0] and not dml_present() and os.name == "nt":
         return "processeur (DirectML non installé)"
     return "processeur"
 
