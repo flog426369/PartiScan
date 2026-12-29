@@ -2,6 +2,13 @@
 
 Changes are listed from the most recent version. Overview and user guide: [README.md](README.md).
 
+## Next version
+
+- **macOS: the menu bar (File, Edit, View…) is displayed.** It stayed hidden on every Mac.
+- **macOS: the interface follows the language of the Mac** (French, English, German, Spanish). It could start in English on a Mac set to another language. A different language can also be chosen for PartiScan alone in the System Settings.
+- **macOS: all the cores of the processor are used for the reading** on Macs with one thread per core; only half of them were.
+- **Preferences ▸ General**: the two graphics card options, which only work on Windows, are no longer shown on macOS and Linux.
+
 ## 1.0.0 — 29 December 2026
 
 Version 1.0 gathers all the work done since 0.52.0, the last version published. Pages already read have to be read again to benefit from the changes in the recognition.
