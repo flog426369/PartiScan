@@ -20,7 +20,7 @@ Version
   Choisissez l'image qui correspond à votre Mac (menu Pomme > À propos de ce Mac) :
   - « arm64 » : puces Apple M1, M2, M3, M4… ;
   - « intel » : processeurs Intel.
-  macOS 12 (Monterey) ou plus récent.
+  macOS 13.4 (Ventura) ou plus récent.
 
 Code source, aide, signaler un problème : https://github.com/flog426369/partiscan
 
@@ -47,6 +47,6 @@ Which image
   Pick the image that matches your Mac (Apple menu > About This Mac):
   - "arm64": Apple M1, M2, M3, M4… chips;
   - "intel": Intel processors.
-  macOS 12 (Monterey) or later.
+  macOS 13.4 (Ventura) or later.
 
 Source code, help, bug reports: https://github.com/flog426369/partiscan

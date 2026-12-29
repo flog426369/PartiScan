@@ -201,6 +201,6 @@ if sys.platform == "darwin":
             "NSHighResolutionCapable": True,
             "NSHumanReadableCopyright": "PartiScan, AGPL-3.0-or-later",
             "LSApplicationCategoryType": "public.app-category.music",
-            "LSMinimumSystemVersion": "12.0",
+            "LSMinimumSystemVersion": "13.4",
         },
     )

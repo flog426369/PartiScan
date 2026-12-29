@@ -1,11 +1,12 @@
 #!/bin/bash
 # Builds PartiScan.app and PartiScan-<version>-macos-<arch>.dmg (unsigned: ad-hoc signature only).
-# Run from the PartiScan folder, with the Python environment holding requirements.txt and PyInstaller:
+# Run from the PartiScan folder, after packaging/macos/install_deps.sh (requirements.txt and PyInstaller):
 #   bash packaging/macos/build_macos.sh
 # Result: build_mac/PartiScan-<version>-macos-<arm64|intel>.dmg
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 PY="${PYTHON:-python}"
+source packaging/macos/min_version.sh
 VERSION=$("$PY" -c "import partiscan; print(partiscan.__version__)")
 case "$(uname -m)" in arm64) ARCH=arm64 ;; *) ARCH=intel ;; esac
 OUT="build_mac"
@@ -24,6 +25,9 @@ echo "== PyInstaller"
 rm -rf dist/PartiScan dist/PartiScan.app
 "$PY" -m PyInstaller packaging/macos/PartiScan.spec --noconfirm --distpath dist --workpath "$OUT/work"
 APP="dist/PartiScan.app"
+
+echo "== Oldest macOS supported: $MACOS_MIN"
+"$PY" packaging/macos/min_macos.py "$APP" "$MACOS_MIN"
 
 echo "== Ad-hoc signature (no Apple Developer certificate)"
 codesign --force --deep --sign - "$APP"

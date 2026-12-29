@@ -49,3 +49,29 @@ def test_language_of_the_user_first(monkeypatch):
     for langs, expected in ((["fr-FR", "en-US"], "fr"), (["it-IT", "de-DE"], "de"), (["en-GB"], "en_GB")):
         monkeypatch.setattr(mac_language, "preferred_languages", lambda v=langs: v)
         assert i18n.system_language() == expected
+
+
+def test_oldest_macos_of_a_library(tmp_path):
+    import importlib.util
+    import struct
+    root = os.path.join(os.path.dirname(__file__), "..", "packaging", "macos")
+    spec = importlib.util.spec_from_file_location("min_macos", os.path.join(root, "min_macos.py"))
+    mm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mm)
+
+    def lib(cpu, major):
+        cmd = struct.pack("<IIIIII", 0x32, 24, 1, major << 16, 26 << 16, 0)
+        return struct.pack("<IIIIIIII", 0xFEEDFACF, cpu, 0, 6, 1, len(cmd), 0, 0) + cmd
+    intel, arm = lib(0x01000007, 13), lib(0x0100000C, 15)
+    fat = struct.pack(">II", 0xCAFEBABE, 2) + struct.pack(">IIIII", 0, 0, 48, len(intel), 0) \
+        + struct.pack(">IIIII", 0, 0, 48 + len(intel), len(arm), 0) + intel + arm
+    (tmp_path / "both.dylib").write_bytes(fat)
+    (tmp_path / "text.txt").write_text("nothing")
+    assert mm.minimum(str(tmp_path / "both.dylib")) == [("x86_64", (13, 0)), ("arm64", (15, 0))]
+    assert mm.too_recent(str(tmp_path), (13, 0), "x86_64") == (1, [])
+    assert mm.too_recent(str(tmp_path), (13, 0), "arm64") == (1, [((15, 0), "both.dylib")])
+    # the version announced is the one checked
+    with open(os.path.join(root, "min_version.sh"), encoding="utf-8") as f:
+        version = f.read().split('"')[1]
+    with open(os.path.join(root, "PartiScan.spec"), encoding="utf-8") as f:
+        assert f'"LSMinimumSystemVersion": "{version}"' in f.read()
