@@ -3,7 +3,10 @@
     python packaging/macos/min_macos.py <folder or .app> <version, e.g. 13.0>
 
 Each library says from which macOS it works (Mach-O header). The build machine is recent and pip takes the
-libraries made for it: this check stops the build when one of them needs a newer macOS than the one announced."""
+libraries made for it: this check stops the build when one of them needs a newer macOS than the one announced.
+
+The Python bindings of Qt are only listed: they carry the version of the machine that built them (26.0 in
+PySide6 6.12, which runs on macOS 15), not the one they need, given by the name of their wheel."""
 from __future__ import annotations
 
 import os
@@ -11,6 +14,7 @@ import struct
 import sys
 
 LC_VERSION_MIN_MACOSX, LC_BUILD_VERSION = 0x24, 0x32
+BINDINGS = ("/PySide6/", "/shiboken6/")
 CPU = {0x01000007: "x86_64", 0x0100000C: "arm64"}
 
 
@@ -62,10 +66,18 @@ def too_recent(root: str, limit: tuple, arch: str) -> tuple:
     return n, sorted(bad, reverse=True)
 
 
+def is_binding(path: str) -> bool:
+    p = "/" + path.replace(os.sep, "/")
+    return ".abi3." in p.rsplit("/", 1)[-1] and any(b in p for b in BINDINGS)
+
+
 def main() -> int:
     import platform
     root, limit = sys.argv[1], tuple(int(x) for x in sys.argv[2].split("."))
     n, bad = too_recent(root, limit, platform.machine())
+    known = [b for b in bad if is_binding(b[1])]
+    bad = [b for b in bad if not is_binding(b[1])]
+    print(f"{len(known)} Qt bindings marked with a newer macOS (version of their build machine)")
     print(f"{n} programs and libraries checked, {len(bad)} need a macOS newer than {sys.argv[2]}")
     for v, p in bad:
         print(f"  macOS {v[0]}.{v[1]}  {p}")

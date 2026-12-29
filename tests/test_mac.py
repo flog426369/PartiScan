@@ -70,6 +70,9 @@ def test_oldest_macos_of_a_library(tmp_path):
     assert mm.minimum(str(tmp_path / "both.dylib")) == [("x86_64", (13, 0)), ("arm64", (15, 0))]
     assert mm.too_recent(str(tmp_path), (13, 0), "x86_64") == (1, [])
     assert mm.too_recent(str(tmp_path), (13, 0), "arm64") == (1, [((15, 0), "both.dylib")])
+    assert mm.is_binding("Contents/Frameworks/PySide6/QtCore.abi3.so")
+    assert not mm.is_binding("Contents/Frameworks/PySide6/Qt/lib/QtCore.framework/Versions/A/QtCore")
+    assert not mm.is_binding("Contents/Frameworks/cv2/cv2.abi3.so")
     # the version announced is the one checked
     with open(os.path.join(root, "min_version.sh"), encoding="utf-8") as f:
         version = f.read().split('"')[1]
