@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   diag:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -23,14 +23,14 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           python -c "from PySide6.QtCore import QLocale as L; l=L.system(); print('plain python', l.name(), l.uiLanguages())"
-          gh release download v1.0.0 -p '*intel.dmg'
-          hdiutil attach -quiet -nobrowse -mountpoint /tmp/ps *intel.dmg
+          gh release download v1.0.0 -p '*arm64.dmg'
+          hdiutil attach -quiet -nobrowse -mountpoint /tmp/ps *arm64.dmg
           ditto /tmp/ps/PartiScan.app /tmp/A.app; ditto /tmp/ps/PartiScan.app /tmp/B.app
           plutil -insert CFBundleLocalizations -json '["fr","en","de","es"]' /tmp/B.app/Contents/Info.plist
           codesign --force --deep --sign - /tmp/B.app
           for x in A B; do
             rm -f ~/Library/Logs/PartiScan/demarrage.txt
-            open /tmp/$x.app; sleep 60; screencapture -x diag/app-$x.png
+            open /tmp/$x.app; sleep 25; screencapture -x diag/app-$x.png
             echo "== $x"; cat ~/Library/Logs/PartiScan/demarrage.txt; pkill -f "$x.app/Contents/MacOS" || true; sleep 3
           done
       - name: menu
