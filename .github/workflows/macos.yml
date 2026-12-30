@@ -6,7 +6,11 @@ permissions:
   contents: read
 jobs:
   shortcuts:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}

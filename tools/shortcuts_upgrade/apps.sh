@@ -1,6 +1,7 @@
 #!/bin/bash
 # Published applications, one after the other on the same settings: are the shortcuts of the first kept?
 D=com.partiscan.PartiScan
+A=arm64; [ "$(uname -m)" = x86_64 ] && A=intel
 state() { defaults export $D - > "$1.plist"; python - "$1.plist" <<'P'
 import json, plistlib, sys
 d = plistlib.load(open(sys.argv[1], "rb"))
@@ -15,7 +16,7 @@ defaults write $D menu_shortcuts '{"menu:Notes/Petites notes de réplique": "Ctr
 defaults write $D user_shortcuts '{"button:tie": "Ctrl+Alt+F6"}'
 state 0_before
 for v in 0.52.0 1.0.0; do
-  gh release download "v$v" -R "$GITHUB_REPOSITORY" -p "*macos-arm64.dmg" -D "dmg$v"
+  gh release download "v$v" -R "$GITHUB_REPOSITORY" -p "*macos-$A.dmg" -D "dmg$v"
   hdiutil attach -nobrowse -readonly -mountpoint "/tmp/m$v" dmg$v/*.dmg > /dev/null
   rm -rf "/Applications/PartiScan.app"; cp -R "/tmp/m$v/PartiScan.app" /Applications/
   /Applications/PartiScan.app/Contents/MacOS/PartiScan > "gui$v.log" 2>&1 &
