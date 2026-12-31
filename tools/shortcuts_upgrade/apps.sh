@@ -12,8 +12,8 @@ print(sys.argv[1], "| keymap:", "present" if k else "ABSENT", sum(m.get(a) == v 
       "| menu:", d.get("menu_shortcuts"), "| palettes:", d.get("user_shortcuts"), "| keys:", len(d))
 P
 }
-defaults write $D menu_shortcuts '{"menu:Notes/Petites notes de réplique": "Ctrl+Alt+F5"}'
-defaults write $D user_shortcuts '{"button:tie": "Ctrl+Alt+F6"}'
+defaults write $D menu_shortcuts -string '{"menu:Notes/Petites notes de réplique": "Ctrl+Alt+F5"}'
+defaults write $D user_shortcuts -string '{"button:tie": "Ctrl+Alt+F6"}'
 state 0_before
 for v in 0.52.0 1.0.0; do
   gh release download "v$v" -R "$GITHUB_REPOSITORY" -p "*macos-$A.dmg" -D "dmg$v"

@@ -32,3 +32,8 @@ jobs:
       - name: Published applications
         if: always()
         run: bash tools/shortcuts_upgrade/apps.sh
+      - name: Real key presses
+        if: always()
+        run: |
+          python tools/shortcuts_upgrade/keys.py /tmp/old || true
+          python tools/shortcuts_upgrade/keys.py /tmp/new || true
